@@ -1,0 +1,174 @@
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { createServer } from "node:http";
+import path from "node:path";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import express, { type NextFunction, type Request, type Response } from "express";
+import { createServer as createVite } from "vite";
+import { WebSocketServer } from "ws";
+import { ELEMENTS } from "../shared/elements.ts";
+import { EditError } from "../shared/ops.ts";
+import { MODELS, family, listRuns, runForToken, startRun, stopAll, stopRun } from "./agents.ts";
+import { importStream, mediaPath, transcribe } from "./media.ts";
+import { freeze, process as processMedia, snapshot as snapshotFrame, splitScenes } from "./jobs.ts";
+import { deleteSaved, insertSaved, libraryRoot, listSaved, renameSaved, saveItem } from "./library.ts";
+import { searchSounds } from "./sfx.ts";
+import { createTools, placeSound } from "./mcp.ts";
+import { compileMotion } from "./motion.ts";
+import { FORMATS, cancelExport, closeRenderer, getBundle, listExports, startExport } from "./render.ts";
+import { ROOT, commit, createProject, dir, flush, getProject, history, jump, listProjects, onMessage, snapshot, undo, undoRun } from "./store.ts";
+
+process.setMaxListeners(60); // each running export adds its own exit handler
+const PORT = Number(process.env.PORT ?? 4310);
+process.env.EDITOR_PORT = String(PORT);
+const HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
+const sameOrigin = (o?: string) => !o || HOSTS.has(o.replace(/^http:\/\//, ""));
+
+const app = express();
+const http = createServer(app);
+
+// Local only: refuse other sites (and DNS tricks) that try to talk to this server.
+app.use((req, res, next) => {
+  if (!HOSTS.has(req.headers.host ?? "")) return void res.status(403).end();
+  const o = req.headers.origin;
+  res.vary("Origin"); // a cached copy must never be reused for a renderer on another port
+  if (!sameOrigin(o)) {
+    // The export renderer loads its page from its own localhost port and only reads media.
+    if (req.method === "GET" && req.path.startsWith("/media/") && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(o!)) res.setHeader("Access-Control-Allow-Origin", o!);
+    else return void res.status(403).end();
+  }
+  next();
+});
+
+const h = (fn: (req: Request<any>, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) =>
+  fn(req, res).then((r) => { if (!res.headersSent) res.json(r ?? { ok: true }); }).catch(next);
+
+app.post("/mcp/:token", express.json({ limit: "10mb" }), h(async (req, res) => {
+  const run = runForToken(req.params.token);
+  if (!run) return void res.status(404).json({ error: "Unknown run" });
+  const server = createTools(run);
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+  res.on("close", () => { void transport.close(); void server.close(); });
+  await server.connect(transport);
+  await transport.handleRequest(req, res, req.body);
+}));
+app.all("/mcp/:token", (_q, res) => void res.status(405).end());
+
+app.post("/api/projects/:id/import", h((req) => importStream(req.params.id, String(req.query.name ?? "file"), req, req.query.role === "reference" ? "reference" : undefined)));
+app.use("/api", express.json({ limit: "20mb" }));
+app.get("/api/projects", h(() => listProjects()));
+app.post("/api/projects", h((req) => createProject(String(req.body.name || "Untitled").slice(0, 80), { width: req.body.width ?? 1080, height: req.body.height ?? 1920, fps: req.body.fps ?? 30 })));
+app.post("/api/projects/:id/ops", h(async (req) => {
+  const ops = req.body.ops;
+  if (!Array.isArray(ops)) throw new EditError("ops must be a list");
+  for (const op of ops) {
+    if (op.type === "update" && op.patch) { delete op.patch.compiled; if (typeof op.patch.code === "string") op.patch.compiled = compileMotion(op.patch.code); }
+    if (op.type === "add" && op.clip) { delete op.clip.compiled; if (op.clip.code) op.clip.compiled = compileMotion(op.clip.code); }
+  }
+  return { ids: (await commit(req.params.id, ops, String(req.body.label ?? "Edit"), "you")).ids };
+}));
+app.post("/api/projects/:id/undo", h((req) => undo(req.params.id, "undo")));
+app.post("/api/projects/:id/redo", h((req) => undo(req.params.id, "redo")));
+app.post("/api/projects/:id/transcribe/:asset", h(async (req) => {
+  const a = (await getProject(req.params.id)).assets.find((x) => x.id === req.params.asset);
+  if (!a?.hasAudio) throw new EditError("That file has no sound");
+  void transcribe(req.params.id, a.id, /^[a-z]{2}$/.test(req.body.language ?? "") ? req.body.language : "").catch(() => {});
+}));
+app.post("/api/projects/:id/prompt", h((req) => {
+  const prompt = String(req.body.prompt ?? "").trim();
+  if (!prompt) throw new EditError("Write what you want changed");
+  return startRun({ projectId: req.params.id, prompt, model: req.body.model, crew: req.body.crew !== false, context: String(req.body.context ?? "") });
+}));
+app.post("/api/runs/:run/stop", h(async (req) => stopRun(req.params.run)));
+app.post("/api/projects/:id/runs/:run/undo", h((req) => undoRun(req.params.id, family(req.params.run))));
+const FORMAT_NAMES = [...Object.keys(FORMATS), "srt", "edl", "premiere", "resolve"];
+app.post("/api/projects/:id/export", h(async (req) => {
+  const b = req.body, format = FORMAT_NAMES.includes(b.format) ? b.format : "mp4";
+  return startExport(await getProject(req.params.id), { format, quality: ["draft", "good", "best"].includes(b.quality) ? b.quality : "best", scale: [0.25, 0.5, 0.75, 1, 1.5, 2].includes(b.scale) ? b.scale : 1, range: !!b.range, captions: b.captions !== false });
+}));
+app.post("/api/projects/:id/reveal", h(async (req) => {
+  const name = path.basename(String(req.body.name ?? "")), full = dir(req.params.id, "exports", name);
+  if (!name || !existsSync(full)) throw new EditError("That file is no longer there");
+  if (process.platform === "win32") spawn("explorer.exe", ["/select,", full], { detached: true, stdio: "ignore" }).unref();
+  else spawn(process.platform === "darwin" ? "open" : "xdg-open", [path.dirname(full)], { detached: true, stdio: "ignore" }).unref();
+}));
+app.post("/api/projects/:id/process", h((req) => processMedia(req.params.id, req.body.clips ?? [], String(req.body.effect), "you")));
+app.post("/api/projects/:id/freeze", h((req) => freeze(req.params.id, String(req.body.clip), Number(req.body.frame), 1.5, "you")));
+app.post("/api/projects/:id/scenes", h(async (req) => ({ cuts: await splitScenes(req.params.id, String(req.body.clip), "you") })));
+app.get("/api/projects/:id/frame/:frame", (req, res, next) => { snapshotFrame(req.params.id, Number(req.params.frame) || 0).then((b) => res.type("png").attachment(`frame ${req.params.frame}.png`).send(b), next); });
+app.get("/api/elements", h(async () => Object.fromEntries(ELEMENTS.map((e) => [e.name, compileMotion(e.code)]))));
+app.get("/api/sounds", h((req) => searchSounds(String(req.query.q ?? ""), Number(req.query.longest) || 30, Number(req.query.page) || 1)));
+app.post("/api/projects/:id/sounds", h((req) => placeSound(req.params.id, String(req.body.sound), Number(req.body.at) || 0, {}, (ops, label) => commit(req.params.id, ops, label, "you")).then((id) => ({ id }))));
+app.get("/api/library", h(() => listSaved()));
+app.post("/api/projects/:id/library", h((req) => saveItem(req.params.id, req.body.clips ?? [], String(req.body.name ?? ""))));
+app.post("/api/projects/:id/library/:item", h(async (req) => ({ ids: await insertSaved(req.params.id, req.params.item, Number(req.body.frame) || 0, "you") })));
+app.post("/api/library/:item/delete", h((req) => deleteSaved(req.params.item)));
+app.post("/api/library/:item/rename", h((req) => renameSaved(req.params.item, String(req.body.name ?? ""))));
+app.get("/api/projects/:id/history", h((req) => history(req.params.id)));
+app.post("/api/projects/:id/history", h((req) => jump(req.params.id, Number(req.body.to))));
+app.post("/api/exports/:x/cancel", h(async (req) => cancelExport(req.params.x)));
+app.get("/api/models", h(async () => MODELS));
+
+const send = { acceptRanges: true, dotfiles: "deny" as const, maxAge: "1h" };
+app.get("/media/:id/:file", (req, res, next) => {
+  try { res.sendFile(req.params.file, { ...send, root: mediaPath(req.params.id) }, (e) => { if (e && !res.headersSent) next(); }); } catch (e) { next(e); }
+});
+app.get("/exports/:id/:file", (req, res, next) => {
+  try { res.sendFile(req.params.file, { ...send, root: dir(req.params.id, "exports") }, (e) => { if (e && !res.headersSent) next(); }); } catch (e) { next(e); }
+});
+app.get("/library/:id/:file", (req, res, next) => { res.sendFile(path.join(req.params.id, req.params.file), { ...send, root: libraryRoot }, (e) => { if (e && !res.headersSent) next(); }); });
+app.use(["/library", "/media", "/exports", "/api"], (_q, res) => void res.status(404).json({ error: "Not found" }));
+
+const vite = await createVite({ root: ROOT, configFile: path.join(ROOT, "vite.config.ts"), appType: "spa", server: { middlewareMode: true, hmr: { server: http } } });
+app.use(vite.middlewares);
+app.use((e: Error, _q: Request, res: Response, next: NextFunction) => {
+  if (res.headersSent) return next(e);
+  if (!(e instanceof EditError)) console.error(e);
+  res.status(e instanceof EditError ? 400 : 500).json({ error: e.message });
+});
+
+const wss = new WebSocketServer({ noServer: true });
+const rooms = new Map<string, Set<import("ws").WebSocket>>();
+onMessage((id, msg) => {
+  const room = rooms.get(id);
+  if (!room?.size) return;
+  const s = JSON.stringify(msg);
+  for (const ws of room) ws.send(s);
+});
+http.on("upgrade", (req, socket, head) => {
+  const url = new URL(req.url ?? "/", "http://x");
+  if (url.pathname !== "/ws") return; // Vite's own live-reload socket
+  if (!HOSTS.has(req.headers.host ?? "") || !sameOrigin(req.headers.origin)) return void socket.destroy();
+  wss.handleUpgrade(req, socket, head, async (ws) => {
+    const id = url.searchParams.get("project") ?? "";
+    try {
+      const [snap, runs] = [await snapshot(id), await listRuns(id)];
+      if (!rooms.has(id)) rooms.set(id, new Set());
+      rooms.get(id)!.add(ws);
+      ws.on("close", () => rooms.get(id)?.delete(ws));
+      ws.send(JSON.stringify(snap));
+      ws.send(JSON.stringify({ type: "runs", runs }));
+      ws.send(JSON.stringify({ type: "exports", exports: listExports(id) }));
+    } catch { ws.close(4004, "Project not found"); }
+  });
+});
+
+http.on("error", (e: NodeJS.ErrnoException) => {
+  console.error(e.code === "EADDRINUSE" ? `Port ${PORT} is in use. Is the editor already open? (Set PORT to use another one.)` : e);
+  process.exit(1);
+});
+http.listen(PORT, "127.0.0.1", () => {
+  console.log(`\n  Editor ready: http://localhost:${PORT}\n`);
+  getBundle().then(() => console.log("  Renderer ready"), (e) => console.error("Renderer failed to build:", e.message));
+});
+
+let closing = false;
+const quit = async () => {
+  if (closing) return;
+  closing = true;
+  stopAll();
+  await Promise.race([Promise.all([flush(), closeRenderer()]), new Promise((r) => setTimeout(r, 4000))]);
+  process.exit(0);
+};
+process.on("SIGINT", quit);
+process.on("SIGTERM", quit);

@@ -1,0 +1,212 @@
+// Every action in one list. The menus, right-click menu, command search, shortcut
+// sheet and keyboard all read from here, so nothing can exist in one and not another.
+import { ANIMATIONS, LAYOUTS, animation, beatFrames, duck } from "../../shared/auto.ts";
+import { fromSrt } from "../../shared/interchange.ts";
+import { gradeOf } from "../../shared/looks.ts";
+import { type Clip, TRANSITIONS, clipEnd, isMedia, projectDuration, uid } from "../../shared/model.ts";
+import type { Op } from "../../shared/ops.ts";
+import * as act from "./actions.ts";
+import { type Workspace, api, ask, edit, get, getFrame, importFiles, notify, player, redo, seek, set, setLayout, undo, working } from "./store.ts";
+
+export type Command = { id: string; label: string; menu: string; key?: string; run: () => unknown; when?: () => boolean; sep?: boolean };
+const P = () => get().project!;
+const sel = () => P().clips.filter((c) => get().selection.includes(c.id));
+const some = () => get().selection.length > 0;
+const base = () => `/projects/${P().id}`;
+const patchAll = (patch: Partial<Clip>, label: string, f: (c: Clip) => boolean = () => true) => { const ids = sel().filter(f).map((c) => c.id); if (ids.length) return edit([{ type: "updateMany", ids, patch }], label); };
+const visual = (c: Clip) => c.kind !== "audio";
+
+export const process = (effect: string, label: string) => {
+  const clips = sel().filter(isMedia).map((c) => c.id);
+  if (!clips.length) return notify("Select a video or audio clip first");
+  return working(`${label}…`, api(base() + "/process", { clips, effect }));
+};
+export function transition(name: string) {
+  const p = P(), f = getFrame();
+  let cs = sel().filter(visual);
+  if (!cs.length) { const near = p.clips.filter((c) => c.trackId === "V1" && p.clips.some((x) => x.trackId === "V1" && clipEnd(x) === c.start)).sort((a, b) => Math.abs(a.start - f) - Math.abs(b.start - f))[0]; if (near) cs = [near]; }
+  cs = cs.filter((c) => p.clips.some((x) => x.trackId === c.trackId && clipEnd(x) === c.start));
+  if (!cs.length) return notify("A transition needs a clip with another one right before it");
+  return edit([{ type: "updateMany", ids: cs.map((c) => c.id), patch: { transition: name, transitionFrames: cs[0].transitionFrames ?? Math.round(p.fps * 0.4) } }], `Transition: ${name}`);
+}
+export const animate = (name: string) => { const cs = sel().filter(visual); return cs.length ? edit(cs.flatMap((c) => animation(P(), c, name)), `Animate: ${name}`) : notify("Select a clip to animate"); };
+const pick = (accept: string) => new Promise<File[]>((done) => { const i = Object.assign(document.createElement("input"), { type: "file", accept, multiple: true }); i.onchange = () => done([...i.files!]); i.click(); });
+const save = (name: string, body: string) => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([body])); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+
+let grade: Partial<Clip> | null = null, attributes: Partial<Clip> | null = null;
+let recorder: MediaRecorder | null = null;
+async function record() {
+  if (recorder) { recorder.stop(); return; }
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false } }).catch(() => null);
+  if (!stream) return notify("The microphone is not available. Allow it in the browser and try again.", true);
+  const parts: Blob[] = [], at = getFrame(), fps = P().fps, r = (recorder = new MediaRecorder(stream));
+  // The picture takes a moment to start moving after the microphone does. Measure that and
+  // skip it, so words land on the frame that was on screen when they were said.
+  let lead = 0, t0 = 0;
+  const watch = () => {
+    if (recorder !== r) return;
+    const f = getFrame();
+    if (f > at && t0) lead = Math.max(0, (performance.now() - t0) / 1000 - (f - at) / fps); else requestAnimationFrame(watch);
+  };
+  r.onstart = () => { t0 = performance.now(); };
+  r.ondataavailable = (e) => parts.push(e.data);
+  r.onstop = async () => {
+    recorder = null;
+    set({ recording: false });
+    player.current?.pause();
+    stream.getTracks().forEach((t) => t.stop());
+    const [a] = await importFiles([new File(parts, `Voice-over ${new Date().toLocaleTimeString().replace(/:/g, ".")}.webm`)]);
+    if (!a) return;
+    const srcIn = Math.min(lead, Math.max(0, a.duration - 0.1));
+    set({ selection: await edit([{ type: "add", clip: { id: uid("c"), kind: "audio", assetId: a.id, trackId: "A1", start: at, srcIn, duration: Math.max(1, Math.floor((a.duration - srcIn) * fps)) } }], "Voice-over") });
+  };
+  r.start();
+  set({ recording: true });
+  player.current?.play();
+  watch();
+}
+const page = (w: Workspace) => () => set({ workspace: w, ...(w === "audio" ? { bin: "sounds" } : {}) });
+const jump = (dir: 1 | -1) => { const f = getFrame(), ms = (P().markers ?? []).map((m) => m.frame), t = dir > 0 ? ms.find((m) => m > f) : ms.filter((m) => m < f).at(-1); if (t !== undefined) seek(t); };
+// Video decoders only run forwards, so backwards play steps the playhead by the clock: always true speed, silent.
+let backwards: { speed: number; raf: number } | null = null;
+export const stopBack = () => { if (backwards) cancelAnimationFrame(backwards.raf); backwards = null; };
+function back() {
+  const speed = Math.min(8, (backwards?.speed ?? 0.5) * 2), from = getFrame(), t0 = performance.now(), fps = P().fps;
+  stopBack();
+  player.current?.pause();
+  const me = (backwards = { speed, raf: 0 });
+  let due = from;
+  const tick = () => {
+    if (backwards !== me || getFrame() !== due) return; // stopped, or the playhead was moved by hand
+    due = Math.max(0, from - Math.floor(((performance.now() - t0) / 1000) * fps * speed));
+    seek(due);
+    if (due > 0) me.raf = requestAnimationFrame(tick); else stopBack();
+  };
+  tick();
+}
+const forward = () => { stopBack(); const { rate, playing } = get(); set({ rate: playing ? Math.min(4, rate * 2) : 1 }); player.current?.play(); };
+
+export const COMMANDS: Command[] = [
+  { id: "import", label: "Import media…", menu: "File", key: "Ctrl+I", run: async () => { const f = await pick("video/*,audio/*,image/*,.mkv,.mov"); set({ bin: "media" }); void importFiles(f); } },
+  { id: "importSrt", label: "Import subtitles (SRT) for selected clip…", menu: "File", when: () => sel().some(isMedia), run: async () => { const c = sel().find(isMedia)!; const [f] = await pick(".srt"); if (!f) return; const words = fromSrt(await f.text()); return words.length ? edit([{ type: "words", assetId: c.assetId!, words }], "Import subtitles") : notify("No subtitles found in that file", true); } },
+  { id: "saveItem", label: "Save selection to library…", menu: "File", key: "Ctrl+S", when: some, run: async () => { const name = await ask("Save to library as", sel()[0]?.text?.split("\n")[0] || sel()[0]?.name); if (name) { const ok = await working("Saving…", api(base() + "/library", { clips: get().selection, name })); if (ok) { set({ library: get().library + 1, bin: "saved" }); notify(`Saved “${name}”. It is available in every project.`); } } } },
+  { id: "deliver", label: "Export…", menu: "File", key: "Ctrl+E", run: page("deliver") },
+  { id: "snapshot", label: "Save current frame as PNG", menu: "File", run: () => { const a = document.createElement("a"); a.href = `/api${base()}/frame/${getFrame()}`; a.download = ""; a.click(); notify("Rendering the frame at full size…"); } },
+  { id: "script", label: "Save transcript as text", menu: "File", run: async () => { const { timelineWords } = await import("../../shared/captions.ts"); save(`${P().name}.txt`, timelineWords(P()).map((w) => w.t).join(" ")); } },
+  { id: "home", label: "All projects", menu: "File", sep: true, run: () => { location.hash = ""; } },
+
+  { id: "undo", label: "Undo", menu: "Edit", key: "Ctrl+Z", when: () => !!get().undo, run: undo },
+  { id: "redo", label: "Redo", menu: "Edit", key: "Ctrl+Y", when: () => !!get().redo, run: redo },
+  { id: "history", label: "Show history", menu: "Edit", run: () => set({ bin: "history", workspace: "edit" }) },
+  { id: "cut", label: "Cut", menu: "Edit", key: "Ctrl+X", sep: true, when: some, run: () => { act.copy(); act.remove(false); } },
+  { id: "copy", label: "Copy", menu: "Edit", key: "Ctrl+C", when: some, run: act.copy },
+  { id: "paste", label: "Paste at playhead", menu: "Edit", key: "Ctrl+V", run: act.paste },
+  { id: "duplicate", label: "Duplicate after", menu: "Edit", key: "Ctrl+D", when: some, run: async () => { const cs = sel(), d = Math.max(...cs.map(clipEnd)) - Math.min(...cs.map((c) => c.start)); const g = new Map<string, string>(); set({ selection: await edit(cs.map((c): Op => ({ type: "add", insert: cs.length === 1, clip: { ...c, id: uid("c"), groupId: c.groupId && (g.get(c.groupId) ?? (g.set(c.groupId, uid("g")), g.get(c.groupId))), start: c.start + d } })), "Duplicate") }); } },
+  { id: "copyGrade", label: "Copy colour", menu: "Edit", sep: true, when: () => sel().some(visual), run: () => { grade = gradeOf(sel().find(visual)!); notify("Colour copied"); } },
+  { id: "pasteGrade", label: "Paste colour", menu: "Edit", when: () => some() && !!grade, run: () => patchAll(grade!, "Paste colour", visual) },
+  { id: "copyAttr", label: "Copy all settings", menu: "Edit", key: "Ctrl+Alt+C", when: some, run: () => { const c = sel()[0]; attributes = { ...gradeOf(c), x: c.x, y: c.y, scale: c.scale, rotation: c.rotation, opacity: c.opacity, volume: c.volume, fadeIn: c.fadeIn, fadeOut: c.fadeOut, blend: c.blend ?? "normal", crop: c.crop, mask: c.mask, keyframes: c.keyframes }; notify("Settings copied"); } },
+  { id: "pasteAttr", label: "Paste all settings", menu: "Edit", key: "Ctrl+Alt+V", when: () => some() && !!attributes, run: () => patchAll(attributes!, "Paste settings") },
+  { id: "selectAll", label: "Select all", menu: "Edit", key: "Ctrl+A", sep: true, run: () => set({ selection: P().clips.map((c) => c.id) }) },
+  { id: "selectAfter", label: "Select everything after playhead", menu: "Edit", run: () => set({ selection: P().clips.filter((c) => c.start >= getFrame()).map((c) => c.id) }) },
+  { id: "deselect", label: "Deselect", menu: "Edit", key: "Esc", run: () => set({ selection: [], tool: "select", menu: null }) },
+  { id: "delete", label: "Delete, leave gap", menu: "Edit", key: "Del", sep: true, when: some, run: () => act.remove(false) },
+  { id: "rippleDelete", label: "Delete and close gap", menu: "Edit", key: "Shift+Del", when: some, run: () => act.remove(true) },
+
+  { id: "split", label: "Split at playhead", menu: "Clip", key: "S", run: act.split },
+  { id: "splitAll", label: "Split all tracks at playhead", menu: "Clip", key: "Shift+S", run: () => { const f = getFrame(), ids = P().clips.filter((c) => c.start < f && clipEnd(c) > f && !P().tracks.find((t) => t.id === c.trackId)?.locked).map((c) => c.id); return ids.length ? edit([{ type: "split", ids, frame: f }], "Split all") : notify("Nothing under the playhead"); } },
+  { id: "trimStart", label: "Trim start to playhead", menu: "Clip", key: "Q", run: () => act.trimToPlayhead("start") },
+  { id: "trimEnd", label: "Trim end to playhead", menu: "Clip", key: "W", run: () => act.trimToPlayhead("end") },
+  { id: "nudgeL", label: "Nudge one frame left", menu: "Clip", key: ",", when: some, run: () => act.nudge(-1) },
+  { id: "nudgeR", label: "Nudge one frame right", menu: "Clip", key: ".", when: some, run: () => act.nudge(1) },
+  { id: "group", label: "Group", menu: "Clip", key: "Ctrl+G", sep: true, when: () => get().selection.length > 1, run: () => edit([{ type: "group", ids: get().selection }], "Group") },
+  { id: "ungroup", label: "Ungroup", menu: "Clip", key: "Ctrl+Shift+G", when: () => sel().some((c) => c.groupId), run: () => edit([{ type: "ungroup", ids: get().selection }], "Ungroup") },
+  { id: "enable", label: "Turn clip on or off", menu: "Clip", key: "D", when: some, run: () => patchAll({ disabled: !sel()[0].disabled }, sel()[0].disabled ? "Turn on" : "Turn off") },
+  { id: "rename", label: "Rename…", menu: "Clip", when: () => sel().length === 1, run: async () => { const n = await ask("Clip name", sel()[0].name); if (n) return patchAll({ name: n }, "Rename"); } },
+  { id: "freeze", label: "Freeze frame at playhead", menu: "Clip", key: "Shift+F", sep: true, run: () => { const f = getFrame(), c = P().clips.filter((x) => x.kind === "video" && x.start <= f && clipEnd(x) > f).sort((a) => (get().selection.includes(a.id) ? -1 : 1))[0]; return c ? working("Freezing the frame…", api(base() + "/freeze", { clip: c.id, frame: f })) : notify("Put the playhead on a video clip"); } },
+  { id: "reverse", label: "Reverse", menu: "Clip", when: () => sel().some(isMedia), run: () => process("reverse", "Reversing") },
+  { id: "stabilize", label: "Stabilise", menu: "Clip", when: () => sel().some((c) => c.kind === "video"), run: () => process("stabilize", "Stabilising") },
+  { id: "smooth", label: "Smooth slow motion", menu: "Clip", when: () => sel().some((c) => c.kind === "video"), run: () => process("smooth", "Building in-between frames") },
+  { id: "scenes", label: "Cut at every shot change", menu: "Clip", when: () => sel().some((c) => c.kind === "video"), run: async () => { const r = await working("Looking for shot changes…", api<{ cuts: number }>(base() + "/scenes", { clip: sel().find((c) => c.kind === "video")!.id })); if (r) notify(r.cuts ? `${r.cuts} shot changes cut` : "No shot changes found"); } },
+  { id: "flipH", label: "Flip horizontally", menu: "Clip", sep: true, when: () => sel().some(visual), run: () => patchAll({ flipX: !sel().find(visual)!.flipX }, "Flip", visual) },
+  { id: "flipV", label: "Flip vertically", menu: "Clip", when: () => sel().some(visual), run: () => patchAll({ flipY: !sel().find(visual)!.flipY }, "Flip", visual) },
+  { id: "resetFrame", label: "Reset position and size", menu: "Clip", when: () => sel().some(visual), run: () => patchAll({ x: 0, y: 0, scale: 1, rotation: 0, crop: { l: 0, t: 0, r: 0, b: 0 }, flipX: false, flipY: false }, "Reset position", visual) },
+  { id: "clearKeys", label: "Remove all keyframes", menu: "Clip", when: () => sel().some((c) => c.keyframes), run: () => patchAll({ keyframes: {} }, "Remove keyframes") },
+  ...Object.entries(LAYOUTS).map(([name, f], i): Command => ({ id: "layout" + i, label: name, menu: "Layout", when: () => sel().some(visual), run: () => patchAll(f(P().width, P().height), `Layout: ${name}`, visual) })),
+
+  { id: "marker", label: "Add marker", menu: "Timeline", key: "M", run: () => edit([{ type: "marker", frame: getFrame() }], "Add marker") },
+  { id: "markerName", label: "Add named marker…", menu: "Timeline", key: "Shift+M", run: async () => { const f = getFrame(), n = await ask("Marker name"); if (n !== null) return edit([{ type: "marker", frame: f, name: n }], "Add marker"); } },
+  { id: "nextMarker", label: "Next marker", menu: "Timeline", key: "Shift+↓", run: () => jump(1) },
+  { id: "prevMarker", label: "Previous marker", menu: "Timeline", key: "Shift+↑", run: () => jump(-1) },
+  { id: "beats", label: "Markers on beats of selected music", menu: "Timeline", when: () => sel().some((c) => c.kind === "audio"), run: () => { const fs = sel().flatMap((c) => beatFrames(P(), c)); return fs.length ? edit(fs.map((frame): Op => ({ type: "marker", frame, name: "beat", color: "#ff9ccf" })), "Markers on beats") : notify("No steady beat found in that clip"); } },
+  { id: "clearMarkers", label: "Remove all markers", menu: "Timeline", when: () => !!P().markers?.length, run: () => edit(P().markers!.map((m): Op => ({ type: "editMarker", id: m.id, patch: null })), "Remove markers") },
+  { id: "in", label: "Mark in", menu: "Timeline", key: "I", sep: true, run: () => { const o = P().outPoint ?? null, f = getFrame(); return edit([{ type: "range", in: f, out: o !== null && o <= f ? null : o }], "Mark in"); } },
+  { id: "out", label: "Mark out", menu: "Timeline", key: "O", run: () => { const i = P().inPoint ?? null, f = getFrame() + 1; return edit([{ type: "range", in: i !== null && i >= f ? null : i, out: f }], "Mark out"); } },
+  { id: "clearRange", label: "Clear in and out", menu: "Timeline", key: "Alt+X", run: () => edit([{ type: "range", in: null, out: null }], "Clear in and out") },
+  { id: "cutRange", label: "Cut out the marked range", menu: "Timeline", when: () => P().inPoint != null && P().outPoint != null, run: () => edit([{ type: "cutRange", from: P().inPoint!, to: P().outPoint! }, { type: "range", in: null, out: null }], "Cut range") },
+  { id: "gaps", label: "Close gaps on main track", menu: "Timeline", sep: true, run: () => edit([{ type: "closeGaps", trackId: "V1" }], "Close gaps") },
+  { id: "addV", label: "Add video track", menu: "Timeline", run: () => edit([{ type: "addTrack", kind: "visual" }], "Add track") },
+  { id: "addA", label: "Add audio track", menu: "Timeline", run: () => edit([{ type: "addTrack", kind: "audio" }], "Add track") },
+  { id: "ripple", label: "Ripple on or off", menu: "Timeline", key: "R", sep: true, run: () => set({ ripple: !get().ripple }) },
+  { id: "snap", label: "Snapping on or off", menu: "Timeline", key: "N", run: () => set({ snap: !get().snap }) },
+
+  { id: "text", label: "Text", menu: "Insert", key: "T", run: act.addText },
+  { id: "captions", label: "Captions from speech", menu: "Insert", key: "C", run: act.addCaptions },
+  { id: "adjust", label: "Adjustment layer", menu: "Insert", run: async () => { const p = P(); set({ selection: await edit([{ type: "add", clip: { id: uid("c"), kind: "adjust", name: "Adjustment", start: getFrame(), duration: p.fps * 3 } }], "Adjustment layer") }); } },
+  { id: "elements", label: "Titles, callouts and shapes…", menu: "Insert", run: () => set({ bin: "elements" }) },
+  { id: "sounds", label: "Sound effects…", menu: "Insert", run: () => set({ bin: "sounds" }) },
+
+  { id: "detach", label: "Detach audio from video", menu: "Audio", when: () => sel().some((c) => c.kind === "video"), run: () => edit(sel().filter((c) => c.kind === "video").map((c): Op => ({ type: "detachAudio", id: c.id })), "Detach audio") },
+  { id: "duck", label: "Lower music while someone speaks", menu: "Audio", run: () => { const p = P(), s = sel().filter((c) => c.kind === "audio"), cs = s.length ? s : p.clips.filter((c) => c.trackId === "A2"); return cs.length ? edit(duck(p, cs.map((c) => c.id)), "Duck music") : notify("Select the music clip first"); } },
+  { id: "mute", label: "Mute or unmute clip", menu: "Audio", key: "Shift+D", when: () => sel().some(isMedia), run: () => patchAll({ volume: sel().find(isMedia)!.volume ? 0 : 1 }, "Mute", isMedia) },
+  { id: "record", label: "Record voice-over", menu: "Audio", run: record },
+  ...[["voice", "Enhance voice"], ["denoise", "Reduce noise"], ["normalize", "Normalise loudness"], ["compress", "Compress"], ["deess", "De-ess"], ["declick", "Remove clicks"], ["bass", "Bass boost"], ["treble", "Brighten"], ["radio", "Telephone"], ["muffled", "Muffled"], ["echo", "Echo"], ["room", "Room reverb"], ["deep", "Deeper voice"], ["high", "Higher voice"]]
+    .map(([k, label], i): Command => ({ id: "snd_" + k, label, menu: "Audio", sep: i === 0, when: () => sel().some(isMedia), run: () => process(k, label) })),
+
+  ...TRANSITIONS.filter((t) => t !== "none").map((t): Command => ({ id: "tr_" + t, label: t[0].toUpperCase() + t.slice(1), menu: "Transition", run: () => transition(t) })),
+  { id: "tr_none", label: "Remove transition", menu: "Transition", sep: true, when: () => sel().some((c) => c.transition), run: () => patchAll({ transition: "none" }, "Remove transition") },
+  ...ANIMATIONS.map((a): Command => ({ id: "an_" + a, label: a[0].toUpperCase() + a.slice(1), menu: "Animate", when: () => sel().some(visual), run: () => animate(a) })),
+
+  ...(["edit", "colour", "audio", "deliver"] as const).map((w, i): Command => ({ id: "ws_" + w, label: `${w[0].toUpperCase() + w.slice(1)} page`, menu: "View", key: `Shift+${i + 1}`, run: page(w) })),
+  { id: "vAgent", label: "Agent panel", menu: "View", sep: true, run: () => setLayout({ showAgent: !get().layout.showAgent }) },
+  { id: "vBin", label: "Media panel", menu: "View", run: () => setLayout({ showBin: !get().layout.showBin }) },
+  { id: "vSide", label: "Inspector", menu: "View", run: () => setLayout({ showSide: !get().layout.showSide }) },
+  { id: "follow", label: "Follow agents in the preview", menu: "View", run: () => { set({ follow: !get().follow }); notify(get().follow ? "The preview follows agents as they draw" : "The preview stays where you put it"); } },
+  { id: "tall", label: "Taller tracks", menu: "View", run: () => set({ tall: !get().tall }) },
+  { id: "guides", label: "Safe areas and thirds", menu: "View", key: "G", run: () => set({ guides: !get().guides }) },
+  { id: "loop", label: "Loop playback", menu: "View", run: () => set({ loop: !get().loop }) },
+  { id: "fullscreen", label: "Full screen preview", menu: "View", key: "F", run: () => { try { player.current?.requestFullscreen(); } catch { notify("Full screen is not available here"); } } },
+  { id: "zoomIn", label: "Zoom timeline in", menu: "View", key: "+", sep: true, run: () => set({ pxPerSec: Math.min(1200, get().pxPerSec * 1.4) }) },
+  { id: "zoomOut", label: "Zoom timeline out", menu: "View", key: "-", run: () => set({ pxPerSec: Math.max(4, get().pxPerSec / 1.4) }) },
+  { id: "fit", label: "Fit timeline", menu: "View", key: "Shift+Z", run: () => { const w = document.querySelector(".scroller")?.clientWidth ?? 900; set({ pxPerSec: Math.max(4, Math.min(1200, ((w - 190) * P().fps) / projectDuration(P()))) }); } },
+
+  { id: "play", label: "Play or pause", menu: "Play", key: "Space", run: () => { if (backwards) stopBack(); else act.togglePlay(); } },
+  { id: "back", label: "Play backwards, again for faster", menu: "Play", key: "J", run: back },
+  { id: "pause", label: "Pause", menu: "Play", key: "K", run: () => { stopBack(); player.current?.pause(); set({ rate: 1 }); } },
+  { id: "fwd", label: "Play forwards, again for faster", menu: "Play", key: "L", run: forward },
+
+  { id: "blade", label: "Blade tool", menu: "Tools", key: "B", run: () => set({ tool: "blade" }) },
+  { id: "select", label: "Selection tool", menu: "Tools", key: "V", run: () => set({ tool: "select" }) },
+  { id: "palette", label: "Search every command", menu: "Help", key: "Ctrl+K", run: () => set({ dialog: "palette" }) },
+  { id: "keys", label: "Keyboard shortcuts", menu: "Help", key: "?", run: () => set({ dialog: "keys" }) },
+];
+const byId = new Map(COMMANDS.map((c) => [c.id, c]));
+export function run(id: string) {
+  const c = byId.get(id);
+  if (!c || !get().project) return;
+  if (c.when && !c.when()) return notify("Select a clip that this applies to first");
+  void Promise.resolve(c.run()).catch((e: Error) => notify(e.message, true));
+}
+const names: Record<string, string> = { " ": "Space", delete: "Del", backspace: "Del", escape: "Esc", arrowdown: "↓", arrowup: "↑", "=": "+" };
+const byKey = new Map(COMMANDS.filter((c) => c.key).map((c) => [c.key!.toLowerCase(), c.id]));
+export function onKey(e: KeyboardEvent) {
+  if (!get().project || get().ask) return;
+  if (get().dialog || get().menu) { if (e.key === "Escape") set({ dialog: null, menu: null }); return; }
+  const typing = (e.target as HTMLElement).closest("input:not([type=range]):not([type=checkbox]), textarea, select, [contenteditable]");
+  const k = e.key.toLowerCase(), name = names[k] ?? (e.shiftKey && /^Digit\d$/.test(e.code) ? e.code.slice(5) : k), mod = e.ctrlKey || e.metaKey;
+  if (typing && !(mod && k === "k")) return;
+  if (mod && k === "c" && getSelection()?.toString()) return;
+  const combo = [mod && "ctrl", e.altKey && "alt", e.shiftKey && name !== "+" && name !== "?" && "shift", name.toLowerCase()].filter(Boolean).join("+");
+  const id = combo === "ctrl+shift+z" ? "redo" : byKey.get(combo);
+  if (id) { e.preventDefault(); if (id === "play") (document.activeElement as HTMLElement)?.blur(); if (id !== "copy" || some()) run(id); return; }
+  act.onKey(e);
+}

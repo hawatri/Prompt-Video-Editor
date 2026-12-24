@@ -1,0 +1,204 @@
+// The project document. Everything on the timeline is stored in whole frames;
+// positions inside source media (srcIn) are in seconds, so a clip's content can
+// be slipped by single milliseconds independently of the frame grid.
+
+export type Word = { t: string; s: number; e: number; b?: boolean }; // b: starts a new caption (from a subtitle file)
+
+export type Asset = {
+  id: string;
+  name: string;
+  kind: "video" | "audio" | "image";
+  file: string; // file name inside the project's media folder
+  proxy?: string; // browser-friendly preview copy
+  duration: number; // seconds (0 for images)
+  width?: number;
+  height?: number;
+  fps?: number;
+  hasAudio: boolean;
+  status: "processing" | "ready" | "error";
+  error?: string;
+  transcript?: { language: string; words: Word[] };
+  transcriptStatus?: "queued" | "running" | "done" | "error";
+  beats?: number[]; // seconds
+  bpm?: number;
+  credit?: { creator: string; license: string; url: string }; // for sounds from the open library
+  role?: "reference"; // shows agents the style to aim for; never placed in the video
+  madeBy?: string; // e.g. "Reverse of talk.mp4"
+  silences?: [number, number][]; // seconds
+};
+
+export type TrackKind = "visual" | "audio";
+export type Track = {
+  id: string;
+  name: string;
+  kind: TrackKind;
+  hidden?: boolean;
+  muted?: boolean;
+  locked?: boolean;
+  solo?: boolean;
+  volume?: number; // track fader, 1 = unchanged
+  sync: boolean; // moves along when another track is ripple-edited
+};
+
+export type ClipKind = "video" | "audio" | "image" | "text" | "captions" | "motion" | "adjust";
+export type Ease = "linear" | "in" | "out" | "inOut" | "hold";
+export type Keyframe = { f: number; v: number; ease?: Ease }; // f is relative to clip start
+export const ANIMATABLE = ["x", "y", "scale", "rotation", "opacity", "volume", "brightness", "contrast", "saturation", "blur", "temperature", "tint", "hue", "vignette", "grain", "sharpen"] as const;
+export type Animatable = (typeof ANIMATABLE)[number];
+
+/** Value of an effect on clips that never touched it. */
+export const NEUTRAL = { brightness: 1, contrast: 1, saturation: 1, blur: 0, temperature: 0, tint: 0, hue: 0, vignette: 0, grain: 0, sharpen: 0 } as const;
+
+export const TEXT_ANIMATIONS = ["none", "fade", "rise", "pop", "words", "typewriter"] as const;
+export const TEXT_STYLES = ["plain", "bold", "box", "lower-third"] as const;
+export const TRANSITIONS = ["none", "dissolve", "slide", "slide up", "push", "wipe", "wipe up", "iris", "zoom", "blur", "spin", "flash", "dip to black", "glitch"] as const;
+export const CAPTION_STYLES = ["clean", "highlight", "box", "single"] as const;
+export const FONTS = ["Inter", "Poppins", "Anton", "Bebas Neue", "Playfair Display", "Caveat"] as const;
+
+export type RGB = [number, number, number];
+export const BLENDS = ["normal", "screen", "multiply", "overlay", "soft-light", "hard-light", "lighten", "darken", "color-dodge", "color-burn", "difference", "exclusion", "hue", "saturation", "color", "luminosity"] as const;
+export type Marker = { id: string; frame: number; name: string; color: string };
+
+export type Clip = {
+  id: string;
+  trackId: string;
+  kind: ClipKind;
+  name: string;
+  start: number; // frames
+  duration: number; // frames
+  assetId?: string;
+  srcIn: number; // seconds
+  speed: number;
+  volume: number; // 0..2
+  fadeIn: number; // frames
+  fadeOut: number; // frames
+  x: number; // px from centre
+  y: number;
+  scale: number;
+  rotation: number;
+  opacity: number;
+  fit: "cover" | "contain";
+  transition?: string; // how this clip arrives over the one it touches on its left
+  transitionFrames?: number;
+  // picture effects; missing means neutral
+  brightness?: number; // 1 = unchanged
+  contrast?: number;
+  saturation?: number; // 0 = grey
+  blur?: number; // px at project resolution
+  temperature?: number; // -1 cool .. 1 warm
+  tint?: number; // -1 green .. 1 magenta
+  hue?: number; // degrees
+  vignette?: number; // 0..1
+  grain?: number; // 0..1
+  sharpen?: number; // 0..1
+  lift?: RGB; // colour wheels: offset added to shadows / midtones / highlights per channel, 0 = neutral
+  gamma?: RGB;
+  gain?: RGB;
+  chroma?: { key: "green" | "blue"; strength: number; soft: number };
+  blend?: string;
+  flipX?: boolean;
+  flipY?: boolean;
+  crop?: { l: number; t: number; r: number; b: number }; // fractions of the frame
+  mask?: { shape: "ellipse" | "rectangle"; x: number; y: number; w: number; h: number; feather: number; round: number; invert: boolean }; // fractions; x, y from centre
+  groupId?: string;
+  disabled?: boolean;
+  tag?: string; // colour label on the timeline
+  look?: string; // see looks.ts
+  lookStrength?: number; // 0..1
+  keyframes?: Partial<Record<Animatable, Keyframe[]>>;
+  // text + captions
+  text?: string;
+  color?: string;
+  accent?: string;
+  font?: string;
+  fontSize?: number;
+  textStyle?: string;
+  animation?: string;
+  wordsPerLine?: number;
+  uppercase?: boolean;
+  // motion graphic: a Remotion component written by an agent
+  code?: string;
+  compiled?: string;
+};
+
+export type Project = {
+  id: string;
+  name: string;
+  fps: number;
+  width: number;
+  height: number;
+  assets: Asset[];
+  tracks: Track[]; // first = bottom layer
+  clips: Clip[];
+  markers?: Marker[];
+  inPoint?: number | null; // export range, frames
+  outPoint?: number | null;
+  updatedAt: number;
+};
+
+export const uid = (prefix: string) => prefix + "_" + Math.random().toString(36).slice(2, 8);
+
+export const clipEnd = (c: Clip) => c.start + c.duration;
+export const projectDuration = (p: Project) => Math.max(1, ...p.clips.map(clipEnd));
+export const isMedia = (c: Clip) => c.kind === "video" || c.kind === "audio";
+export const trackKindFor = (k: ClipKind): TrackKind => (k === "audio" ? "audio" : "visual");
+/** Source position (seconds) shown at an absolute timeline frame. */
+export const sourceTime = (c: Clip, frame: number, fps: number) => c.srcIn + ((frame - c.start) / fps) * c.speed;
+
+export const newProject = (id: string, name: string, o: Partial<Project> = {}): Project => ({
+  id, name, fps: 30, width: 1080, height: 1920, assets: [], clips: [], updatedAt: Date.now(),
+  tracks: [
+    { id: "V1", name: "Main", kind: "visual", sync: true },
+    { id: "V2", name: "B-roll", kind: "visual", sync: true },
+    { id: "V3", name: "Graphics", kind: "visual", sync: true },
+    { id: "V4", name: "Captions", kind: "visual", sync: true },
+    { id: "A1", name: "Voice / SFX", kind: "audio", sync: true },
+    { id: "A2", name: "Music", kind: "audio", sync: false },
+  ],
+  ...o,
+});
+
+const applyEase = (t: number, e: Ease = "inOut") =>
+  e === "hold" ? 0 : e === "linear" ? t : e === "in" ? t * t * t : e === "out" ? 1 - (1 - t) ** 3
+    : t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+
+/** Value of a property at a clip-relative frame. */
+export function valueAt(c: Clip, prop: Animatable, f: number): number {
+  const ks = c.keyframes?.[prop];
+  if (!ks?.length) return c[prop] ?? NEUTRAL[prop as keyof typeof NEUTRAL];
+  if (f <= ks[0].f) return ks[0].v;
+  for (let i = 1; i < ks.length; i++) {
+    if (f < ks[i].f) {
+      const a = ks[i - 1], b = ks[i];
+      return a.v + (b.v - a.v) * applyEase((f - a.f) / (b.f - a.f), b.ease);
+    }
+  }
+  return ks[ks.length - 1].v;
+}
+
+/** Fade multiplier from fadeIn / fadeOut at a clip-relative frame. */
+export function fadeAt(c: Clip, f: number): number {
+  let m = 1;
+  if (c.fadeIn > 0) m = Math.min(m, f / c.fadeIn);
+  if (c.fadeOut > 0) m = Math.min(m, (c.duration - f) / c.fadeOut);
+  return Math.max(0, Math.min(1, m));
+}
+
+/** Frames of the transition into `c`, limited by the source left over in the clip before it. */
+export function transitionInto(p: Project, c: Clip): { prev: Clip; frames: number } | null {
+  if (!c.transition || c.transition === "none" || !c.transitionFrames) return null;
+  const prev = p.clips.find((x) => x.trackId === c.trackId && clipEnd(x) === c.start);
+  if (!prev) return null;
+  let room = Infinity;
+  const a = p.assets.find((x) => x.id === prev.assetId);
+  if (isMedia(prev) && a) room = Math.floor(((a.duration - sourceTime(prev, clipEnd(prev), p.fps)) / prev.speed) * p.fps);
+  const frames = Math.min(c.transitionFrames, c.duration, room);
+  return frames >= 1 ? { prev, frames } : null;
+}
+
+/** Is this track silent right now (muted, hidden, or another one is soloed)? */
+export const trackSilent = (p: Project, t: Track) => !!t.muted || (t.kind === "visual" && !!t.hidden) || (!t.solo && p.tracks.some((x) => x.solo));
+export const range = (p: Project): [number, number] => {
+  const end = projectDuration(p), a = Math.max(0, Math.min(end - 1, p.inPoint ?? 0));
+  return [a, Math.max(a + 1, Math.min(end, p.outPoint ?? end))];
+};

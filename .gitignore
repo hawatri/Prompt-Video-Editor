@@ -1,0 +1,15 @@
+# dependencies and caches
+node_modules/
+.cache/
+*.log
+
+# your videos, projects, exports and saved items
+projects/
+library/
+
+# local to this computer
+CLAUDE.md
+.claude/
+.env*
+.DS_Store
+Thumbs.db

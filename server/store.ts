@@ -1,0 +1,162 @@
+import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { type Asset, type Project, newProject, uid } from "../shared/model.ts";
+import { type Op, applyOps, EditError } from "../shared/ops.ts";
+
+export const ROOT = path.resolve(import.meta.dirname, "..");
+export const PROJECTS = process.env.EDITOR_PROJECTS ?? path.join(ROOT, "projects");
+export const dir = (id: string, ...rest: string[]) => {
+  if (!/^[a-z0-9_-]+$/i.test(id)) throw new EditError("Bad project id");
+  return path.join(PROJECTS, id, ...rest);
+};
+
+export type Author = "you" | "agent";
+type Entry = { before: Project; label: string; author: Author; runId?: string };
+type Open = { project: Project; undo: Entry[]; redo: Entry[]; saving?: Promise<void>; dirty: boolean };
+const open = new Map<string, Open>();
+
+type Listener = (projectId: string, msg: Record<string, unknown>) => void;
+const listeners = new Set<Listener>();
+export const onMessage = (l: Listener) => void listeners.add(l);
+export const emit: Listener = (id, msg) => listeners.forEach((l) => l(id, msg));
+
+async function save(id: string, o: Open) {
+  o.dirty = true;
+  if (o.saving) return;
+  o.saving = (async () => {
+    while (o.dirty) {
+      o.dirty = false;
+      const f = dir(id, "project.json");
+      await writeFile(f + ".tmp", JSON.stringify(o.project));
+      await rename(f + ".tmp", f);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  })().catch((e) => console.error("Could not save project", id, e)).finally(() => {
+    o.saving = undefined;
+    if (o.dirty) void save(id, o);
+  });
+}
+
+export async function createProject(name: string, o: Partial<Project> = {}) {
+  const p = newProject(uid("p"), name, o);
+  await mkdir(dir(p.id, "media"), { recursive: true });
+  await mkdir(dir(p.id, "exports"), { recursive: true });
+  open.set(p.id, { project: p, undo: [], redo: [], dirty: false });
+  await writeFile(dir(p.id, "project.json"), JSON.stringify(p));
+  return p;
+}
+
+export async function listProjects() {
+  const out: { id: string; name: string; updatedAt: number }[] = [];
+  for (const id of await readdir(PROJECTS).catch(() => [] as string[])) {
+    const p = open.get(id)?.project ?? (await readFile(path.join(PROJECTS, id, "project.json"), "utf8").then(JSON.parse, () => null));
+    if (p) out.push({ id: p.id, name: p.name, updatedAt: p.updatedAt });
+  }
+  return out.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+const loading = new Map<string, Promise<Open>>();
+async function get(id: string): Promise<Open> {
+  const o = open.get(id);
+  if (o) return o;
+  let l = loading.get(id);
+  if (!l) {
+    l = readFile(dir(id, "project.json"), "utf8").then(
+      (s) => {
+        const n: Open = { project: JSON.parse(s), undo: [], redo: [], dirty: false };
+        open.set(id, n);
+        return n;
+      },
+      () => { throw new EditError("Project not found"); },
+    ).finally(() => loading.delete(id));
+    loading.set(id, l);
+  }
+  return l;
+}
+export const getProject = async (id: string) => (await get(id)).project;
+
+export const snapshot = async (id: string) => {
+  const o = await get(id);
+  const last = o.undo.at(-1), next = o.redo.at(-1);
+  return { type: "project", project: o.project, undo: last?.label ?? null, redo: next?.label ?? null, undoRun: last?.runId ?? null };
+};
+
+const changed = (a: Project, b: Project) => {
+  const old = new Map(a.clips.map((c) => [c.id, JSON.stringify(c)]));
+  return b.clips.filter((c) => old.get(c.id) !== JSON.stringify(c)).map((c) => c.id);
+};
+
+async function publish(id: string, o: Open, before: Project, author: Author, label: string, runId?: string, ops?: Op[]) {
+  void save(id, o);
+  emit(id, { ...(await snapshot(id)), change: { author, label, runId, ops: author === "agent" ? ops : undefined, ids: changed(before, o.project) } });
+}
+
+export async function commit(id: string, ops: Op[], label: string, author: Author, runId?: string) {
+  const o = await get(id);
+  const before = o.project;
+  const r = applyOps(before, ops);
+  o.project = r.project;
+  o.undo.push({ before, label, author, runId });
+  if (o.undo.length > 300) o.undo.shift();
+  o.redo = [];
+  await publish(id, o, before, author, label, runId, ops);
+  return r;
+}
+
+// Media facts (proxies, automatic transcripts) arrive in the background and are not edits, so
+// undo must not lose them: patchAsset writes them into every remembered step as well. Edits to
+// media (corrected words, imported subtitles) are in the steps themselves and do undo.
+const restore = (target: Project, now: Project): Project => {
+  return { ...target, assets: target.assets.concat(now.assets.filter((a) => !target.assets.some((x) => x.id === a.id))), updatedAt: Date.now() };
+};
+
+export async function undo(id: string, which: "undo" | "redo") {
+  const o = await get(id);
+  const from = which === "undo" ? o.undo : o.redo, to = which === "undo" ? o.redo : o.undo;
+  const e = from.pop();
+  if (!e) return;
+  const now = o.project;
+  to.push({ ...e, before: now });
+  o.project = restore(e.before, now);
+  await publish(id, o, now, "you", which);
+}
+
+/** Every step still in memory: done ones first, then ones that can be redone. */
+export async function history(id: string) {
+  const o = await get(id), slim = (e: Entry) => ({ label: e.label, author: e.author });
+  return { done: o.undo.map(slim), undone: [...o.redo].reverse().map(slim) };
+}
+export async function jump(id: string, to: number) {
+  const o = await get(id);
+  while (o.undo.length > Math.max(0, to)) await undo(id, "undo");
+  while (o.undo.length < to && o.redo.length) await undo(id, "redo");
+}
+
+/** Undo everything one prompt did, as long as nothing else was edited since. */
+export async function undoRun(id: string, runIds: Set<string>) {
+  const o = await get(id);
+  let n = 0;
+  while (o.undo.length && runIds.has(o.undo.at(-1)!.runId ?? "")) {
+    await undo(id, "undo");
+    n++;
+  }
+  if (!n) throw new EditError("Newer edits sit on top of this one. Undo those first (Ctrl+Z).");
+}
+
+/** Background facts about media; not part of undo history. */
+export async function patchAsset(id: string, asset: Partial<Asset> & { id: string }) {
+  const o = await get(id);
+  const i = o.project.assets.findIndex((a) => a.id === asset.id);
+  const assets = [...o.project.assets];
+  if (i < 0) assets.push(asset as Asset);
+  else assets[i] = { ...assets[i], ...asset };
+  o.project = { ...o.project, assets };
+  for (const e of [...o.undo, ...o.redo])
+    if (e.before.assets.some((a) => a.id === asset.id)) e.before = { ...e.before, assets: e.before.assets.map((a) => (a.id === asset.id ? { ...a, ...asset } : a)) };
+  void save(id, o);
+  emit(id, await snapshot(id));
+}
+
+export async function flush() {
+  for (const o of open.values()) while (o.saving) await o.saving;
+}

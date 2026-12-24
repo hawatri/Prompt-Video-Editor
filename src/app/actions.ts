@@ -1,0 +1,102 @@
+import { type Asset, type Clip, type Project, clipEnd, isMedia, projectDuration, uid } from "../../shared/model.ts";
+import type { Element } from "../../shared/elements.ts";
+import type { Op } from "../../shared/ops.ts";
+import { edit, get, getFrame, notify, player, seek, set } from "./store.ts";
+
+const project = () => get().project!;
+const selected = () => project().clips.filter((c) => get().selection.includes(c.id));
+const under = (p: Project, f: number) => p.clips.filter((c) => c.start < f && clipEnd(c) > f && !p.tracks.find((t) => t.id === c.trackId)?.locked);
+
+export const togglePlay = () => {
+  const p = player.current;
+  if (!p || !project().clips.length) return;
+  if (!p.isPlaying() && getFrame() >= projectDuration(project()) - 1) seek(0);
+  p.toggle();
+};
+
+export function split() {
+  const f = getFrame(), at = under(project(), f), sel = at.filter((c) => get().selection.includes(c.id));
+  const targets = sel.length ? sel : at.filter((c) => c.trackId === "V1").length ? at.filter((c) => c.trackId === "V1") : at;
+  if (!targets.length) return notify("Move the playhead inside a clip to split it");
+  void edit([{ type: "split", ids: targets.map((c) => c.id), frame: f }], "Split");
+}
+
+export function remove(ripple: boolean) {
+  const ids = selected().map((c) => c.id);
+  if (ids.length) void edit([{ type: "delete", ids, ripple }], ripple ? "Ripple delete" : "Delete");
+}
+
+/** Trim the start or end of the clip under the playhead to the playhead. */
+export async function trimToPlayhead(edge: "start" | "end") {
+  const f = getFrame(), at = under(project(), f);
+  const c = at.find((x) => get().selection.includes(x.id)) ?? at.find((x) => x.trackId === "V1") ?? at[0];
+  if (!c) return notify("Move the playhead inside a clip first");
+  const { ripple } = get(), start = c.start;
+  await edit([{ type: "trim", id: c.id, edge, frame: f, ripple }], edge === "start" ? "Trim start" : "Trim end");
+  if (edge === "start" && ripple) seek(start);
+}
+
+export function nudge(by: number) {
+  const s = selected();
+  if (s.length) void edit([{ type: "move", ids: s.map((c) => c.id), delta: by }], `Nudge ${by > 0 ? "right" : "left"}`);
+}
+
+/** Slide the content under fixed clip edges, in seconds. */
+export function slip(by: number) {
+  const s = selected().filter(isMedia);
+  if (s.length) void edit(s.map((c): Op => ({ type: "update", id: c.id, patch: { srcIn: Math.max(0, +(c.srcIn + by).toFixed(4)) } })), `Slip ${Math.round(by * 1000)} ms`);
+}
+
+export async function addAsset(a: Asset, at?: number, trackId?: string) {
+  const p = project();
+  if (a.role) return notify("This is your style reference. Turn that off in Media to use its footage.");
+  if (a.status === "error") return notify(a.error ?? "That file could not be read", true);
+  const track = trackId ?? (a.kind === "audio" ? "A2" : "V1");
+  const start = at ?? Math.max(0, ...p.clips.filter((c) => c.trackId === track).map(clipEnd));
+  const duration = a.kind === "image" ? p.fps * 3 : Math.max(1, Math.floor(a.duration * p.fps));
+  const ids = await edit([{ type: "add", clip: { id: uid("c"), kind: a.kind, assetId: a.id, start, duration, ...(p.tracks.some((t) => t.id === track) ? { trackId: track } : {}) } }], `Add ${a.name}`);
+  set({ selection: ids });
+}
+export async function addText() {
+  const p = project();
+  const ids = await edit([{ type: "add", clip: { id: uid("c"), kind: "text", text: "Your text", start: getFrame(), duration: p.fps * 2 } }], "Add text");
+  set({ selection: ids });
+  if (ids[0]) seek(getFrame() + Math.round(p.fps * 0.7));
+}
+/** Built-in graphics are ordinary code; the server compiles them on the way in. */
+export async function addElement(e: Element, at?: number, trackId?: string) {
+  const p = project();
+  const ids = await edit([{ type: "add", clip: { id: uid("c"), kind: "motion", name: e.name, code: e.code, start: at ?? getFrame(), duration: Math.round(e.seconds * p.fps), text: e.text, color: e.color, accent: e.accent, trackId: trackId ?? (e.group === "Backgrounds" ? (p.clips.some((c) => c.trackId === "V1") ? undefined : "V1") : undefined) } }], `Add ${e.name}`);
+  set({ selection: ids });
+}
+export async function addCaptions() {
+  const p = project();
+  if (!p.assets.some((a) => a.transcript)) return notify("Captions need a transcript. Import a clip with speech and wait for “Transcribed”.");
+  const ids = await edit([{ type: "add", clip: { id: uid("c"), kind: "captions", start: 0, duration: projectDuration(p), y: Math.round(p.height * 0.2), textStyle: "highlight", name: "Captions" } }], "Add captions");
+  set({ selection: ids });
+}
+
+let clipboard: Clip[] = [];
+export const copy = () => { clipboard = structuredClone(selected()); };
+export async function paste() {
+  if (!clipboard.length) return;
+  const first = Math.min(...clipboard.map((c) => c.start)), g = new Map<string, string>();
+  const regroup = (x?: string) => { if (!x) return undefined; if (!g.has(x)) g.set(x, uid("g")); return g.get(x); };
+  set({ selection: await edit(clipboard.map((c): Op => ({ type: "add", clip: { ...c, id: uid("c"), groupId: regroup(c.groupId), start: getFrame() + c.start - first } })), "Paste") });
+}
+
+/** Moving around: the keys that are not single commands. */
+export function onKey(e: KeyboardEvent) {
+  const k = e.key.toLowerCase(), p = project(), step = e.shiftKey ? 10 : 1;
+  const run = (fn: () => unknown) => { e.preventDefault(); fn(); };
+  if (e.ctrlKey || e.metaKey) return;
+  const cuts = [...new Set([0, ...p.clips.flatMap((c) => [c.start, clipEnd(c)])])].sort((a, b) => a - b);
+  if (k === "arrowleft") run(() => (e.altKey ? slip(-(e.shiftKey ? 0.01 : 0.001)) : seek(getFrame() - step)));
+  else if (k === "arrowright") run(() => (e.altKey ? slip(e.shiftKey ? 0.01 : 0.001) : seek(getFrame() + step)));
+  else if (k === "arrowup") run(() => seek(cuts.filter((c) => c < getFrame()).at(-1) ?? 0));
+  else if (k === "arrowdown") run(() => seek(cuts.find((c) => c > getFrame()) ?? projectDuration(p) - 1));
+  else if (k === "home") run(() => seek(0));
+  else if (k === "end") run(() => seek(projectDuration(p) - 1));
+  else if (e.key === "<") run(() => nudge(-10));
+  else if (e.key === ">") run(() => nudge(10));
+}

@@ -1,0 +1,195 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { clipShowing, stepFor } from "./cursor.ts";
+import { cssEffects, lookFilter } from "./looks.ts";
+import { duck } from "./auto.ts";
+import { fromSrt, toSrt } from "./interchange.ts";
+import { captionLines, timelineWords } from "./captions.ts";
+import { type Project, clipEnd, newProject, sourceTime, valueAt } from "./model.ts";
+import { type Op, applyOps } from "./ops.ts";
+
+const base = (): Project => {
+  const p = newProject("p", "test");
+  p.assets.push(
+    { id: "v", name: "talk.mp4", kind: "video", file: "v.mp4", duration: 20, hasAudio: true, status: "ready",
+      transcript: { language: "en", words: Array.from({ length: 20 }, (_, i) => ({ t: "w" + i, s: i + 0.2, e: i + 0.8 })) } },
+    { id: "m", name: "song.mp3", kind: "audio", file: "m.mp3", duration: 60, hasAudio: true, status: "ready" },
+  );
+  return applyOps(p, [
+    { type: "add", clip: { id: "a", kind: "video", assetId: "v", start: 0, duration: 90 } },
+    { type: "add", clip: { id: "b", kind: "video", assetId: "v", start: 90, duration: 90, srcIn: 5 } },
+    { type: "add", clip: { id: "c", kind: "video", assetId: "v", start: 180, duration: 90, srcIn: 10 } },
+    { type: "add", clip: { id: "t", kind: "text", text: "hi", start: 200, duration: 30 } },
+    { type: "add", clip: { id: "mus", kind: "audio", assetId: "m", start: 0, duration: 270, trackId: "A2" } },
+  ]).project;
+};
+const run = (p: Project, ...ops: Op[]) => applyOps(p, ops).project;
+const get = (p: Project, id: string) => p.clips.find((c) => c.id === id)!;
+const noOverlap = (p: Project) => {
+  for (const t of p.tracks) {
+    const cs = p.clips.filter((c) => c.trackId === t.id).sort((a, b) => a.start - b.start);
+    for (let i = 1; i < cs.length; i++) assert.ok(clipEnd(cs[i - 1]) <= cs[i].start, `overlap on ${t.id}`);
+  }
+};
+
+test("split keeps source continuous", () => {
+  const p = run(base(), { type: "split", ids: ["b"], frame: 120 });
+  const r = p.clips.find((c) => c.start === 120 && c.trackId === "V1")!;
+  assert.equal(get(p, "b").duration, 30);
+  assert.equal(r.srcIn, 6);
+  assert.equal(r.duration, 60);
+});
+
+test("ripple trim end pulls later clips and overlays, not music", () => {
+  const p = run(base(), { type: "trim", id: "a", edge: "end", frame: 80, ripple: true });
+  assert.deepEqual([get(p, "b").start, get(p, "c").start, get(p, "t").start], [80, 170, 190]);
+  assert.equal(get(p, "mus").duration, 270);
+  noOverlap(p);
+});
+
+test("ripple trim start keeps the clip in place and advances the source", () => {
+  const p = run(base(), { type: "trim", id: "b", edge: "start", frame: 105, ripple: true });
+  assert.equal(get(p, "b").start, 90);
+  assert.equal(get(p, "b").srcIn, 5.5);
+  assert.equal(get(p, "b").duration, 75);
+  assert.equal(get(p, "c").start, 165);
+});
+
+test("ripple extend, both edges", () => {
+  let p = run(base(), { type: "trim", id: "a", edge: "end", frame: 100, ripple: true });
+  assert.equal(get(p, "b").start, 100);
+  assert.equal(get(p, "a").duration, 100);
+  p = run(base(), { type: "trim", id: "b", edge: "start", frame: 80, ripple: true });
+  assert.equal(get(p, "b").start, 90);
+  assert.equal(get(p, "b").duration, 100);
+  assert.ok(Math.abs(get(p, "b").srcIn - (5 - 10 / 30)) < 1e-9);
+  assert.equal(get(p, "c").start, 190);
+  noOverlap(p);
+});
+
+test("trim cannot run past the source", () => {
+  const p = run(base(), { type: "trim", id: "c", edge: "end", frame: 9999 });
+  assert.equal(get(p, "c").duration, 300);
+  const q = run(base(), { type: "trim", id: "a", edge: "start", frame: -50 });
+  assert.equal(get(q, "a").srcIn, 0);
+});
+
+test("roll moves only the cut", () => {
+  const p = run(base(), { type: "roll", leftId: "a", rightId: "b", frame: 96 });
+  assert.equal(get(p, "a").duration, 96);
+  assert.equal(get(p, "b").start, 96);
+  assert.equal(clipEnd(get(p, "b")), 180);
+  assert.ok(Math.abs(get(p, "b").srcIn - 5.2) < 1e-9);
+});
+
+test("ripple delete and cutRange", () => {
+  const p = run(base(), { type: "delete", ids: ["b"], ripple: true });
+  assert.equal(get(p, "c").start, 90);
+  assert.equal(get(p, "t").start, 110);
+  const q = run(base(), { type: "cutRange", from: 30, to: 60 });
+  const v = q.clips.filter((c) => c.trackId === "V1");
+  assert.deepEqual(v.map((c) => [c.start, c.duration, c.srcIn]), [[0, 30, 0], [30, 30, 2], [60, 90, 5], [150, 90, 10]]);
+});
+
+test("speed change ripples", () => {
+  const p = run(base(), { type: "speed", id: "a", speed: 2, ripple: true });
+  assert.equal(get(p, "a").duration, 45);
+  assert.equal(get(p, "b").start, 45);
+  const q = run(base(), { type: "speed", id: "a", speed: 0.5, ripple: true });
+  assert.equal(get(q, "a").duration, 180);
+  assert.equal(get(q, "b").start, 180);
+  noOverlap(q);
+});
+
+test("moving onto another clip overwrites it", () => {
+  const p = run(base(), { type: "move", ids: ["c"], delta: -60 });
+  assert.equal(get(p, "b").duration, 30);
+  noOverlap(p);
+});
+
+test("insert splits what is under it", () => {
+  const p = run(base(), { type: "add", insert: true, clip: { id: "n", kind: "video", assetId: "v", start: 45, duration: 30, srcIn: 15 } });
+  assert.deepEqual(p.clips.filter((c) => c.trackId === "V1").map((c) => [c.start, c.duration]), [[0, 45], [45, 30], [75, 45], [120, 90], [210, 90]]);
+});
+
+test("closeGaps", () => {
+  const p = run(base(), { type: "delete", ids: ["a"] }, { type: "closeGaps", trackId: "V1" });
+  assert.deepEqual([get(p, "b").start, get(p, "c").start], [0, 90]);
+});
+
+test("a failing batch changes nothing; locked tracks refuse", () => {
+  const p = base();
+  const before = JSON.stringify(p);
+  assert.throws(() => run(p, { type: "delete", ids: ["a"] }, { type: "delete", ids: ["nope"] }));
+  assert.equal(JSON.stringify(p), before);
+  assert.throws(() => run(p, { type: "track", id: "V1", patch: { locked: true } }, { type: "delete", ids: ["a"] }), /locked/);
+});
+
+test("fps change keeps cuts touching", () => {
+  const p = run(base(), { type: "project", patch: { fps: 24 } });
+  assert.equal(clipEnd(get(p, "a")), get(p, "b").start);
+  assert.equal(clipEnd(get(p, "b")), get(p, "c").start);
+});
+
+test("trim keeps keyframes locked to the picture", () => {
+  let p = run(base(), { type: "update", id: "b", patch: { keyframes: { scale: [{ f: 0, v: 1 }, { f: 60, v: 2, ease: "linear" }] } } });
+  const before = valueAt(get(p, "b"), "scale", 45);
+  p = run(p, { type: "trim", id: "b", edge: "start", frame: 120 });
+  assert.equal(valueAt(get(p, "b"), "scale", 15), before);
+});
+
+test("captions follow the cut", () => {
+  let p = run(base(), { type: "add", clip: { id: "cap", kind: "captions", start: 0, duration: 270 } });
+  assert.deepEqual(timelineWords(p).map((w) => w.t), ["w0", "w1", "w2", "w5", "w6", "w7", "w10", "w11", "w12"]);
+  p = run(p, { type: "delete", ids: ["b"], ripple: true });
+  assert.deepEqual(timelineWords(p).map((w) => w.t), ["w0", "w1", "w2", "w10", "w11", "w12"]);
+  assert.equal(get(p, "cap").duration, 180);
+  const w10 = timelineWords(p)[3];
+  assert.ok(Math.abs(sourceTime(get(p, "c"), w10.from, 30) - 10.2) < 1e-9);
+  assert.ok(captionLines(p, get(p, "cap")).every((l, i, a) => !a[i + 1] || l.to <= a[i + 1].from));
+});
+
+test("detached audio stays in sync", () => {
+  const p = run(base(), { type: "detachAudio", id: "b" });
+  const a = p.clips.find((c) => c.kind === "audio" && c.assetId === "v")!;
+  assert.deepEqual([a.start, a.duration, a.srcIn], [90, 90, 5]);
+  assert.equal(get(p, "b").volume, 0);
+});
+
+test("every edit gives the cursor somewhere to go", () => {
+  const p = base();
+  assert.deepEqual(stepFor(p, { type: "trim", id: "a", edge: "end", frame: 80 }).target, { kind: "clip", id: "a", edge: "end" });
+  assert.deepEqual(stepFor(p, { type: "cutRange", from: 30, to: 60 }).target, { kind: "frame", frame: 30, track: "V1" });
+  assert.equal(clipShowing(p, "v", 5.5)?.id, "b");
+  assert.equal(clipShowing(p, "v", 19), undefined);
+});
+
+test("effects: neutral by default, clamped, animatable, one step for many clips", () => {
+  let p = base();
+  assert.equal(cssEffects(get(p, "a"), 0), "");
+  assert.equal(lookFilter("none"), null);
+  assert.equal(lookFilter("warm", 0), null);
+  p = run(p, { type: "updateMany", ids: ["a", "b"], patch: { look: "warm", lookStrength: 0.5, brightness: 1.2, blur: 999 } });
+  assert.deepEqual([get(p, "a").look, get(p, "b").brightness, get(p, "b").blur, get(p, "c").look], ["warm", 1.2, 200, undefined]);
+  p = run(p, { type: "update", id: "c", patch: { keyframes: { blur: [{ f: 0, v: 20 }, { f: 10, v: 0, ease: "linear" }] } } });
+  assert.equal(cssEffects(get(p, "c"), 5), "blur(10px)");
+  assert.throws(() => run(p, { type: "update", id: "a", patch: { look: "nope" } }), /Available/);
+});
+
+test("subtitles: import, keep their own breaks, survive the round trip", () => {
+  const file = "\ufeff1\r\n00:00:00,500 --> 00:00:01,000\r\n<i>One</i> two\r\n\r\n2\r\n00:00:01.000 --> 00:00:02.000\r\nयह\r\nहिंदी\r\n";
+  const words = fromSrt(file);
+  assert.deepEqual(words.map((w) => [w.t, !!w.b]), [["One", true], ["two", false], ["यह", true], ["हिंदी", false]]);
+  const p = run(base(), { type: "words", assetId: "v", words });
+  assert.match(toSrt(p), /^1\n00:00:00,500 --> 00:00:01,000\nOne two\n\n2\n00:00:01,000 --> /);
+  assert.deepEqual(fromSrt("not subtitles"), []);
+});
+
+test("ducking holds music down for every word and lifts it in long pauses", () => {
+  const p = base();
+  const words = p.assets[0].transcript!.words;
+  p.assets[0].transcript!.words = words.filter((w) => w.s < 1 || w.s > 10); // long pause in the middle
+  const q = run(p, ...duck(p, ["mus"], 0.1, 0.6)), m = get(q, "mus");
+  for (const w of timelineWords(q)) for (const f of [w.from, w.to]) assert.ok(Math.abs(valueAt(m, "volume", Math.round(f)) - 0.1) < 0.02, `${w.t} at ${f}`);
+  assert.equal(valueAt(m, "volume", 100), 0.6);
+});
