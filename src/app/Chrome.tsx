@@ -2,7 +2,7 @@
 import { ChevronLeft, CloudOff, LoaderCircle, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { COMMANDS, type Command, run } from "./commands.ts";
-import { type Layout, type Workspace, edit, get, set, setLayout, useStore } from "./store.ts";
+import { type Layout, type Workspace, api, attempt, edit, get, set, setLayout, useStore } from "./store.ts";
 
 const MENUS = ["File", "Edit", "Clip", "Timeline", "Insert", "Transition", "Animate", "Layout", "Audio", "Play", "View", "Help"];
 
@@ -89,10 +89,21 @@ export function Dialogs() {
         if (e.key === "Enter" && found[at]) { close(); run(found[at].id); }
       }} />
       <div className="results">{found.map((c, i) => <button key={c.id} ref={(el) => { if (i === at) el?.scrollIntoView({ block: "nearest" }); }} className={i === at ? "on" : ""} disabled={c.when ? !c.when() : false} onClick={() => { close(); run(c.id); }}><small>{c.menu}</small><span>{c.label}</span>{c.key ? <kbd>{c.key}</kbd> : null}</button>)}{found.length ? null : <p className="dim">No command matches.</p>}</div>
-    </div> : <div className="dialog wide" role="dialog" aria-label="Keyboard shortcuts"><h2>Keyboard shortcuts</h2><div className="keys">
+    </div> : dialog === "storage" ? <Storage /> : <div className="dialog wide" role="dialog" aria-label="Keyboard shortcuts"><h2>Keyboard shortcuts</h2><div className="keys">
       {[...COMMANDS.filter((c) => c.key).map((c) => [c.key!, c.label]), ["← →", "One frame (Shift: ten)"], ["↑ ↓", "Previous or next cut"], ["Alt+← →", "Slip content 1 ms (Shift: 10)"], ["Alt+drag edge", "Move the cut only"], ["Alt+drag clip", "Slip content"], ["Shift+drag edge", "Trim the other ripple way"], ["Drag empty space", "Box select"], ["Ctrl+wheel", "Zoom timeline"]].map(([k, l]) => <div key={k + l}><kbd>{k}</kbd>{l}</div>)}
     </div></div>}
   </div>;
+}
+
+type Sizes = { folder: string; originals: number; previews: number; unused: number; smooth: number; exports: number };
+const mb = (n: number) => (n > 1e9 ? `${(n / 1e9).toFixed(2)} GB` : `${Math.round(n / 1e6)} MB`);
+function Storage() {
+  const pid = useStore((s) => s.project!.id), [s, setS] = useState<Sizes | null>(null);
+  useEffect(() => { void attempt(api<Sizes>(`/projects/${pid}/storage`)).then((r) => r && setS(r)); }, [pid]);
+  const rows: [string, number, string][] = s ? [["Your original files", s.originals, "Linked or copied when you imported them"], ["Light copies", s.previews, "Make editing fast; needed while you work"], ["Smooth preview", s.smooth, "Made again when needed"], ["Exports", s.exports, "Finished videos"], ["Left over from removed media", s.unused, "Safe to clear"]] : [];
+  return <div className="dialog" role="dialog" aria-label="Storage"><h2>Storage</h2>
+    {s ? <><dl className="sizes">{rows.map(([l, n, note]) => <div key={l}><dt>{l}<small>{note}</small></dt><dd>{mb(n)}</dd></div>)}</dl><p className="dim path">{s.folder}</p></> : <p className="dim">Measuring…</p>}
+    <div className="row2"><button onClick={() => run("folder")}>Open project folder</button><button disabled={!s || s.smooth + s.unused < 1e6} title="Cannot undo past this point for media you removed" onClick={async () => { const r = await attempt(api<Sizes>(`/projects/${pid}/clean`, {})); if (r) setS(r); }}>Free up {s ? mb(s.smooth + s.unused) : ""}</button></div></div>;
 }
 
 export function Split({ of, dir }: { of: keyof Pick<Layout, "agent" | "bin" | "side" | "time">; dir: 1 | -1 }) {

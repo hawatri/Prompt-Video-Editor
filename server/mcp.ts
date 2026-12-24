@@ -9,15 +9,16 @@ import {
 } from "../shared/model.ts";
 import { EFFECTS, LOOK_NAMES } from "../shared/looks.ts";
 import { type Op, EditError, applyOps } from "../shared/ops.ts";
+import { CREW } from "../shared/crew.ts";
 import { studyStyle } from "./reference.ts";
-import { type Run, cutIsFinal, cutReady, startRun, waitForChildren, waitForCut } from "./agents.ts";
+import { type Run, cutIsFinal, cutReady, helperModel, startRun, waitForChildren, waitForCut } from "./agents.ts";
 import { ANIMATIONS, LAYOUTS, animation, beatFrames, duck } from "../shared/auto.ts";
 import { ELEMENTS } from "../shared/elements.ts";
 import { PROCESSES, freeze, process as processMedia, splitScenes } from "./jobs.ts";
 import { insertSaved, listSaved } from "./library.ts";
 import { addSound, searchSounds } from "./sfx.ts";
 import { snapCut } from "./analysis.ts";
-import { levels, sourceFrame, transcribe } from "./media.ts";
+import { hurry, levels, sourceFrame, transcribe } from "./media.ts";
 import { compileMotion } from "./motion.ts";
 import { renderFrame } from "./render.ts";
 import type { Step } from "../shared/cursor.ts";
@@ -37,7 +38,7 @@ export function describe(p: Project): string {
   const s = (f: number) => n(f / p.fps).toFixed(3);
   const out = [`"${p.name}" ${p.width}x${p.height} @ ${p.fps}fps (1 frame = ${n(1 / p.fps, 4)}s), length ${p.clips.length ? s(projectDuration(p)) : 0}s`, "", "MEDIA"];
   for (const a of [...p.assets].sort((x, y) => +!!x.role - +!!y.role))
-    out.push((a.role ? "REFERENCE, style guide only, never place it: " : "") + (`${a.id} ${a.kind} "${a.name}" ${a.kind === "image" ? "" : n(a.duration, 2) + "s "}${a.width ? `${a.width}x${a.height} ` : ""}${a.bpm ? a.bpm + "bpm " : ""}` +
+    out.push((a.role ? "REFERENCE, style guide only: " : "") + (`${a.id} ${a.kind} "${a.name}" ${a.kind === "image" ? "" : n(a.duration, 2) + "s "}${a.width ? `${a.width}x${a.height} ` : ""}${a.bpm ? a.bpm + "bpm " : ""}` +
       `[${a.status}${a.kind === "video" && !a.hasAudio ? ", no sound" : ""}${a.transcriptStatus ? ", transcript " + a.transcriptStatus : ""}]`));
   if (!p.assets.length) out.push("(none imported)");
   out.push("", "TRACKS, top layer first");
@@ -149,7 +150,7 @@ function toOp(p: Project, e: z.infer<typeof EditOp>): Op {
   switch (e.op) {
     case "add": {
       const a = e.media ? asset(p, e.media) : undefined;
-      notReference(a);
+      if (e.kind !== "audio") notReference(a); // its sound may be used, but only when the person asks (see prompt.ts)
       const speed = e.speed ?? 1, src = e.source_in ?? 0;
       const dur = e.duration ?? (e.source_out !== undefined ? (e.source_out - src) / speed : a && a.kind !== "image" ? (a.duration - src) / speed : e.kind === "captions" ? projectDuration(p) / p.fps - e.at : 3);
       return { type: "add", insert: e.insert, clip: { kind: e.kind, assetId: a?.id, trackId: e.track, start: f(e.at), duration: f(dur), srcIn: src, speed, id: e.id ?? uid("c"), ...toPatch(e, p.fps) } };
@@ -256,9 +257,9 @@ export function createTools(run: Run) {
   server.registerTool("get_timeline", { description: "Media, tracks and every clip, with exact times. The person may be editing at the same time, so re-read before a second round of changes.", ...ro },
     guard(async () => {
       // Prompts can be sent straight after importing: give files a moment to become usable.
-      const pending = (p: Project) => p.assets.some((a) => a.status === "processing" || a.transcriptStatus === "queued" || a.transcriptStatus === "running");
+      const pending = (p: Project) => p.assets.some((a) => a.status === "processing"); // speech is waited for only by those who ask for it
       for (let i = 0; i < 180 && pending(await getProject(pid)); i++) {
-        if (i % 12 === 0) { const a = (await getProject(pid)).assets.find((x) => x.status === "processing" || x.transcriptStatus === "running"); if (a) point([{ target: { kind: "source", media: a.id, t: 0 }, label: a.status === "processing" ? "Waiting for the preview" : "Waiting for the transcript" }]); }
+        if (i % 12 === 0) { const a = (await getProject(pid)).assets.find((x) => x.status === "processing"); if (a) point([{ target: { kind: "source", media: a.id, t: 0 }, label: "Waiting for the preview" }]); }
         if (run.status !== "running") break;
         await new Promise((r) => setTimeout(r, 500));
       }
@@ -273,7 +274,12 @@ export function createTools(run: Run) {
       const p = await getProject(pid);
       let words: { t: string; s: number; e: number; i?: number }[];
       if (media) {
-        const a = asset(p, media);
+        let a = asset(p, media);
+        for (let i = 0; i < 160 && run.status === "running" && (a.transcriptStatus === "queued" || a.transcriptStatus === "running"); i++) {
+          if (i === 0) { hurry(a.id); point([{ target: { kind: "source", media: a.id, t: 0 }, label: "Listening for speech" }]); }
+          await new Promise((ok) => setTimeout(ok, 500));
+          a = asset(await getProject(pid), media);
+        }
         point([from, Math.min(to, a.duration - 0.1)].map((t) => ({ target: { kind: "source", media: a.id, t }, label: "Reading the transcript" })));
         if (!a.transcript) return text(`No transcript yet (status: ${a.transcriptStatus ?? "never started"}). Call transcribe to make one or wait for it.`);
         words = a.transcript.words.map((w, i) => ({ ...w, i }));
@@ -304,7 +310,7 @@ export function createTools(run: Run) {
       return text(`Done: ${t?.words.length ?? 0} words, language ${t?.language}. Use get_transcript to read it.`);
     }));
 
-  server.registerTool("study_reference", { description: "Measure a style reference and see frames from it: shot lengths, cuts on the beat, speech pace, colour. Imitate its rhythm, energy, look, framing, caption and graphic style. Never copy its footage, words, names or logos.",
+  server.registerTool("study_reference", { description: "Measure a style reference and see frames from it: shot lengths, cuts on the beat, speech pace, colour. Imitate its rhythm, energy, look, framing, caption and graphic style. Do not place this file itself; other media the person imported, songs included, is theirs to use.",
     inputSchema: { media: z.string().optional().describe("needed only when there are several references") }, ...ro },
     guard(async ({ media }) => {
       const p = await getProject(pid), refs = media ? [asset(p, media)] : p.assets.filter((a) => a.role);
@@ -425,11 +431,11 @@ The code must define \`Graphic\`, a function component. No imports. In scope: Re
       return { content: [{ type: "text", text: `Placed as ${id}. Middle frame:` }, { type: "image", data: jpg.toString("base64"), mimeType: "image/jpeg" }] };
     }));
 
-  server.registerTool("search_sounds", { description: "Search real recorded sound effects (Freesound via Openverse, cleared for commercial use). Use short plain queries: 'whoosh', 'camera shutter', 'pop', 'riser'.",
+  server.registerTool("search_sounds", { description: "Search sound effects cleared for commercial use: real recordings from free libraries, plus a few built-in basics (whoosh, pop, click, shutter, impact, riser, ding, glitch) that always work. The libraries allow few searches a day: search once per kind of sound, and if only basics come back, use those instead of searching again. Use short plain queries: 'whoosh', 'camera shutter', 'pop', 'riser'.",
     inputSchema: { query: z.string(), longest: sec.default(8) }, ...ro },
     guard(async ({ query, longest }) => {
       const r = await searchSounds(query, longest);
-      return text(r.map((s) => `${s.id} "${s.title}" ${n(s.seconds, 1)}s by ${s.creator} (${s.license})`).join("\n") || "Nothing found. Try a simpler word.");
+      return text(r.map((s) => `${s.id} "${s.title}" ${n(s.seconds, 1)}s from ${s.source}, by ${s.creator} (${s.license})`).join("\n") || "Nothing found. Do not repeat this search. Use a built-in basic (search one of: whoosh, pop, click, shutter, impact, riser, ding, glitch) or natural sound from the footage.");
     }));
   server.registerTool("collect_sound", { description: "Download a found sound into the project's media without placing it, so it is ready and can be measured with get_audio.",
     inputSchema: { sound: z.string() } },
@@ -492,19 +498,19 @@ The code must define \`Graphic\`, a function component. No imports. In scope: Re
     guard(async ({ notes }) => { point([{ target: { kind: "chat" }, label: "Handing over the cut" }]); cutReady(run.id, notes); return text("The crew is on it. Call wait_for_agents now."); }));
   if (run.crew && run.parentId) server.registerTool("wait_for_cut", { description: "Wait until the lead's cut is final, then get the timeline and the lead's note. Until then you can study and search but not edit.", ...ro },
     guard(async () => {
-      point([{ target: { kind: "frame", frame: 0, track: { Colourist: "V1", "Motion designer": "V3", "Sound designer": "A1", "Caption artist": "V4" }[run.role] ?? "V1" }, label: "Ready, waiting for the cut" }]);
+      point([{ target: { kind: "frame", frame: 0, track: { Colourist: "V1", "Motion designer": "V3", "Sound designer": "A1", "Caption artist": "V4", "Effects artist": "V2", "Callout designer": "V3" }[run.role] ?? "V1" }, label: "Ready, waiting for the cut" }]);
       const { ready, note } = await waitForCut(run, 100_000);
       return text(ready ? `The cut is final.\nLead's note: ${note || "none"}\n\n${describe(await getProject(pid))}` : "The lead is still cutting. Prepare further if useful, then call wait_for_cut again.");
     }));
   if (!run.parentId) {
-    if (!run.crew) server.registerTool("spawn_agent", { description: "Start a specialist that works on the same timeline in parallel. Only worth it when a job has independent parts (e.g. several motion graphics, plus a sound pass) and the picture cut is already final. Give it a complete brief with exact times and which track is its own.",
-      inputSchema: { role: z.string().max(30).describe("e.g. Motion designer"), brief: z.string() } },
+    if (run.mayHire) server.registerTool("spawn_agent", { description: "Bring in a specialist who works on the same timeline at the same time as you. Worth it when a request has separate parts, once the picture cut is final. Start all the ones you need one after another, then wait_for_agents. Give each a complete brief with exact times.",
+      inputSchema: { role: z.enum(CREW.map((c) => c.role) as [string, ...string[]]), brief: z.string() } },
       guard(async ({ role, brief }) => {
         point([{ target: { kind: "chat" }, label: `Briefing the ${role.toLowerCase()}` }]);
-        const c = await startRun({ projectId: pid, prompt: brief, role, parentId: run.id, model: run.model });
+        const c = await startRun({ projectId: pid, prompt: brief, role, parentId: run.id, model: helperModel(run.model) });
         return text(`${role} started (${c.id}). Call wait_for_agents before you finish.`);
       }));
-    server.registerTool("wait_for_agents", { description: "Wait for the specialists you started and read their reports. Call again if some are still working.", ...ro },
+    if (run.crew || run.mayHire) server.registerTool("wait_for_agents", { description: "Wait for the specialists you started and read their reports. Call again if some are still working.", ...ro },
       guard(async () => {
         point([{ target: { kind: "chat" }, label: "Waiting for the team" }]);
         return text(await waitForChildren(run.id, 100_000));

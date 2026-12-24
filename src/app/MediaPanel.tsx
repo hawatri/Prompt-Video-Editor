@@ -1,21 +1,19 @@
 import { AudioLines, Film, Image, Plus, Star, Upload } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import type { Asset } from "../../shared/model.ts";
 import { addAsset } from "./actions.ts";
-import { api, attempt, edit, importFiles, useStore } from "./store.ts";
+import { api, attempt, chooseFiles, edit, useStore } from "./store.ts";
 
-const words = (a: Asset) => a.status === "processing" ? "Preparing preview…" : a.status === "error" ? a.error : a.transcriptStatus === "queued" ? "Waiting to transcribe" : a.transcriptStatus === "running" ? "Transcribing…"
+const words = (a: Asset) => a.status === "processing" ? "Preparing preview…" : a.status === "error" ? "This file could not be read" : a.transcriptStatus === "queued" ? "Waiting to transcribe" : a.transcriptStatus === "running" ? "Transcribing…"
   : a.transcriptStatus === "error" ? "Transcription failed" : a.transcript ? (a.transcript.words.length ? "Transcribed" : "No speech found") : a.bpm ? `${a.bpm} bpm` : "";
 
 export function MediaPanel() {
   const p = useStore((s) => s.project!), uploads = useStore((s) => s.uploads);
   const [q, setQ] = useState(""), [kind, setKind] = useState("all");
   const list = p.assets.filter((a) => (kind === "all" || a.kind === kind) && a.name.toLowerCase().includes(q.toLowerCase()));
-  const input = useRef<HTMLInputElement>(null);
   return (
     <div className="media">
-      <button onClick={() => input.current!.click()}><Upload />Import files</button>
-      <input ref={input} type="file" multiple hidden accept="video/*,audio/*,image/*,.mkv,.mov" onChange={(e) => { void importFiles([...e.target.files!]); e.target.value = ""; }} />
+      <button onClick={() => chooseFiles()}><Upload />Import files</button>
       {p.assets.length > 3 ? <><input aria-label="Search media" placeholder="Search media" value={q} onChange={(e) => setQ(e.target.value)} /><div className="chips">{["all", "video", "audio", "image"].map((k) => <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>{k[0].toUpperCase() + k.slice(1)}</button>)}</div></> : null}
       {uploads.map((u) => <div key={u.name} className="asset"><span>{u.name}</span><progress value={u.progress} /></div>)}
       {list.map((a) => (
@@ -24,7 +22,7 @@ export function MediaPanel() {
             {a.kind === "audio" ? <AudioLines /> : a.kind === "video" && !a.proxy ? <Film /> : a.kind === "image" ? null : null}{a.kind === "image" ? <Image className="tiny" /> : null}
           </div>
           <div><b title={a.name}>{a.role ? <em className="ref">Reference</em> : null}{a.name}</b>
-            <small className={a.status === "error" ? "bad" : ""}>{[a.duration ? `${a.duration.toFixed(1)}s` : "", words(a)].filter(Boolean).join(" · ")}</small>
+            <small className={a.status === "error" ? "bad" : ""} title={a.error}>{[a.duration ? `${a.duration.toFixed(1)}s` : "", words(a)].filter(Boolean).join(" · ")}</small>
             {a.hasAudio && a.status === "ready" && a.transcriptStatus !== "queued" && a.transcriptStatus !== "running" ? <select aria-label={`Transcribe ${a.name}`} value="" onChange={(e) => attempt(api(`/projects/${p.id}/transcribe/${a.id}`, { language: e.target.value === "auto" ? "" : e.target.value }))}>
               <option value="" disabled>{a.transcript ? "Transcribe again" : "Transcribe"}</option><option value="auto">Detect language</option><option value="en">English</option><option value="hi">Hindi</option><option value="es">Spanish</option></select> : null}
           </div>
@@ -32,7 +30,7 @@ export function MediaPanel() {
           <button className="icon" aria-label={`Add ${a.name} to the timeline`} title="Add to the timeline" onClick={() => addAsset(a)}><Plus /></button></span>
         </div>
       ))}
-      {!p.assets.length && !uploads.length ? <p className="dim">Files are copied into this project's folder. Nothing is uploaded anywhere, except the frames and transcripts an agent looks at, which go to Claude.</p> : null}
+      {!p.assets.length && !uploads.length ? <p className="dim">Files from the same drive are linked into the project folder, so they take no extra space. Nothing is uploaded anywhere, except the frames and transcripts an agent looks at, which go to Claude.</p> : null}
     </div>
   );
 }

@@ -1,9 +1,9 @@
-import type { PlayerRef } from "@remotion/player";
 import { useSyncExternalStore } from "react";
 import { type Asset, type Clip, type Project, projectDuration } from "../../shared/model.ts";
 import { type Op, applyOps } from "../../shared/ops.ts";
 import { type Step, stepFor } from "../../shared/cursor.ts";
 import type { Run } from "../../server/agents.ts";
+import type { CacheState } from "../../server/cache.ts";
 import type { Export } from "../../server/render.ts";
 
 export type { Run, Export };
@@ -28,15 +28,16 @@ type State = {
   tool: "select" | "blade" | "trim"; workspace: Workspace; bin: string; layout: Layout;
   guides: boolean; loop: boolean; rate: number; follow: boolean; tall: boolean; library: number;
   menu: { x: number; y: number; clip: string | null } | null;
-  dialog: "palette" | "keys" | null;
+  dialog: "palette" | "keys" | "storage" | null;
   ask: { title: string; value: string; done: (v: string | null) => void } | null;
   busy: string | null; recording: boolean;
+  cache: CacheState | null; // the smooth preview being built on the server
 };
 let state: State = {
   project: null, draft: null, replay: null, undo: null, redo: null, undoRun: null, runs: [], exports: [], selection: [], playing: false, ripple: true, snap: true,
   pxPerSec: 80, flash: { ids: [], key: 0 }, notice: null, connected: false, uploads: [],
   drafts: {}, tool: "select", workspace: "edit", bin: "media", layout: saved("layout", { agent: 300, bin: 290, side: 290, time: 330, showAgent: true, showBin: true, showSide: true }),
-  guides: false, loop: false, rate: 1, follow: true, tall: false, library: 0, menu: null, dialog: null, ask: null, busy: null, recording: false,
+  guides: false, loop: false, rate: 1, follow: true, tall: false, library: 0, menu: null, dialog: null, ask: null, busy: null, recording: false, cache: null,
 };
 const subs = new Set<() => void>();
 export const get = () => state;
@@ -51,7 +52,9 @@ let frame = 0;
 const frameSubs = new Set<() => void>();
 export const getFrame = () => frame;
 export const useFrame = () => useSyncExternalStore((f) => { frameSubs.add(f); return () => void frameSubs.delete(f); }, getFrame);
-export const player: { current: PlayerRef | null } = { current: null };
+/** What the rest of the app drives. Preview.tsx decides whether the live player or the smooth video answers. */
+export type Transport = { play: () => void; pause: () => void; isPlaying: () => boolean; toggle: () => void; seekTo: (f: number) => void; requestFullscreen: () => void };
+export const player: { current: Transport | null } = { current: null };
 export const noteFrame = (f: number) => { if (f !== frame) { frame = f; frameSubs.forEach((s) => s()); } };
 export function seek(f: number) {
   const p = shown(state);
@@ -213,6 +216,7 @@ export function connect(id: string) {
       if (show) { batches.push({ run: ch.runId, before, ops: ch.ops, ids: ch.ids }); void playBatches(); }
       if (frame >= projectDuration(m.project)) seek(projectDuration(m.project) - 1);
     } else if (m.type === "draft") onDraft(m.runId, m);
+    else if (m.type === "cache") set({ cache: m.cache });
     else if (m.type === "library") set({ library: state.library + 1 });
     else if (m.type === "cursor") walk(m.runId, m.steps);
     else if (m.type === "runs") set({ runs: m.runs });
@@ -233,7 +237,18 @@ export function disconnect() {
   ws = null;
   old?.close();
   noteFrame(0);
-  set({ project: null, draft: null, replay: null, drafts: {}, menu: null, runs: [], exports: [], selection: [], playing: false });
+  set({ project: null, draft: null, replay: null, drafts: {}, cache: null, menu: null, runs: [], exports: [], selection: [], playing: false });
+}
+
+/** Import with the system's own file window (links files instead of copying them); falls back to the browser's. */
+export async function chooseFiles(role?: "reference") {
+  set({ busy: "Choose files in the window that opened" });
+  const r = await attempt(api<{ supported: boolean }>(`/projects/${pid()}/pick`, { role }));
+  set({ busy: null });
+  if (!r || r.supported) return;
+  const i = Object.assign(document.createElement("input"), { type: "file", accept: "video/*,audio/*,image/*,.mkv,.mov", multiple: true });
+  i.onchange = () => void importFiles([...i.files!], role);
+  i.click();
 }
 
 export async function importFiles(files: Iterable<File>, role?: "reference"): Promise<Asset[]> {
@@ -264,3 +279,6 @@ export const timecode = (f: number, fps: number, ms = false) => {
   const s = Math.abs(f) / fps, m = Math.floor(s / 60);
   return `${f < 0 ? "-" : ""}${m}:${String(Math.floor(s % 60)).padStart(2, "0")}${ms ? "." + String(Math.floor((s % 1) * 1000 + 0.001)).padStart(3, "0") : ":" + String(Math.floor(Math.abs(f) % fps)).padStart(2, "0")}`;
 };
+
+/** The rendered preview, when it matches the project exactly as it is now. */
+export const smoothFile = (s: State) => (s.project && s.cache?.file && s.cache.updatedAt === s.project.updatedAt && !s.draft && !Object.keys(s.drafts).length ? `/cache/${s.project.id}/${s.cache.file}` : null);

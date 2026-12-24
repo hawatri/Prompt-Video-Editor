@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -24,5 +24,22 @@ test("undo reverts edited words but keeps what the background jobs found", async
   await undo(id, "redo");
   assert.equal(await word(), "imported");
   assert.equal((await getProject(id)).assets[0].status, "ready");
+  await flush();
+});
+
+test("importing a .wav works, and the file itself is never touched or removed", async () => {
+  const { exec, importPath, mediaPath, upgradeCopies, workWav } = await import("./media.ts");
+  const src = path.join(process.env.EDITOR_PROJECTS!, "tone.wav");
+  await exec("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=1", src]);
+  const { id } = await createProject("wav"), a = await importPath(id, src);
+  const state = async () => (await getProject(id)).assets.find((x) => x.id === a.id)!;
+  const settled = async () => { for (let i = 0; i < 100 && (await state()).status === "processing"; i++) await new Promise((r) => setTimeout(r, 100)); };
+  await settled();
+  assert.equal((await state()).status, "ready");
+  assert.notEqual(workWav(a.id), a.file);
+  await patchAsset(id, { id: a.id, status: "error", error: "same as Input #0" }); // as left behind by the old version
+  await upgradeCopies(id);
+  assert.equal((await state()).status, "ready");
+  assert.ok(existsSync(mediaPath(id, a.file)) && existsSync(src));
   await flush();
 });

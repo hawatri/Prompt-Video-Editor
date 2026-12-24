@@ -1,4 +1,4 @@
-import { FolderOpen, X } from "lucide-react";
+import { FolderOpen, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Project } from "../../shared/model.ts";
 import { AgentCursors } from "./AgentCursors.tsx";
@@ -10,7 +10,7 @@ import { ColourDock, DeliverPanel, MasterMeter, MixerDock } from "./Docks.tsx";
 import { Inspector } from "./Inspector.tsx";
 import { Preview } from "./Preview.tsx";
 import { TimelinePanel } from "./TimelinePanel.tsx";
-import { api, attempt, connect, disconnect, importFiles, set, useStore } from "./store.ts";
+import { api, ask, attempt, connect, disconnect, importFiles, set, useStore } from "./store.ts";
 
 const FORMATS = [["9:16", 1080, 1920, "Reels, Shorts"], ["16:9", 1920, 1080, "YouTube"], ["1:1", 1080, 1080, "Square"], ["4:5", 1080, 1350, "Feed"]] as const;
 
@@ -41,7 +41,7 @@ function Start() {
       <section>
         <h2>Recent</h2>
         {list === null ? <p className="dim">Loading…</p> : list.length ? <ul>{list.map((p) => (
-          <li key={p.id}><a href={"#" + p.id}><FolderOpen /><span>{p.name}</span><time>{new Date(p.updatedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</time></a></li>
+          <li key={p.id}><a href={"#" + p.id}><FolderOpen /><span>{p.name}</span><time>{new Date(p.updatedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</time></a><button className="icon" aria-label={`Delete ${p.name}`} title="Delete project" onClick={async () => { const v = await ask(`Type DELETE to permanently delete “${p.name}” and its files`); if (v?.trim().toUpperCase() === "DELETE" && (await attempt(api(`/projects/${p.id}/delete`, {})))) setList((l) => l!.filter((x) => x.id !== p.id)); }}><Trash2 /></button></li>
         ))}</ul> : <p className="dim">Projects you create will show up here.</p>}
       </section>
     </main>

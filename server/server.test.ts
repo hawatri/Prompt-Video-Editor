@@ -4,6 +4,7 @@ import { newProject } from "../shared/model.ts";
 import { applyOps } from "../shared/ops.ts";
 import { alignWords, snapCut } from "./analysis.ts";
 import { pauses, toOps } from "./mcp.ts";
+import { CREW, MOST_AGENTS, leadBrief, pickCrew } from "../shared/crew.ts";
 import { compileMotion } from "./motion.ts";
 
 test("word edges are pulled out of silence", () => {
@@ -50,10 +51,21 @@ test("motion code is compiled and unsafe constructs refused", () => {
   assert.throws(() => compileMotion("const Other = () => null"));
 });
 
-test("a style reference can never be placed in the video", () => {
+test("a style reference's picture can never be placed in the video", () => {
   const p = talk();
   p.assets.push({ ...p.assets[0], id: "ref", name: "ref.mp4", role: "reference" });
   assert.throws(() => toOps(p, [{ op: "add", kind: "video", media: "ref", at: 0 }]), /style reference/);
+  assert.equal(toOps(p, [{ op: "add", kind: "audio", media: "ref", at: 0 }]).length, 1); // its music, when asked for
   assert.throws(() => applyOps(p, [{ type: "assetRole", id: "v", role: "reference" }]), /already used/);
   assert.equal(applyOps(p, [{ type: "assetRole", id: "ref", role: null }]).project.assets[1].role, undefined);
+});
+
+test("crews of any size: the request decides who comes first, the lead covers the rest", () => {
+  assert.deepEqual(pickCrew(1, "anything"), []);
+  assert.deepEqual(pickCrew(2, "fix the music volume").map((c) => c.role), ["Sound designer"]);
+  assert.deepEqual(pickCrew(3, "add captions and smoother transitions").map((c) => c.role), ["Caption artist", "Effects artist"]);
+  assert.equal(pickCrew(5, "make a reel").length, 4);
+  assert.equal(new Set(pickCrew(99, "x")).size, CREW.length);
+  assert.equal(MOST_AGENTS, 8);
+  assert.match(leadBrief(["Sound designer"]), /crew of 2[\s\S]*Nobody on this crew covers: colour, titles and graphics, captions/);
 });

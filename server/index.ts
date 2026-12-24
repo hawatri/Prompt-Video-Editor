@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
@@ -9,14 +8,16 @@ import { WebSocketServer } from "ws";
 import { ELEMENTS } from "../shared/elements.ts";
 import { EditError } from "../shared/ops.ts";
 import { MODELS, family, listRuns, runForToken, startRun, stopAll, stopRun } from "./agents.ts";
-import { importStream, mediaPath, transcribe } from "./media.ts";
+import { cacheState, schedule, stopCache } from "./cache.ts";
+import { clean, deleteProject, pickFiles, show, storage, writeGraphics } from "./files.ts";
+import { importStream, mediaPath, transcribe, upgradeCopies } from "./media.ts";
 import { freeze, process as processMedia, snapshot as snapshotFrame, splitScenes } from "./jobs.ts";
 import { deleteSaved, insertSaved, libraryRoot, listSaved, renameSaved, saveItem } from "./library.ts";
-import { searchSounds } from "./sfx.ts";
+import { basicFile, searchSounds } from "./sfx.ts";
 import { createTools, placeSound } from "./mcp.ts";
 import { compileMotion } from "./motion.ts";
 import { FORMATS, cancelExport, closeRenderer, getBundle, listExports, startExport } from "./render.ts";
-import { ROOT, commit, createProject, dir, flush, getProject, history, jump, listProjects, onMessage, snapshot, undo, undoRun } from "./store.ts";
+import { ROOT, commit, createProject, dir, flush, getProject, history, jump, listProjects, onMessage, onSaved, snapshot, undo, undoRun } from "./store.ts";
 
 process.setMaxListeners(60); // each running export adds its own exit handler
 const PORT = Number(process.env.PORT ?? 4310);
@@ -26,6 +27,10 @@ const sameOrigin = (o?: string) => !o || HOSTS.has(o.replace(/^http:\/\//, ""));
 
 const app = express();
 const http = createServer(app);
+// Agents keep their connection open between tool calls; closing it on them made calls fail at random.
+http.keepAliveTimeout = 30 * 60_000;
+http.headersTimeout = 31 * 60_000;
+http.requestTimeout = 0;
 
 // Local only: refuse other sites (and DNS tricks) that try to talk to this server.
 app.use((req, res, next) => {
@@ -77,7 +82,7 @@ app.post("/api/projects/:id/transcribe/:asset", h(async (req) => {
 app.post("/api/projects/:id/prompt", h((req) => {
   const prompt = String(req.body.prompt ?? "").trim();
   if (!prompt) throw new EditError("Write what you want changed");
-  return startRun({ projectId: req.params.id, prompt, model: req.body.model, crew: req.body.crew !== false, context: String(req.body.context ?? "") });
+  return startRun({ projectId: req.params.id, prompt, model: req.body.model, agents: Number(req.body.agents) || "auto", context: String(req.body.context ?? "") });
 }));
 app.post("/api/runs/:run/stop", h(async (req) => stopRun(req.params.run)));
 app.post("/api/projects/:id/runs/:run/undo", h((req) => undoRun(req.params.id, family(req.params.run))));
@@ -89,8 +94,7 @@ app.post("/api/projects/:id/export", h(async (req) => {
 app.post("/api/projects/:id/reveal", h(async (req) => {
   const name = path.basename(String(req.body.name ?? "")), full = dir(req.params.id, "exports", name);
   if (!name || !existsSync(full)) throw new EditError("That file is no longer there");
-  if (process.platform === "win32") spawn("explorer.exe", ["/select,", full], { detached: true, stdio: "ignore" }).unref();
-  else spawn(process.platform === "darwin" ? "open" : "xdg-open", [path.dirname(full)], { detached: true, stdio: "ignore" }).unref();
+  show(full, true);
 }));
 app.post("/api/projects/:id/process", h((req) => processMedia(req.params.id, req.body.clips ?? [], String(req.body.effect), "you")));
 app.post("/api/projects/:id/freeze", h((req) => freeze(req.params.id, String(req.body.clip), Number(req.body.frame), 1.5, "you")));
@@ -98,6 +102,7 @@ app.post("/api/projects/:id/scenes", h(async (req) => ({ cuts: await splitScenes
 app.get("/api/projects/:id/frame/:frame", (req, res, next) => { snapshotFrame(req.params.id, Number(req.params.frame) || 0).then((b) => res.type("png").attachment(`frame ${req.params.frame}.png`).send(b), next); });
 app.get("/api/elements", h(async () => Object.fromEntries(ELEMENTS.map((e) => [e.name, compileMotion(e.code)]))));
 app.get("/api/sounds", h((req) => searchSounds(String(req.query.q ?? ""), Number(req.query.longest) || 30, Number(req.query.page) || 1)));
+app.get("/api/sounds/:sound/listen", (req, res, next) => { basicFile(req.params.sound).then((f) => res.sendFile(f), next); });
 app.post("/api/projects/:id/sounds", h((req) => placeSound(req.params.id, String(req.body.sound), Number(req.body.at) || 0, {}, (ops, label) => commit(req.params.id, ops, label, "you")).then((id) => ({ id }))));
 app.get("/api/library", h(() => listSaved()));
 app.post("/api/projects/:id/library", h((req) => saveItem(req.params.id, req.body.clips ?? [], String(req.body.name ?? ""))));
@@ -107,6 +112,16 @@ app.post("/api/library/:item/rename", h((req) => renameSaved(req.params.item, St
 app.get("/api/projects/:id/history", h((req) => history(req.params.id)));
 app.post("/api/projects/:id/history", h((req) => jump(req.params.id, Number(req.body.to))));
 app.post("/api/exports/:x/cancel", h(async (req) => cancelExport(req.params.x)));
+app.get("/api/projects/:id/storage", h((req) => storage(req.params.id)));
+app.post("/api/projects/:id/clean", h(async (req) => { stopCache(req.params.id); await clean(req.params.id); return storage(req.params.id); }));
+app.post("/api/projects/:id/folder", h(async (req) => { await getProject(req.params.id); show(dir(req.params.id)); }));
+app.post("/api/projects/:id/pick", h((req) => pickFiles(req.params.id, req.body.role === "reference" ? "reference" : undefined)));
+app.post("/api/projects/:id/delete", h(async (req) => {
+  if ((await listRuns(req.params.id)).some((r) => r.status === "running")) throw new EditError("Agents are still working on this project. Stop them first.");
+  stopCache(req.params.id);
+  for (const ws of rooms.get(req.params.id) ?? []) ws.close(4004, "Deleted");
+  await deleteProject(req.params.id);
+}));
 app.get("/api/models", h(async () => MODELS));
 
 const send = { acceptRanges: true, dotfiles: "deny" as const, maxAge: "1h" };
@@ -117,7 +132,10 @@ app.get("/exports/:id/:file", (req, res, next) => {
   try { res.sendFile(req.params.file, { ...send, root: dir(req.params.id, "exports") }, (e) => { if (e && !res.headersSent) next(); }); } catch (e) { next(e); }
 });
 app.get("/library/:id/:file", (req, res, next) => { res.sendFile(path.join(req.params.id, req.params.file), { ...send, root: libraryRoot }, (e) => { if (e && !res.headersSent) next(); }); });
-app.use(["/library", "/media", "/exports", "/api"], (_q, res) => void res.status(404).json({ error: "Not found" }));
+app.get("/cache/:id/:file", (req, res, next) => {
+  try { res.sendFile(req.params.file, { ...send, root: dir(req.params.id, "cache") }, (e) => { if (e && !res.headersSent) next(); }); } catch (e) { next(e); }
+});
+app.use(["/cache", "/library", "/media", "/exports", "/api"], (_q, res) => void res.status(404).json({ error: "Not found" }));
 
 const vite = await createVite({ root: ROOT, configFile: path.join(ROOT, "vite.config.ts"), appType: "spa", server: { middlewareMode: true, hmr: { server: http } } });
 app.use(vite.middlewares);
@@ -129,7 +147,9 @@ app.use((e: Error, _q: Request, res: Response, next: NextFunction) => {
 
 const wss = new WebSocketServer({ noServer: true });
 const rooms = new Map<string, Set<import("ws").WebSocket>>();
+onSaved((p) => void writeGraphics(p).catch(() => {}));
 onMessage((id, msg) => {
+  if (msg.type === "project" && rooms.get(id)?.size) schedule(id, msg.change ? 1500 : 3000);
   const room = rooms.get(id);
   if (!room?.size) return;
   const s = JSON.stringify(msg);
@@ -145,9 +165,12 @@ http.on("upgrade", (req, socket, head) => {
       const [snap, runs] = [await snapshot(id), await listRuns(id)];
       if (!rooms.has(id)) rooms.set(id, new Set());
       rooms.get(id)!.add(ws);
-      ws.on("close", () => rooms.get(id)?.delete(ws));
+      ws.on("close", () => { rooms.get(id)?.delete(ws); if (!rooms.get(id)?.size) stopCache(id); });
+      void upgradeCopies(id);
+      schedule(id, 800);
       ws.send(JSON.stringify(snap));
       ws.send(JSON.stringify({ type: "runs", runs }));
+      ws.send(JSON.stringify({ type: "cache", cache: cacheState(id) }));
       ws.send(JSON.stringify({ type: "exports", exports: listExports(id) }));
     } catch { ws.close(4004, "Project not found"); }
   });

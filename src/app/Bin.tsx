@@ -84,7 +84,7 @@ function Sounds() {
   const listen = (s: Sound) => {
     audio.current?.pause();
     if (on === s.id) return setOn(null);
-    const a = (audio.current = new Audio(s.url));
+    const a = (audio.current = new Audio(s.url || `/api/sounds/${s.id}/listen`));
     a.onended = () => setOn(null);
     a.play().then(() => setOn(s.id), () => notify("That sound could not be played", true));
   };
@@ -96,7 +96,7 @@ function Sounds() {
     {list?.map((s) => <div key={s.id} className="sound"><button className="icon" aria-label={on === s.id ? "Stop" : `Listen to ${s.title}`} onClick={() => listen(s)}>{on === s.id ? <Pause /> : <Play />}</button>
       <div><b title={s.title}>{s.title}</b><small>{s.seconds.toFixed(1)}s, {s.creator}. {s.license}</small></div><button className="icon" title="Add at the playhead" aria-label={`Add ${s.title}`} onClick={() => add(s)}><Plus /></button></div>)}
     {list ? list.length ? <button className="more" disabled={busy} onClick={() => find(q, page + 1)}>More</button> : <p className="dim pad-x">Nothing found. Try a simpler word.</p> : null}
-    <p className="dim pad-x small">Recordings from Freesound, found through Openverse. Only sounds cleared for commercial use are shown. Your search words are sent to openverse.org.</p></>;
+    <p className="dim pad-x small">Real recordings from Freesound and Wikimedia Commons, cleared for commercial use, plus built-in basics. Found sounds are kept on this computer. Search words go to openverse.org and wikimedia.org.</p></>;
 }
 
 function SavedItems() {

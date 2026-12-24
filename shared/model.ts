@@ -10,6 +10,7 @@ export type Asset = {
   kind: "video" | "audio" | "image";
   file: string; // file name inside the project's media folder
   proxy?: string; // browser-friendly preview copy
+  mini?: string; // much smaller copy, for clips shown small (photo walls, picture-in-picture)
   duration: number; // seconds (0 for images)
   width?: number;
   height?: number;
@@ -202,3 +203,16 @@ export const range = (p: Project): [number, number] => {
   const end = projectDuration(p), a = Math.max(0, Math.min(end - 1, p.inPoint ?? 0));
   return [a, Math.max(a + 1, Math.min(end, p.outPoint ?? end))];
 };
+
+/** Largest size a clip reaches, as a fraction of the frame. */
+export const maxScale = (c: Clip) => (c.keyframes?.scale?.length ? Math.max(...c.keyframes.scale.map((k) => k.v)) : c.scale);
+
+/** Which copy of the media to show. Previews use light copies. Exports use the original, except where the
+ *  clip is so small on screen that the light copy already has more detail than is visible. */
+export function copyFor(a: Asset, c: Clip, p: Project, quality: "proxy" | "source"): string {
+  if (a.kind !== "video") return a.file;
+  if (c.kind === "audio") return quality === "source" ? a.file : a.mini ?? a.proxy ?? a.file;
+  const s = maxScale(c), px = Math.max(p.width, p.height) * s;
+  if (quality === "source") return a.proxy && a.mini && px <= 560 ? a.proxy : a.file;
+  return a.mini && s <= 0.45 ? a.mini : a.proxy ?? a.file;
+}

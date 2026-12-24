@@ -109,6 +109,14 @@ function Ruler({ fps, scale, view, width }: { fps: number; scale: number; view: 
   return <>{out}</>;
 }
 
+/** Along the ruler: green is rendered and plays smoothly, amber is still being prepared. */
+function CacheBar({ scale, fps }: { scale: number; fps: number }) {
+  const c = useStore((s) => s.cache), p = useStore((s) => s.project!);
+  if (!c || !p.clips.length) return null;
+  const total = projectDuration(p), fresh = c.updatedAt === p.updatedAt;
+  return <div className="cachebar" title="Green parts are ready to play smoothly">{c.ready.map((r, i) => { const a = i * c.piece, b = Math.min(total, a + c.piece); return b > a ? <i key={i} className={r && fresh ? "" : "wait"} style={{ left: (a / fps) * scale, width: ((b - a) / fps) * scale }} /> : null; })}</div>;
+}
+
 const Btn = ({ on, label, k, children, ...r }: { on?: boolean; label: string; k?: string } & React.ButtonHTMLAttributes<HTMLButtonElement>) =>
   <button type="button" className={`icon${on ? " on" : ""}`} aria-pressed={on} aria-label={label} title={k ? `${label} (${k})` : label} {...r}>{children}</button>;
 
@@ -341,6 +349,7 @@ export function TimelinePanel() {
         <div className="content" style={{ width: width + HEAD }}>
           <div className="corner" />
           <div className="ruler" onPointerDown={scrub}><div className="marks"><Ruler fps={p.fps} scale={scale} view={view} width={width} />{p.inPoint != null || p.outPoint != null ? <div className="inout" style={{ left: ((p.inPoint ?? 0) / p.fps) * scale, width: (((p.outPoint ?? projectDuration(p)) - (p.inPoint ?? 0)) / p.fps) * scale }} /> : null}
+            <CacheBar scale={scale} fps={p.fps} />
             {(p.markers ?? []).map((m) => <button key={m.id} className="flag" title={`${m.name || "Marker"} (${timecode(m.frame, p.fps, true)}). Drag to move, double-click to remove`} aria-label={m.name || "Marker"} style={{ left: (m.frame / p.fps) * scale, background: m.color }}
               onDoubleClick={() => edit([{ type: "editMarker", id: m.id, patch: null }], "Remove marker")} onPointerDown={(e) => { e.stopPropagation(); let to = m.frame; drag(e, (ev) => { to = Math.max(0, Math.round(frameAt(ev.clientX))); preview([{ type: "editMarker", id: m.id, patch: { frame: to } }]); }, (moved) => { if (moved) void edit([{ type: "editMarker", id: m.id, patch: { frame: to } }], "Move marker"); else seek(m.frame); }); }} />)}</div></div>
           {rows.map((t) => (

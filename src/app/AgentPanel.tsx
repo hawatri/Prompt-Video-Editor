@@ -1,9 +1,9 @@
 import { ArrowUp, Check, CircleAlert, Film, LoaderCircle, Plus, Square, X } from "lucide-react";
 import { type DragEvent, memo, useEffect, useMemo, useRef, useState } from "react";
-import { CREW, CREW_SIZE } from "../../shared/crew.ts";
+import { FIRST_EDIT, MOST_AGENTS, pickCrew } from "../../shared/crew.ts";
 import { CURSOR_COLORS } from "../../shared/cursor.ts";
 import { type Asset, clipEnd } from "../../shared/model.ts";
-import { type Run, api, attempt, edit, get, getFrame, importFiles, notify, set, timecode, useFrame, useStore } from "./store.ts";
+import { type Run, api, attempt, chooseFiles, edit, get, getFrame, importFiles, notify, set, timecode, useFrame, useStore } from "./store.ts";
 
 const IDEAS = ["Make a rough cut: keep the best takes and remove the pauses", "Add captions with the spoken word highlighted", "Tighten the pacing, it feels slow", "Cut the shots to the beat of the music", "Design an animated title for the first 2 seconds"];
 const STYLED = ["Edit my clips in the style of the reference", "Match the reference's pacing and captions, 30 seconds long"];
@@ -71,7 +71,7 @@ function Sources({ big }: { big: boolean }) {
       if (e.dataTransfer.files.length) { e.preventDefault(); e.stopPropagation(); void importFiles([...e.dataTransfer.files], role); dispatchEvent(new Event("dropped")); }
       else if (id) { e.preventDefault(); void edit([{ type: "assetRole", id, role: role ?? null }], role ? "Use as reference" : "Use as clip"); }
     };
-    const pick = () => { const i = Object.assign(document.createElement("input"), { type: "file", accept: role ? "video/*,image/*,.mkv,.mov" : "video/*,audio/*,image/*,.mkv,.mov", multiple: true }); i.onchange = () => void importFiles([...i.files!], role); i.click(); };
+    const pick = () => void chooseFiles(role);
     const spare = role ? mine.filter((a) => a.kind !== "audio" && !p.clips.some((c) => c.assetId === a.id)) : [];
     return <section className={`slot${list.length || up.length ? " filled" : ""}`} onDragOver={(e) => { e.preventDefault(); e.currentTarget.classList.add("over"); }} onDragLeave={(e) => e.currentTarget.classList.remove("over")} onDrop={drop}>
       <header><b>{big ? `${step}. ` : ""}{title}</b><button className="icon" aria-label={`Add ${title.toLowerCase()}`} title="Choose files, or drop them here" onClick={pick}><Plus /></button></header>
@@ -88,11 +88,13 @@ function Sources({ big }: { big: boolean }) {
 
 export function AgentPanel() {
   const runs = useStore((s) => s.runs), p = useStore((s) => s.project!), uploading = useStore((s) => s.uploads.length > 0);
-  const [text, setText] = useState(""), [model, setModel] = useState(localStorage.getItem("model") ?? "opus"), [crew, setCrew] = useState(localStorage.getItem("crew") !== "solo"), [busy, setBusy] = useState<string | null>(null);
+  const [text, setText] = useState(""), [model, setModel] = useState(localStorage.getItem("model") ?? "opus"), [agents, setAgents] = useState(localStorage.getItem("agents") ?? "auto"), [busy, setBusy] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null), stick = useRef(true);
   const cards = useMemo(() => runs.filter((r) => !r.parentId).map((r) => ({ run: r, kids: runs.filter((k) => k.parentId === r.id) })), [runs]);
   useEffect(() => { if (runs.length && stick.current && list.current) list.current.scrollTop = list.current.scrollHeight; }, [runs]);
   const hasRef = p.assets.some((a) => a.role), ideas = [...(hasRef ? STYLED : []), ...IDEAS].slice(0, 5);
+  const first = !p.clips.some((c) => c.kind === "video" || c.kind === "image"), size = agents === "auto" ? (first ? FIRST_EDIT : 1) : Number(agents);
+  const names = pickCrew(size, text).map((c) => c.role.toLowerCase()).join(", ");
   const send = async () => {
     if (!text.trim() || busy) return;
     stick.current = true;
@@ -102,7 +104,7 @@ export function AgentPanel() {
     }
     if (!get().project!.assets.some((a) => !a.role) && !get().project!.clips.length && hasRef) { setBusy(null); return notify("Add your own clips too. The reference only shows the style."); }
     setBusy("Starting the agents");
-    const r = await attempt(api<Run>(`/projects/${p.id}/prompt`, { prompt: text.trim(), model, crew, context: context() }));
+    const r = await attempt(api<Run>(`/projects/${p.id}/prompt`, { prompt: text.trim(), model, agents, context: context() }));
     setBusy(null);
     if (r) { setText(""); if (!get().runs.some((x) => x.id === r.id)) set({ runs: [...get().runs, r] }); }
   };
@@ -118,9 +120,9 @@ export function AgentPanel() {
       <Chip />
       <textarea aria-label="Tell the agents what to edit" placeholder={hasRef ? "What should the video be? The agents will follow the reference's style" : "Tell the agents what to edit"} rows={3} value={text} onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
-      {busy ? <span className="dim">{busy}…</span> : null}
-      <div><select aria-label="How many agents" title={`Crew: a lead editor, ${CREW.map((c) => c.role.toLowerCase()).join(", ")}. Uses more of your Claude plan than one agent.`} value={crew ? "crew" : "solo"} onChange={(e) => { setCrew(e.target.value === "crew"); localStorage.setItem("crew", e.target.value); }}>
-        <option value="crew">Crew of {CREW_SIZE}</option><option value="solo">One agent</option></select>
+      {busy ? <span className="dim">{busy}…</span> : <span className="dim" title={names}>{size === 1 ? (agents === "auto" ? "One editor, who brings in others if needed" : "One editor does everything") : `Lead editor, ${names}`}</span>}
+      <div><select aria-label="How many agents" title={`Auto: a crew of ${FIRST_EDIT} for the first edit, then as many as each change needs. Or choose the number yourself. More agents use more of your Claude plan.`} value={agents} onChange={(e) => { setAgents(e.target.value); localStorage.setItem("agents", e.target.value); }}>
+        <option value="auto">Auto</option>{Array.from({ length: MOST_AGENTS }, (_, i) => <option key={i} value={i + 1}>{i + 1} agent{i ? "s" : ""}</option>)}</select>
         <select aria-label="Model" value={model} onChange={(e) => { setModel(e.target.value); localStorage.setItem("model", e.target.value); }}>
           <option value="opus">Opus, best</option><option value="sonnet">Sonnet, faster</option><option value="haiku">Haiku, tweaks</option></select>
         <button className="primary" disabled={!text.trim() || !!busy} aria-label="Send">{uploading && busy ? <LoaderCircle className="spin" /> : <ArrowUp />}</button></div>

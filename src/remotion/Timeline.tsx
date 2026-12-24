@@ -3,7 +3,7 @@ import { type CSSProperties, Fragment, memo } from "react";
 import { AbsoluteFill, Img, Sequence, interpolate, random, useCurrentFrame, useVideoConfig } from "remotion";
 import { type ReactNode } from "react";
 import { maskImage } from "../../shared/looks.ts";
-import { type Asset, type Clip, type Project, clipEnd, fadeAt, projectDuration, trackSilent, transitionInto, valueAt } from "../../shared/model.ts";
+import { type Asset, type Clip, type Project, clipEnd, copyFor, fadeAt, projectDuration, trackSilent, transitionInto, valueAt } from "../../shared/model.ts";
 import "./fonts.ts";
 import { Effects } from "./Effects.tsx";
 import { MotionGraphic } from "./Motion.tsx";
@@ -91,7 +91,7 @@ export const Timeline = ({ project: p, mediaBase, quality, drafts, transparent }
     const layer = clips.map((c, i) => {
       const asset = p.assets.find((a) => a.id === c.assetId);
       const next = into[i + 1]?.prev.id === c.id ? into[i + 1]! : null, tail = next?.frames ?? 0;
-      const file = asset && (quality === "proxy" ? asset.proxy ?? asset.file : asset.file);
+      const file = asset && copyFor(asset, c, p, quality);
       return (
         <Sequence key={c.id} from={c.start} durationInFrames={Math.max(1, Math.min(c.duration + tail, total - c.start))} premountFor={Math.round(p.fps * 0.8)} name={c.name} style={c.blend && c.blend !== "normal" ? { mixBlendMode: c.blend as "screen" } : undefined}>
           <ClipView clip={c} asset={asset} src={file ? `${mediaBase}/media/${p.id}/${file}` : undefined} muted={trackSilent(p, t)} gain={t.volume ?? 1} tail={tail} enter={into[i]?.frames ?? 0}

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
-import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createWriteStream, existsSync } from "node:fs";
+import { copyFile, link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { constants, setPriority } from "node:os";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -9,9 +10,13 @@ import { EditError } from "../shared/ops.ts";
 import { type Levels, alignWords, analyseWav } from "./analysis.ts";
 import { ROOT, dir, getProject, patchAsset } from "./store.ts";
 
+/** Heavy work runs at lower priority, so the browser and everything else stay responsive. */
+export const calm = (pid?: number) => { try { if (pid) setPriority(pid, constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* already finished */ } };
+
 export function exec(cmd: string, args: string[], opts: { env?: NodeJS.ProcessEnv; cwd?: string } = {}): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const c = spawn(cmd, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: opts.env, cwd: opts.cwd });
+    calm(c.pid);
     const out: Buffer[] = [];
     let err = "";
     c.stdout.on("data", (d) => out.push(d));
@@ -23,22 +28,28 @@ export function exec(cmd: string, args: string[], opts: { env?: NodeJS.ProcessEn
 
 const queue = (width: number) => {
   let active = 0;
-  const waiting: (() => void)[] = [];
-  return async <T>(fn: () => Promise<T>): Promise<T> => {
-    if (active >= width) await new Promise<void>((r) => waiting.push(r));
+  const waiting: { go: () => void; id: string }[] = [];
+  const run = async <T>(fn: () => Promise<T>, id = ""): Promise<T> => {
+    if (active >= width) await new Promise<void>((r) => waiting.push({ go: r, id }));
     else active++;
     try { return await fn(); } finally {
       const next = waiting.shift();
-      if (next) next();
+      if (next) next.go();
       else active--;
     }
   };
+  /** Move one job to the front of the line. */
+  run.first = (id: string) => { const i = waiting.findIndex((w) => w.id === id); if (i > 0) waiting.unshift(...waiting.splice(i, 1)); };
+  return run;
 };
 const transcode = queue(2);
 const speech = queue(1);
 const frames = queue(4);
 
 export const mediaPath = (pid: string, ...f: string[]) => dir(pid, "media", ...f);
+
+/** The small sound-only copy used for waveforms and speech. Never the same name as an imported file. */
+export const workWav = (id: string) => id + ".listen.wav";
 
 async function probe(file: string) {
   const j = JSON.parse((await exec("ffprobe", ["-v", "error", "-show_streams", "-show_format", "-of", "json", file])).toString());
@@ -58,15 +69,14 @@ async function probe(file: string) {
   };
 }
 
-export async function importStream(pid: string, name: string, body: Readable, role?: Asset["role"]): Promise<Asset> {
+async function take(pid: string, name: string, role: Asset["role"], bring: (to: string) => Promise<unknown>): Promise<Asset> {
   await getProject(pid);
   const id = uid("m");
-  const ext = path.extname(name).toLowerCase().replace(/[^.a-z0-9]/g, "").slice(0, 8);
-  const file = id + ext;
+  const file = id + path.extname(name).toLowerCase().replace(/[^.a-z0-9]/g, "").slice(0, 8);
   await mkdir(mediaPath(pid), { recursive: true });
   const full = mediaPath(pid, file);
   try {
-    await pipeline(body, createWriteStream(full));
+    await bring(full);
     const asset: Asset = { id, name: path.basename(name), file, status: "processing", ...(role ? { role } : {}), ...(await probe(full)) };
     if (asset.kind === "image") asset.status = "ready";
     await patchAsset(pid, asset);
@@ -77,6 +87,11 @@ export async function importStream(pid: string, name: string, body: Readable, ro
     throw e instanceof EditError ? e : new EditError(`Could not read ${name}: ${(e as Error).message}`);
   }
 }
+/** A file arriving from the browser. */
+export const importStream = (pid: string, name: string, body: Readable, role?: Asset["role"]) => take(pid, name, role, (to) => pipeline(body, createWriteStream(to)));
+/** A file already on this computer: linked on the same drive (instant, no extra space), copied otherwise. */
+export const importPath = (pid: string, from: string, role?: Asset["role"]) => take(pid, path.basename(from), role, (to) => link(from, to).catch(() => copyFile(from, to)));
+export const importFile = (pid: string, name: string, from: string) => take(pid, name, undefined, (to) => link(from, to).catch(() => copyFile(from, to)));
 
 /** Register a file made from another one (reversed, cleaned up...). Sound-only changes keep the transcript. */
 export async function finishDerived(pid: string, from: Asset, id: string, file: string, madeBy: string, name: string, keepsWords: boolean): Promise<Asset> {
@@ -86,33 +101,61 @@ export async function finishDerived(pid: string, from: Asset, id: string, file: 
   try { await prepare(pid, a); } catch (e) { await patchAsset(pid, { id, status: "error", error: String((e as Error).message) }); throw e; }
   return (await getProject(pid)).assets.find((x) => x.id === id)!;
 }
-export const importFile = (pid: string, name: string, file: string) => importStream(pid, name, createReadStream(file));
 
-async function makeProxy(src: string, out: string) {
-  const vf = "scale='if(gt(iw,ih),min(1280,iw),-2)':'if(gt(iw,ih),-2,min(1280,ih))',pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p";
-  const run = (enc: string[]) => exec("ffmpeg", ["-v", "error", "-y", "-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-vf", vf, "-fps_mode", "vfr",
-    ...enc, "-g", "15", "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-movflags", "+faststart", out]);
-  // Short GOPs make scrubbing and cuts land instantly. Use the GPU when there is one.
-  await run(["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "25", "-bf", "0"])
-    .catch(() => run(["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-bf", "0"]));
+/** Two light copies in one pass: about 960 px for normal viewing, about 400 px for clips shown small.
+ *  Never above 30 fps, with frequent key frames so scrubbing and cuts land instantly. */
+async function makeCopies(src: string, proxy: string, mini: string, fps: number) {
+  const fit = (n: number) => `scale='if(gt(iw,ih),min(${n},iw),-2)':'if(gt(iw,ih),-2,min(${n},ih))',pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p`;
+  const rate = fps > 31 ? "fps=30," : "";
+  const sound = ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000"];
+  const run = (input: string[], enc: (q: number) => string[]) => exec("ffmpeg", ["-v", "error", "-y", ...input, "-i", src,
+    "-filter_complex", `[0:v:0]${rate}${fit(960)},split[a][b];[b]${fit(400)}[c]`,
+    "-map", "[a]", ...sound, ...enc(26), "-g", "15", "-fps_mode", "vfr", "-movflags", "+faststart", proxy,
+    "-map", "[c]", ...sound, ...enc(29), "-g", "15", "-fps_mode", "vfr", "-movflags", "+faststart", mini]);
+  const gpu = (q: number) => ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", String(q), "-bf", "0"], cpu = (q: number) => ["-c:v", "libx264", "-preset", "veryfast", "-crf", String(q - 2), "-bf", "0"];
+  await run(["-hwaccel", "cuda"], gpu).catch(() => run([], gpu)).catch(() => run([], cpu));
+}
+
+async function lightCopies(pid: string, a: Asset) {
+  const proxy = a.id + ".view.mp4", mini = a.id + ".mini.mp4", out = mediaPath(pid, proxy);
+  await makeCopies(mediaPath(pid, a.file), out, mediaPath(pid, mini), a.fps ?? 30);
+  const n = Math.max(1, Math.min(100, Math.ceil(a.duration)));
+  await exec("ffmpeg", ["-v", "error", "-y", "-i", mediaPath(pid, mini), "-vf", `fps=${n}/${a.duration},scale=-2:80,tile=${n}x1`, "-frames:v", "1", "-q:v", "5", mediaPath(pid, a.id + ".strip.jpg")])
+    .catch((e) => console.warn("No filmstrip for", a.name, e.message));
+  await patchAsset(pid, { id: a.id, proxy, mini, status: "ready" });
+}
+
+const upgrading = new Set<string>();
+/** Projects made by older versions have one heavy preview copy per clip; replace those with the light pair. */
+export async function upgradeCopies(pid: string) {
+  if (upgrading.has(pid)) return;
+  upgrading.add(pid);
+  try {
+    for (const a of (await getProject(pid)).assets) {
+      // Earlier versions named the working copy like an imported .wav, which made those imports fail.
+      if (a.kind === "audio" && a.status === "error" && existsSync(mediaPath(pid, a.file))) {
+        await patchAsset(pid, { id: a.id, status: "processing", error: undefined });
+        await prepare(pid, a).catch((e) => patchAsset(pid, { id: a.id, status: "error", error: String(e.message ?? e) }));
+      }
+      if (a.file !== a.id + ".wav") await rm(mediaPath(pid, a.id + ".wav"), { force: true }).catch(() => {});
+    }
+    await Promise.all((await getProject(pid)).assets.filter((a) => a.kind === "video" && !a.mini && a.status === "ready").map((a) => transcode(async () => {
+      const old = a.proxy;
+      await lightCopies(pid, a);
+      if (old && old !== a.file) setTimeout(() => void rm(mediaPath(pid, old), { force: true }).catch(() => {}), 60_000).unref();
+    }).catch((e) => console.error("Could not refresh the preview of", a.name, e.message))));
+  } finally { upgrading.delete(pid); }
 }
 
 async function prepare(pid: string, a: Asset) {
   const src = mediaPath(pid, a.file);
   const jobs: Promise<unknown>[] = [];
   if (a.kind === "video") {
-    jobs.push(transcode(async () => {
-      const proxy = a.id + ".proxy.mp4", out = mediaPath(pid, proxy);
-      await makeProxy(src, out);
-      const n = Math.max(1, Math.min(100, Math.ceil(a.duration)));
-      await exec("ffmpeg", ["-v", "error", "-y", "-i", out, "-vf", `fps=${n}/${a.duration},scale=-2:80,tile=${n}x1`, "-frames:v", "1", "-q:v", "5", mediaPath(pid, a.id + ".strip.jpg")])
-        .catch((e) => console.warn("No filmstrip for", a.name, e.message));
-      await patchAsset(pid, { id: a.id, proxy, status: "ready" });
-    }));
+    jobs.push(transcode(() => lightCopies(pid, a)));
   }
   if (a.hasAudio) {
     jobs.push((async () => {
-      const wav = mediaPath(pid, a.id + ".wav");
+      const wav = mediaPath(pid, workWav(a.id));
       await exec("ffmpeg", ["-v", "error", "-y", "-i", src, "-map", "0:a:0", "-af", "aresample=16000:async=1:first_pts=0", "-ac", "1", "-c:a", "pcm_s16le", wav]);
       const { levels, silences, beats, bpm } = await analyseWav(wav);
       await writeFile(mediaPath(pid, a.id + ".peaks"), levels.peak);
@@ -124,6 +167,41 @@ async function prepare(pid: string, a: Asset) {
   await Promise.all(jobs);
 }
 
+// Loading the speech model takes longer than using it, so one process stays up while there is work.
+let ears: { child: ReturnType<typeof spawn>; idle?: NodeJS.Timeout } | null = null;
+function listen(wav: string, language: string): Promise<{ language: string; words: { t: string; s: number; e: number }[] }> {
+  if (!ears) {
+    const child = spawn("python", [path.join(ROOT, "server", "transcribe.py"), process.env.WHISPER_MODEL ?? "small"], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
+    calm(child.pid);
+    const me = (ears = { child });
+    child.on("close", () => { if (ears === me) ears = null; });
+    child.on("error", () => { if (ears === me) ears = null; });
+    child.stdin!.on("error", () => {});
+  }
+  const { child } = ears;
+  clearTimeout(ears.idle);
+  return new Promise((resolve, reject) => {
+    let out = "", err = "";
+    const end = (f: () => void) => {
+      child.stdout!.off("data", data); child.stderr!.off("data", bad); child.off("close", gone); child.off("error", gone);
+      if (ears) ears.idle = setTimeout(() => { ears?.child.kill(); ears = null; }, 90_000).unref();
+      f();
+    };
+    const data = (d: Buffer) => {
+      out += d.toString("latin1");
+      const m = /@@JSON@@([^\n]*)\n/.exec(out);
+      if (m) { const j = JSON.parse(Buffer.from(m[1], "latin1").toString("utf8")); end(() => (j.error ? reject(new Error(j.error)) : resolve(j))); }
+    };
+    const bad = (d: Buffer) => { err = (err + d).slice(-1500); };
+    const gone = () => end(() => reject(new Error("The speech model stopped: " + (err.trim().split("\n").at(-1) ?? "is Python with openai-whisper installed?"))));
+    child.stdout!.on("data", data); child.stderr!.on("data", bad); child.on("close", gone); child.on("error", gone);
+    child.stdin!.write(JSON.stringify({ wav, language: language || null }) + "\n");
+  });
+}
+
+/** Someone needs this file's words now: do it next. */
+export const hurry = (id: string) => speech.first(id);
+
 const running = new Map<string, Promise<void>>();
 export function transcribe(pid: string, id: string, language = ""): Promise<void> {
   const key = pid + id;
@@ -134,12 +212,13 @@ export function transcribe(pid: string, id: string, language = ""): Promise<void
     try {
       await speech(async () => {
         await patchAsset(pid, { id, transcriptStatus: "running" });
-        const out = (await exec("python", [path.join(ROOT, "server", "transcribe.py"), mediaPath(pid, id + ".wav"), process.env.WHISPER_MODEL ?? "small", language],
-          { env: { ...process.env, PYTHONIOENCODING: "utf-8" } })).toString("utf8");
-        const t = JSON.parse(out.split("@@JSON@@")[1]);
+        const wav = mediaPath(pid, workWav(id)), a = (await getProject(pid)).assets.find((x) => x.id === id)!;
+        if (!existsSync(wav)) await exec("ffmpeg", ["-v", "error", "-y", "-i", mediaPath(pid, a.file), "-map", "0:a:0", "-af", "aresample=16000:async=1:first_pts=0", "-ac", "1", "-c:a", "pcm_s16le", wav]);
+        const t = await listen(wav, language);
+        await rm(wav, { force: true }); // easily made again
         const silences = (await getProject(pid)).assets.find((a) => a.id === id)?.silences ?? [];
         await patchAsset(pid, { id, transcript: { ...t, words: alignWords(t.words, silences) }, transcriptStatus: "done" });
-      });
+      }, id);
     } catch (e) {
       console.error("Transcription failed:", (e as Error).message);
       await patchAsset(pid, { id, transcriptStatus: "error" });
