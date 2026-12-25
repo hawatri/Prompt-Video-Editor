@@ -231,6 +231,26 @@ A mixer with a fader and meter for every track, voice clean-up, music that ducks
 
 ![The Thumbnails page beside the preview](docs/images/thumbnails.jpg)
 
+### Shorts from a long video
+Open a project with a talk, podcast or interview and choose **File > Shorts from this video**, or just write *"make 5 shorts from this"*. An agent reads what is said and picks moments that stand on their own. Each becomes its own vertical project with clean cuts, no pauses, captions, a hook title and the person kept in frame. Watch them in the list, let an agent polish them if you like, and export them all at once. The long video is not changed, and the shorts take almost no extra space.
+
+### Try other openings
+**File > Try other openings** makes two to four copies of your video, each with different first seconds. Watch them side by side and keep the best one. It comes back into your project as a single step you can undo.
+
+### Speech
+- **Clean up speech** (Audio menu, Shift+U) finds ums, stutters, sentences said twice and long pauses, and shows each with the words around it. Listen, tick what should go, and cut it all in one step. Cuts sit on the real edges of the sound.
+- **Who is speaking** (Audio menu) compares the voices in a recording on your own computer and marks who says what. Name the speakers, correct the transcript, give each person their own caption colour, and let a multicam clip cut to whoever is talking. It is a suggestion: similar voices can be mistaken for one, and it works better when you say how many people there are.
+
+### Other languages
+- **Insert > Translate captions** lets your AI translate what is said. Show it below your captions or instead of them, correct any phrase by hand, and save subtitles (SRT) per language. Translations follow every later cut, and phrases whose words you correct are marked. Scripts beyond Latin and Devanagari load a font from Google Fonts the first time they are used.
+- **Audio > Dub the voice** speaks a translation, or the original words, with a synthetic voice, phrase by phrase, with your original voice turned down or muted. It uses the voices installed on your computer (on Linux, install `espeak-ng`) or a speech service you have a key for. A language without an installed voice cannot be spoken; the window says how to add one. It cannot copy a real person's voice. Tell your viewers the voice is synthetic.
+
+### It learns how you like things
+When you change what the agents made in the same way in two videos, or three times, they remember it: caption size, music level, transitions, looks, pauses and more. See, change or remove every line under **Settings > What the agents have learned**, or add your own rules. Your request, templates and references always go first. It is all kept on your computer; only the short lines go to the AI you chose.
+
+### Your work survives a crash
+Edits are saved as you make them, with a second copy beside them. After a crash or power cut the project opens where you left it, undo included; only the last fraction of a second can be missing. Imports finish by themselves, and requests and exports that were cut off have a **Continue** button. If the disk is full or a file is in use, the editor tells you and keeps trying.
+
 ### Keep the person in frame
 Wide footage in a vertical video loses two thirds of its width. Select the clips and choose **Clip > Keep the person in frame**: the editor finds the people and sets which part of the picture shows. It holds still while they do, follows calmly when they walk, and jumps with the shots. Agents do this by themselves. To frame by hand, use **Pan X** or **Pan Y** in the Inspector; both can have keyframes. It uses the same model as the next feature, and folders for Premiere or Resolve get the framing of the first frame only.
 
@@ -350,6 +370,7 @@ npm run dev         # serve the source and reload on every change
 npm test            # unit tests
 npm run typecheck
 npm run smoke       # start, import, draw a frame and export, without AI
+npm run crash       # kill the editor at bad moments and check that nothing is lost
 npm run bench       # score real edits by your AI; uses your plan, so it asks for --yes
 ```
 
