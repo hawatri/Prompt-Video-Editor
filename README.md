@@ -4,6 +4,26 @@
 
 A video editor that runs on your own computer, on Windows, macOS and Linux. You add clips and write one sentence. The agents cut, grade, title, caption and mix while you watch their cursors work, and every change they make is an ordinary clip or setting that you can drag, trim or undo.
 
+### Set it up with one paste
+Paste this into **Claude Code, Codex, OpenCode or any other coding agent**. It does the whole installation for you:
+
+```text
+Set up PromptVideoEditor on this computer for me.
+1. Clone https://github.com/hawatri/Prompt-Video-Editor.git into a new folder here and go into it. If Git or Node.js 22 or newer is missing, tell me and offer to install it.
+2. Run "node setup.mjs --check" and tell me in plain words what is missing. Ask me before you install anything on my system, and ask if I want speech recognition and cut-outs (about 1.5 GB).
+3. When I agree, run "node setup.mjs --yes", or "node setup.mjs --yes --basic" without that part. It can take several minutes. Fix what fails, using "If something goes wrong" in README.md.
+4. Run "npm run smoke" to prove that it works.
+5. Start the editor with "npm start" in the background, open http://localhost:4310 in my browser, and tell me how to start it again next time.
+Never ask me for passwords or API keys. I sign in to my AI and enter keys myself.
+```
+
+Prefer to do it yourself? One command does it if you already have Git and Node.js 22, on Windows, macOS and Linux:
+
+```bash
+git clone https://github.com/hawatri/Prompt-Video-Editor.git && cd Prompt-Video-Editor && node setup.mjs && npm start
+```
+Then open http://localhost:4310. In the older Windows PowerShell, use **Command Prompt** instead, or follow the [steps below](#install).
+
 ![Five agents editing a film at the same time, each with its own named cursor on the timeline](docs/images/agents.jpg)
 
 **Jump to:** [Install](#install) · [Your first video](#your-first-video) · [Meet the crew](#meet-the-crew) · [Templates](#templates) · [Tour](#a-tour-of-the-editor) · [Shortcuts](#shortcuts) · [If something goes wrong](#if-something-goes-wrong) · [How it works](#how-it-works)
