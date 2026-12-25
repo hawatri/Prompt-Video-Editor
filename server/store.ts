@@ -1,7 +1,7 @@
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { type Asset, type Project, newProject, uid } from "../shared/model.ts";
+import { type Asset, type Project, newProject, projectDuration, uid } from "../shared/model.ts";
 import { type Op, applyOps, EditError } from "../shared/ops.ts";
 
 export const ROOT = path.resolve(import.meta.dirname, "..");
@@ -57,13 +57,21 @@ export async function createProject(name: string, o: Partial<Project> = {}) {
   return p;
 }
 
+/** A picture that already exists: the film strip or the image of the first thing on the main track. */
+function coverOf(p: Project): string | null {
+  for (const c of [...(p.clips ?? [])].sort((a, b) => +(b.trackId === "V1") - +(a.trackId === "V1") || a.start - b.start)) {
+    const a = p.assets.find((x) => x.id === c.assetId && x.kind !== "audio" && x.status === "ready");
+    if (a) return `/media/${p.id}/${a.kind === "image" ? a.file : `${a.id}.strip.jpg`}`;
+  }
+  return null;
+}
 /** Videos, or with `stills` the thumbnails that belong to them. */
 export async function listProjects(stills = false) {
-  const out: { id: string; name: string; updatedAt: number; of?: string; width: number; height: number }[] = [];
+  const out: { id: string; name: string; updatedAt: number; of?: string; width: number; height: number; seconds: number; cover: string | null }[] = [];
   for (const f of await readdir(PROJECTS).catch(() => [] as string[])) {
     const id = idOf(f) ?? f;
     const p = open.get(id)?.project ?? (await readFile(path.join(PROJECTS, f, "project.json"), "utf8").then(JSON.parse, () => null));
-    if (p && !!p.still === stills) out.push({ id: p.id, name: p.name, updatedAt: p.updatedAt, of: p.still?.of, width: p.width, height: p.height });
+    if (p && !!p.still === stills) out.push({ id: p.id, name: p.name, updatedAt: p.updatedAt, of: p.still?.of, width: p.width, height: p.height, seconds: p.clips?.length ? projectDuration(p) / p.fps : 0, cover: coverOf(p) });
   }
   return out.sort((a, b) => b.updatedAt - a.updatedAt);
 }
@@ -107,7 +115,7 @@ async function publish(id: string, o: Open, before: Project, author: Author, lab
 export async function commit(id: string, ops: Op[], label: string, author: Author, runId?: string) {
   const o = await get(id);
   const before = o.project;
-  const r = applyOps(before, ops);
+  const r = applyOps(before, ops, true); // shares the media list: copying hour-long transcripts made every step slow and heavy
   o.project = r.project;
   o.undo.push({ before, label, author, runId });
   if (o.undo.length > 300) o.undo.shift();

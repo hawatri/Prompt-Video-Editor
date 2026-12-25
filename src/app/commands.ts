@@ -9,7 +9,7 @@ import { keyFrames } from "./ClipParts.tsx";
 import { multicamAt, toCamera } from "./Angles.tsx";
 import * as act from "./actions.ts";
 import { PANES, type Pane } from "./link.ts";
-import { goInside, type Workspace, stillFrame, bringBack, detach, api, ask, chooseFiles, edit, get, getFrame, importFiles, notify, player, redo, seek, set, setLayout, undo, working } from "./store.ts";
+import { saveExport, goInside, type Workspace, stillFrame, bringBack, detach, api, ask, chooseFiles, edit, get, getFrame, importFiles, notify, player, redo, seek, set, setLayout, undo, working } from "./store.ts";
 
 export type Command = { id: string; label: string; menu: string; key?: string; run: () => unknown; when?: () => boolean; sep?: boolean };
 const P = () => get().project!;
@@ -131,6 +131,7 @@ export const COMMANDS: Command[] = [
   { id: "importSrt", label: "Import subtitles (SRT) for selected clip…", menu: "File", when: () => sel().some(isMedia), run: async () => { const c = sel().find(isMedia)!; const [f] = await pick(".srt"); if (!f) return; const words = fromSrt(await f.text()); return words.length ? edit([{ type: "words", assetId: c.assetId!, words }], "Import subtitles") : notify("No subtitles found in that file", true); } },
   { id: "saveItem", label: "Save selection to library…", menu: "File", key: "Ctrl+S", when: some, run: async () => { const name = await ask("Save to library as", sel()[0]?.text?.split("\n")[0] || sel()[0]?.name); if (name) { const ok = await working("Saving…", api(base() + "/library", { clips: get().selection, name })); if (ok) { set({ library: get().library + 1, bin: "saved" }); notify(`Saved “${name}”. It is available in every project.`); } } } },
   { id: "deliver", label: "Export…", menu: "File", key: "Ctrl+E", run: page("deliver") },
+  { id: "autoExport", label: "Export after every build, on or off", menu: "File", when: () => !P().still && !!get().config, run: () => { const auto = !get().config!.settings.export.auto; notify(auto ? "The whole video is exported each time the agents finish" : "Auto export is off"); return saveExport({ auto }); } },
   { id: "snapshot", label: "Save current frame as PNG", menu: "File", run: () => { const a = document.createElement("a"); a.href = `/api${base()}/frame/${P().still ? stillFrame(P()) : getFrame()}`; a.download = ""; a.click(); notify("Rendering the frame at full size…"); } },
   { id: "script", label: "Save transcript as text", menu: "File", run: async () => { const { timelineWords } = await import("../../shared/captions.ts"); save(`${P().name}.txt`, timelineWords(P()).map((w) => w.t).join(" ")); } },
   { id: "folder", label: "Open project folder", menu: "File", run: () => api(base() + "/folder", {}) },

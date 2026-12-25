@@ -5,7 +5,7 @@ import { CURSOR_COLORS } from "../../shared/cursor.ts";
 import { AIMS, type Asset, clipEnd } from "../../shared/model.ts";
 import { AimPick, Asked, MentionBox, TemplateButton } from "./Mention.tsx";
 import { ModelPick } from "./Settings.tsx";
-import { type Run, api, attempt, chooseFiles, edit, get, getFrame, importFiles, notify, set, timecode, useFrame, useStore } from "./store.ts";
+import { type Run, api, attempt, chooseFiles, edit, get, getFrame, importFiles, notify, saveExport, set, timecode, useFrame, useStore } from "./store.ts";
 
 const IDEAS = ["Make a rough cut: keep the best takes and remove the pauses", "Add captions with the spoken word highlighted", "Tighten the pacing, it feels slow", "Cut the shots to the beat of the music", "Design an animated title for the first 2 seconds"];
 const STILL = ["Design a finished thumbnail from the strongest moment", "Cut out the person and put them in front of a bold background", "Make the text bigger and shorter", "Give me stronger contrast and one clear focus"];
@@ -102,7 +102,7 @@ export function AgentPanel() {
   const names = pickCrew(size, text).map((c) => `${MEMES[c.role][0]} (${MEMES[c.role][1]})`).join(", ");
   const compose = useStore((s) => s.compose), box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { if (compose) { setText(compose); set({ compose: "" }); box.current?.focus(); } }, [compose]);
-  const still = !!p.still;
+  const still = !!p.still, auto = useStore((s) => s.config?.settings.export.auto);
   const send = async () => {
     if (!text.trim() || busy) return;
     stick.current = true;
@@ -128,6 +128,7 @@ export function AgentPanel() {
       <div className="chiprow"><Chip />{still || !cards.length ? null : <TemplateButton small />}</div>
       <MentionBox box={box} aria-label="Tell the agents what to edit" placeholder={still ? "Tell the designer what to change" : "What should the agents do? Type @ to use a template or name a file"} value={text} onText={setText} onSend={() => void send()} />
       {busy ? <span className="dim">{busy}…</span> : <span className="dim" title={names}>{size === 1 ? (agents === "auto" ? "Chill Guy, who brings in others if needed" : "Chill Guy does everything") : `Gigachad (lead editor), ${names}`}</span>}
+      {still || auto === undefined ? null : <label className="check when" title="Saves the whole video each time the agents finish. Format and quality are chosen on the Deliver page"><input type="checkbox" checked={auto} onChange={(e) => void saveExport({ auto: e.target.checked })} />Export when done</label>}
       <div>{still ? null : <select aria-label="How many agents" title={`Auto: a crew of ${FIRST_EDIT} for the first edit, then as many as each change needs. Or choose the number yourself. More agents use more of your plan or credit.`} value={agents} onChange={(e) => { setAgents(e.target.value); localStorage.setItem("agents", e.target.value); }}>
         <option value="auto">Auto</option>{Array.from({ length: MOST_AGENTS }, (_, i) => <option key={i} value={i + 1}>{i + 1} agent{i ? "s" : ""}</option>)}</select>}
         <ModelPick />

@@ -267,6 +267,14 @@ function onDraft(run: string, m: Draft) {
   if (idle() && (frame < d.start || frame >= d.start + d.duration)) seek(d.start + Math.round(d.duration * 0.6));
 }
 
+/** Say that an export is finished, also on the desktop when the editor is out of sight. */
+function exportNews(was: Export | undefined, x: Export) {
+  if (was?.status !== "running" || solo || (x.status !== "done" && x.status !== "error")) return;
+  const text = x.status === "done" ? `Exported ${x.name}` : `The export failed: ${x.error}`;
+  notify(text, x.status === "error");
+  if (document.hidden && "Notification" in window && Notification.permission === "granted") new Notification(state.root?.name ?? "PromptVideoEditor", { body: text });
+}
+
 let ws: WebSocket | null = null;
 export function connect(id: string) {
   ws?.close();
@@ -295,7 +303,9 @@ export function connect(id: string) {
     else if (m.type === "runs") set({ runs: m.runs });
     else if (m.type === "run") set({ runs: state.runs.some((r) => r.id === m.run.id) ? state.runs.map((r) => (r.id === m.run.id ? m.run : r)) : [...state.runs, m.run] });
     else if (m.type === "exports") set({ exports: m.exports });
-    else if (m.type === "export") set({ exports: state.exports.some((x) => x.id === m.export.id) ? state.exports.map((x) => (x.id === m.export.id ? m.export : x)) : [m.export, ...state.exports] });
+    else if (m.type === "exportPrefs") { if (state.config) set({ config: { ...state.config, settings: { ...state.config.settings, export: m.prefs } } }); } // changed in another window
+    else if (m.type === "exportGone") set({ exports: state.exports.filter((x) => x.name !== m.name) });
+    else if (m.type === "export") { exportNews(state.exports.find((x) => x.id === m.export.id), m.export); set({ exports: state.exports.some((x) => x.id === m.export.id) ? state.exports.map((x) => (x.id === m.export.id ? m.export : x)) : [m.export, ...state.exports] }); }
   };
   mine.onclose = (e) => {
     if (ws !== mine) return;
@@ -353,6 +363,8 @@ export const timecode = (f: number, fps: number, ms = false) => {
   return `${f < 0 ? "-" : ""}${m}:${String(Math.floor(s % 60)).padStart(2, "0")}${ms ? "." + String(Math.floor((s % 1) * 1000 + 0.001)).padStart(3, "0") : ":" + String(Math.floor(Math.abs(f) % fps)).padStart(2, "0")}`;
 };
 
+/** A stretch of time in words: 45 s, 2 min 5 s. */
+export const span = (s: number) => (s < 60 ? `${Math.round(s)} s` : `${Math.floor(Math.round(s) / 60)} min${Math.round(s) % 60 ? ` ${Math.round(s) % 60} s` : ""}`);
 /** The rendered preview, when it matches the project exactly as it is now. */
 export const smoothFile = (s: State) => (s.project && !s.inside.length && s.cache?.file && s.cache.updatedAt === s.project.updatedAt && !s.draft && !Object.keys(s.drafts).length ? `/cache/${s.project.id}/${s.cache.file}` : null);
 
@@ -379,6 +391,15 @@ hear((m) => {
 /* ---- settings ---- */
 export async function loadConfig(fresh = false) { const c = await attempt(api<Config>(`/settings${fresh ? "?fresh=1" : ""}`)); if (c) set({ config: c }); return c; }
 export async function saveConfig(patch: Record<string, unknown>) { const r = await attempt(api("/settings", patch)); if (r) await loadConfig(); return !!r; }
+type ExportPrefs = Config["settings"]["export"];
+/** Export settings are remembered for every project; they show at once and are saved behind the scenes. */
+export async function saveExport(patch: Partial<ExportPrefs>) {
+  const c = state.config;
+  if (!c) return;
+  if (patch.auto && "Notification" in window && Notification.permission === "default") void Notification.requestPermission();
+  set({ config: { ...c, settings: { ...c.settings, export: { ...c.settings.export, ...patch } } } });
+  if (!(await attempt(api("/settings", { export: patch })))) await loadConfig();
+}
 /** Spare weak devices the live player: they only ever play finished video. */
 export const isLight = (s: State) => {
   const l = s.config?.settings.light ?? "auto";

@@ -38,6 +38,9 @@ export async function listRuns(pid: string) {
   }
   return [...runs.values()].filter((r) => r.projectId === pid).sort((a, b) => a.startedAt - b.startedAt);
 }
+const finished = new Set<(r: Run) => void>();
+/** Told about every run that ends, however it ended. */
+export const onFinished = (f: (r: Run) => void) => void finished.add(f);
 export const family = (id: string) => new Set([id, ...[...runs.values()].filter((r) => r.parentId === id).map((r) => r.id)]);
 
 const pending = new Map<string, NodeJS.Timeout>();
@@ -175,6 +178,7 @@ export async function startRun(o: { projectId: string; prompt: string; role?: st
     if (run.status !== "done") for (const id of family(run.id)) if (id !== run.id) stopRun(id);
     changed(run);
     void persist(run.projectId).catch(() => {});
+    finished.forEach((f) => f(run));
   };
   procs.set(run.id, { stop: () => {}, done: Promise.resolve() });
   try {

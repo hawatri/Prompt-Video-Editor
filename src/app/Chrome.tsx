@@ -3,7 +3,7 @@ import { ChevronDown, ChevronLeft, CloudOff, Minus, PictureInPicture2, Redo2, Un
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { COMMANDS, type Command, run } from "./commands.ts";
 import { PANES, type Pane, solo } from "./link.ts";
-import { type Layout, PANE_KEY, type Workspace, api, attempt, bringBack, detach, edit, get, redo, set, setLayout, undo, useStore } from "./store.ts";
+import { type Layout, PANE_KEY, type Workspace, api, attempt, bringBack, detach, edit, get, redo, set, setLayout, span, undo, useStore } from "./store.ts";
 
 const MENUS = ["File", "Edit", "Clip", "Timeline", "Insert", "Transition", "Camera", "Animate", "Layout", "Audio", "Play", "View", "Help"];
 
@@ -32,7 +32,7 @@ export function TopBar() {
       ))}</nav>
       <input className="title" aria-label="Project name" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
         onBlur={() => (name.trim() && name !== p.name ? void edit([{ type: "project", patch: { name: name.trim() } }], "Rename") : setName(p.name))} />
-      <span className="state">{busy ? <><LoaderCircle className="spin" />{busy}</> : ex ? <><LoaderCircle className="spin" />{ex.stage} {Math.round(ex.progress * 100)}%</> : cutting ? <span title={`Cutting out the person in ${cutting.name}. The words move behind them when it is done`}><LoaderCircle className="spin" />Cutting out the person {Math.round(cutting.progress * 100)}%</span> : connected ? null : <><CloudOff />Reconnecting…</>}</span>
+      <span className="state">{busy ? <><LoaderCircle className="spin" />{busy}</> : ex ? <><LoaderCircle className="spin" /><span title={ex.name}>{ex.auto ? "Auto export" : ex.stage} {Math.round(ex.progress * 100)}%{ex.left ? `, ${span(ex.left)} left` : ""}</span></> : cutting ? <span title={`Cutting out the person in ${cutting.name}. The words move behind them when it is done`}><LoaderCircle className="spin" />Cutting out the person {Math.round(cutting.progress * 100)}%</span> : connected ? null : <><CloudOff />Reconnecting…</>}</span>
       <button className="find" aria-label="Search commands" onClick={() => set({ dialog: "palette" })}><Search /><span>Search commands</span><kbd>Ctrl+K</kbd></button>
     </header>
   );
@@ -118,7 +118,7 @@ const mb = (n: number) => (n > 1e9 ? `${(n / 1e9).toFixed(2)} GB` : `${Math.roun
 function Storage() {
   const pid = useStore((s) => s.project!.id), [s, setS] = useState<Sizes | null>(null);
   useEffect(() => { void attempt(api<Sizes>(`/projects/${pid}/storage`)).then((r) => r && setS(r)); }, [pid]);
-  const rows: [string, number, string][] = s ? [["Your original files", s.originals, "Linked or copied when you imported them"], ["Light copies", s.previews, "Make editing fast; needed while you work"], ["Smooth preview", s.smooth, "Made again when needed"], ["Exports", s.exports, "Finished videos"], ["Left over from removed media", s.unused, "Safe to clear"]] : [];
+  const rows: [string, number, string][] = s ? [["Your original files", s.originals, "Linked or copied when you imported them"], ["Light copies", s.previews, "Make editing fast; needed while you work"], ["Smooth preview and pieces of exports", s.smooth, "Makes playing and exporting again fast; made again when needed"], ["Exports", s.exports, "Finished videos"], ["Left over from removed media", s.unused, "Safe to clear"]] : [];
   return <div className="dialog" role="dialog" aria-label="Storage"><h2>Storage</h2>
     {s ? <><dl className="sizes">{rows.map(([l, n, note]) => <div key={l}><dt>{l}<small>{note}</small></dt><dd>{mb(n)}</dd></div>)}</dl><p className="dim path">{s.folder}</p></> : <p className="dim">Measuring…</p>}
     <div className="row2"><button onClick={() => run("folder")}>Open project folder</button><button disabled={!s || s.smooth + s.unused < 1e6} title="Cannot undo past this point for media you removed" onClick={async () => { const r = await attempt(api<Sizes>(`/projects/${pid}/clean`, {})); if (r) setS(r); }}>Free up {s ? mb(s.smooth + s.unused) : ""}</button></div></div>;

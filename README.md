@@ -123,6 +123,10 @@ To update later: `git pull`, then run the setup again. Your projects are not tou
 ### 1. Create a project and pick your AI
 Give the video a name, choose a format (9:16 for Reels and Shorts, 16:9 for YouTube, square or 4:5) and press **Create**. The first time, the editor asks which AI should edit. It marks the ones that are ready on your computer. You can change this later in **File > Settings**.
 
+![The start page: a new video on the left, recent projects with cover pictures on the right](docs/images/projects.jpg)
+
+Your projects are listed on the same page. **Duplicate** makes a second copy of one, to try another direction without risking the first.
+
 ![The question which AI should edit, with Claude Code, Codex, OpenCode and API key to choose from](docs/images/choose-ai.jpg)
 
 ### 2. Add a style and your clips
@@ -154,7 +158,11 @@ Select any clip to change it in the **Inspector** on the right, or just ask for 
 ### 5. Export
 Open **Deliver** at the bottom, choose a format and press export. The file is saved in the project's `exports` folder.
 
-![The Deliver page with export formats and quality](docs/images/export.jpg)
+Tick **Export when done** under the agent box (or **Export after every build** on the Deliver page) and the whole video is exported by itself each time the agents finish an edit. Only the stretches that changed are rendered again. Every version is kept unless you choose to keep only the newest.
+
+**Even out loudness for social media** brings the whole mix to -14 LUFS, the level YouTube, Instagram and TikTok play at.
+
+![The Deliver page: export after every build, finished exports and the formats to choose from](docs/images/export.jpg)
 
 ## Meet the crew
 The small text in brackets is the job. The rest is personality.
@@ -250,9 +258,9 @@ Every panel can collapse to a strip or open in its own window (Shift-click: a ta
 | Text | Titles, callouts, shapes, captions that follow every cut, subtitle (SRT) import, editing by transcript |
 | Motion graphics | Agents write them in [Remotion](https://remotion.dev); you see them draw as the code is written |
 | Reuse | Save any clip, group or graphic to a library shared by all projects |
-| Export | MP4 (H.264, H.265), ProRes, transparent ProRes, WebM, GIF, WAV, MP3, SRT, EDL, and project folders for Premiere Pro and DaVinci Resolve |
+| Export | MP4 (H.264, H.265), ProRes, transparent ProRes, WebM, GIF, WAV, MP3, SRT, EDL, and project folders for Premiere Pro and DaVinci Resolve. By itself after every build if you like, with loudness evened out for social media |
 
-Not included: node-based grading, motion tracking, multicam, LUT files and speed curves.
+Not included: node-based grading, motion tracking and LUT files.
 
 ## Shortcuts
 Press <kbd>Ctrl</kbd>+<kbd>K</kbd> to search every command, and <kbd>?</kbd> to see all shortcuts. On a Mac use <kbd>Cmd</kbd> for <kbd>Ctrl</kbd>.
@@ -275,13 +283,13 @@ Each project is a folder in `projects/`, named after the project. **File > Open 
 | `media/` | your original files, plus light copies used while editing |
 | `graphics/` | the code of every motion graphic, one `.tsx` file each |
 | `exports/` | finished videos |
-| `cache/` | the smooth preview; safe to delete |
+| `cache/`, `parts/` | the smooth preview and finished pieces of exports; safe to delete |
 | `project.json` | the edit itself |
 
 Files chosen with **Import files** are linked when they are on the same drive as the editor: instant, and no extra space. Files dropped from Explorer, or on another drive, are copied. Saved items and downloaded sounds are in `library/`.
 
 ## Speed
-- The timeline is rendered in the background into one smooth video (the green line on the ruler). After an edit only the pieces that changed are rendered again, usually within a few seconds.
+- The timeline is rendered in the background into one smooth video (the green line on the ruler). After an edit only the pieces that changed are rendered again, usually within a few seconds. MP4 exports work the same way: exporting again after a small change takes seconds, not minutes.
 - Drawing, video decoding and H.264/H.265 encoding use the NVIDIA card when there is one, also on laptops with a second, built-in graphics chip. If a driver causes trouble, set `EDITOR_GPU=default` (let Windows choose, encode on the processor) or `EDITOR_GL=swangle` (no graphics card at all).
 - The processor still lays out each frame, runs speech recognition and makes ProRes, WebM and GIF files.
 - Clips shown small use a much smaller copy. Exports use your originals wherever the difference could be seen.

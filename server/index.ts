@@ -11,21 +11,22 @@ import { EditError } from "../shared/ops.ts";
 import { serveApp } from "./web.ts";
 import { engines, modelsForKey } from "./engines.ts";
 import { STILLS, type StillFormat, createStill, cutOut, cutoutReady, grabFrame, imageMakers, makeImage, placePicture, shapeOf, stillsOf } from "./pictures.ts";
-import { publicSettings, saveSettings } from "./settings.ts";
+import { exportPrefs, publicSettings, saveSettings, settings } from "./settings.ts";
 import { cutPeople, getPersonModel, peopleState, personReady, retryPeople } from "./people.ts";
 import { addStock, searchStock } from "./stock.ts";
 import { templates, templatesFolder } from "./templates.ts";
-import { family, listRuns, runForToken, startRun, stopAll, stopRun } from "./agents.ts";
+import { family, listRuns, onFinished, runForToken, startRun, stopAll, stopRun } from "./agents.ts";
 import { cacheState, schedule, stopCache } from "./cache.ts";
-import { clean, deleteProject, openPage, pickFiles, show, storage, writeGraphics } from "./files.ts";
+import { autoExport } from "./autoexport.ts";
+import { clean, deleteProject, duplicateProject, openPage, pickFiles, show, storage, writeGraphics } from "./files.ts";
 import { importStream, mediaPath, transcribe, upgradeCopies } from "./media.ts";
 import { keepPitch, freeze, process as processMedia, snapshot as snapshotFrame, splitScenes } from "./jobs.ts";
 import { deleteSaved, insertSaved, libraryRoot, listSaved, renameSaved, saveItem } from "./library.ts";
 import { basicFile, searchSounds } from "./sfx.ts";
 import { createTools, placeSound } from "./mcp.ts";
 import { compileMotion } from "./motion.ts";
-import { FORMATS, cancelExport, renderFrame, toJpg, closeRenderer, getBundle, listExports, startExport } from "./render.ts";
-import { ROOT, commit, createProject, dir, flush, getProject, history, jump, listProjects, onMessage, onSaved, snapshot, undo, undoRun } from "./store.ts";
+import { allExports, cancelExport, renderFrame, toJpg, closeRenderer, type Format, getBundle, startExport } from "./render.ts";
+import { ROOT, commit, createProject, dir, emit, flush, getProject, history, jump, listProjects, onMessage, onSaved, snapshot, undo, undoRun } from "./store.ts";
 
 process.setMaxListeners(60); // each running export adds its own exit handler
 const PORT = Number(process.env.PORT ?? 4310);
@@ -98,11 +99,11 @@ app.post("/api/projects/:id/prompt", h((req) => {
 }));
 app.post("/api/runs/:run/stop", h(async (req) => stopRun(req.params.run)));
 app.post("/api/projects/:id/runs/:run/undo", h((req) => undoRun(req.params.id, family(req.params.run))));
-const FORMAT_NAMES = [...Object.keys(FORMATS), "srt", "edl", "premiere", "resolve"];
 app.post("/api/projects/:id/export", h(async (req) => {
-  const b = req.body, format = FORMAT_NAMES.includes(b.format) ? b.format : "mp4";
-  return startExport(await getProject(req.params.id), { format, quality: ["draft", "good", "best"].includes(b.quality) ? b.quality : "best", scale: [0.25, 0.5, 0.75, 1, 1.5, 2].includes(b.scale) ? b.scale : 1, range: !!b.range, captions: b.captions !== false });
+  const o = exportPrefs((await settings()).export, req.body); // what the request leaves out is as chosen on the Deliver page
+  return startExport(await getProject(req.params.id), { ...o, format: o.format as Format, range: !!req.body.range });
 }));
+app.post("/api/projects/:id/duplicate", h(async (req) => { const p = await duplicateProject(req.params.id); return { id: p.id, name: p.name }; }));
 app.post("/api/projects/:id/reveal", h(async (req) => {
   const name = path.basename(String(req.body.name ?? "")), full = dir(req.params.id, "exports", name);
   if (!name || !existsSync(full)) throw new EditError("That file is no longer there");
@@ -143,7 +144,7 @@ app.post("/api/projects/:id/delete", h(async (req) => {
   await deleteProject(req.params.id);
 }));
 app.get("/api/settings", h(async (req) => ({ settings: await publicSettings(), engines: await engines(req.query.fresh === "1"), makers: await imageMakers(), cutout: cutoutReady(), person: personReady(), power: { cores: cpus().length, memory: Math.round(totalmem() / 2 ** 30) } })));
-app.post("/api/settings", h(async (req) => { const r = await saveSettings(req.body); if (req.body.keys || req.body.engine || req.body.provider || req.body.customBase) void engines(true); return r; }));
+app.post("/api/settings", h(async (req) => { const r = await saveSettings(req.body); if (req.body.keys || req.body.engine || req.body.provider || req.body.customBase) void engines(true); if (req.body.export) for (const id of rooms.keys()) emit(id, { type: "exportPrefs", prefs: r.export }); return r; }));
 app.post("/api/person/model", h(async () => { await getPersonModel(); for (const id of rooms.keys()) void getProject(id).then(cutPeople).catch(() => {}); }));
 app.post("/api/projects/:id/people", h((req) => retryPeople(req.params.id)));
 app.get("/api/templates", h(() => templates()));
@@ -195,6 +196,7 @@ app.use((e: Error, _q: Request, res: Response, next: NextFunction) => {
 
 const wss = new WebSocketServer({ noServer: true });
 const rooms = new Map<string, Set<import("ws").WebSocket>>();
+onFinished((r) => void autoExport(r));
 onSaved((p) => { void writeGraphics(p).catch(() => {}); void cutPeople(p); });
 onMessage((id, msg) => {
   if (msg.type === "project" && rooms.get(id)?.size) schedule(id, msg.change ? 900 : 3000);
@@ -221,7 +223,7 @@ http.on("upgrade", (req, socket, head) => {
       ws.send(JSON.stringify(snap));
       ws.send(JSON.stringify({ type: "runs", runs }));
       ws.send(JSON.stringify({ type: "cache", cache: cacheState(id) }));
-      ws.send(JSON.stringify({ type: "exports", exports: listExports(id) }));
+      ws.send(JSON.stringify({ type: "exports", exports: await allExports(id) }));
     } catch { ws.close(4004, "Project not found"); }
   });
 });

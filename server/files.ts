@@ -1,12 +1,15 @@
 // Where things are on disk, and how much room they take.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { copyFile, mkdir, readdir, rm, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { type Project, allClips } from "../shared/model.ts";
 import { EditError } from "../shared/ops.ts";
-import { exec, importPath } from "./media.ts";
-import { dir, forget, getProject, listProjects } from "./store.ts";
+import { place } from "./jobs.ts";
+import { exec, importPath, mediaPath } from "./media.ts";
+import { exporting } from "./render.ts";
+import { createProject, dir, forget, getProject, listProjects } from "./store.ts";
 
 /** Show a folder or file in Explorer / Finder. */
 export function show(target: string, select = false) {
@@ -36,14 +39,31 @@ export async function storage(pid: string) {
   const p = await getProject(pid), media = dir(pid, "media"), used = new Set(p.assets.map((a) => a.id));
   return {
     folder: dir(pid), originals: await size(media, (f) => !light(f) && used.has(f.split(".")[0])), previews: await size(media, (f) => light(f) && used.has(f.split(".")[0])),
-    unused: await size(media, (f) => !used.has(f.split(".")[0])), smooth: await size(dir(pid, "cache")), exports: await size(dir(pid, "exports")),
+    unused: await size(media, (f) => !used.has(f.split(".")[0])), smooth: (await size(dir(pid, "cache"))) + (await size(dir(pid, "parts"))), exports: await size(dir(pid, "exports")),
   };
 }
-/** Remove what can be made again: the smooth preview, and files of media that was deleted from the project. */
+/** Remove what can be made again: the smooth preview, kept pieces of exports, and files of media that was deleted from the project. */
 export async function clean(pid: string) {
   const p = await getProject(pid), used = new Set(p.assets.map((a) => a.id)), media = dir(pid, "media");
-  await rm(dir(pid, "cache"), { recursive: true, force: true });
+  if (exporting(pid)) throw new EditError("An export is using these files. Try again when it is done.");
+  for (const f of ["cache", "parts"]) await rm(dir(pid, f), { recursive: true, force: true });
   for (const f of await readdir(media).catch(() => [] as string[])) if (!used.has(f.split(".")[0])) await unlink(path.join(media, f)).catch(() => {});
+}
+/** A second project with the same edit, to try another direction. Originals are linked, so it takes little room. */
+export async function duplicateProject(pid: string) {
+  const { id: _id, name, updatedAt: _u, still: _s, ...rest } = await getProject(pid);
+  if (rest.assets.some((a) => a.status === "processing")) throw new EditError("Some media is still being prepared. Try again in a moment.");
+  const p = await createProject(`${name} copy`.slice(0, 80), structuredClone(rest));
+  try {
+    const originals = new Set(rest.assets.map((a) => a.file));
+    for (const f of await readdir(dir(pid, "media")).catch(() => [] as string[])) {
+      if (!rest.assets.some((a) => a.id === f.split(".")[0])) continue;
+      const from = mediaPath(pid, f), to = mediaPath(p.id, f);
+      // light copies may be made again in place, so each project needs its own
+      if (originals.has(f)) await place(from, to); else await copyFile(from, to, constants.COPYFILE_FICLONE);
+    }
+  } catch (e) { await deleteProject(p.id); throw e; }
+  return p;
 }
 export async function deleteProject(pid: string) {
   if (!(await getProject(pid)).still) for (const s of await listProjects(true)) if (s.of === pid) await deleteProject(s.id);

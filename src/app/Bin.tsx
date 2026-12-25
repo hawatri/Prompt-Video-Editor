@@ -21,7 +21,7 @@ export function Bin({ agent }: { agent?: boolean }) {
   const chosen = useStore((s) => s.bin), still = useStore((s) => !!s.project!.still), mine = still ? TABS.filter(([id]) => ["media", "elements", "effects", "saved", "history"].includes(id)) : TABS, tabs = agent ? [["agent", "Agent", Sparkles] as (typeof TABS)[number], ...mine] : mine;
   const tab = tabs.some(([id]) => id === chosen) ? chosen : "media";
   const body: Record<string, ReactNode> = { media: <MediaPanel />, broll: <Suspense fallback={null}><Broll /></Suspense>, elements: <Elements />, effects: <Effects />, sounds: <Sounds />, saved: <SavedItems />, words: <Suspense fallback={null}><TranscriptPanel /></Suspense>, markers: <Markers />, history: <HistoryList /> };
-  return <><nav className={agent ? "tabs three" : "tabs"} role="tablist">{tabs.map(([id, label, Icon]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => set({ bin: id })}><Icon />{label}</button>)}</nav>{agent ? <div className="agentbox" hidden={tab !== "agent"}><AgentPanel /></div> : null}{tab === "agent" ? null : <div className="panel" key={tab}>{body[tab]}</div>}</>;
+  return <><nav className={agent ? "tabs three" : "tabs"} role="tablist">{tabs.map(([id, label, Icon]) => <button key={id} role="tab" aria-selected={tab === id} title={label} onClick={() => set({ bin: id })}><Icon />{label}</button>)}</nav>{agent ? <div className="agentbox" hidden={tab !== "agent"}><AgentPanel /></div> : null}{tab === "agent" ? null : <div className="panel" key={tab}>{body[tab]}</div>}</>;
 }
 
 const Broll = lazy(() => import("./Broll.tsx"));

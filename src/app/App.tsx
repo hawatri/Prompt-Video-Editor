@@ -1,4 +1,4 @@
-import { Film, FolderOpen, Image, Rows3, Settings as Gear, Share, SlidersHorizontal, Sparkles, Trash2, X } from "lucide-react";
+import { Copy, Film, Image, LoaderCircle, Rows3, Settings as Gear, Share, SlidersHorizontal, Sparkles, Trash2, X } from "lucide-react";
 import { type DragEvent, type ReactNode, Suspense, lazy, useEffect, useRef, useState } from "react";
 import type { Project } from "../../shared/model.ts";
 import { AgentCursors } from "./AgentCursors.tsx";
@@ -11,14 +11,21 @@ import { Welcome } from "./Settings.tsx";
 import { Inspector } from "./Inspector.tsx";
 import { Preview } from "./Preview.tsx";
 import { TimelinePanel } from "./TimelinePanel.tsx";
-import { api, ask, attempt, connect, disconnect, get, importFiles, loadConfig, set, useStore } from "./store.ts";
+import { api, ask, attempt, connect, disconnect, get, importFiles, loadConfig, set, timecode, useStore } from "./store.ts";
 
 const FORMATS = [["9:16", 1080, 1920, "Reels, Shorts"], ["16:9", 1920, 1080, "YouTube"], ["1:1", 1080, 1080, "Square"], ["4:5", 1080, 1350, "Feed"]] as const;
 
+type Recent = { id: string; name: string; updatedAt: number; width: number; height: number; seconds: number; cover: string | null };
+const ago = (t: number) => { const d = new Date(t), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5); return days < 1 ? d.toLocaleTimeString(undefined, { timeStyle: "short" }) : days === 1 ? "Yesterday" : d.toLocaleDateString(undefined, { day: "numeric", month: "short", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) }); };
+
 function Start() {
-  const [list, setList] = useState<{ id: string; name: string; updatedAt: number }[] | null>(null);
+  const [list, setList] = useState<Recent[] | null>(null), [q, setQ] = useState(""), [copying, setCopying] = useState<string | null>(null);
   const [name, setName] = useState(""), [format, setFormat] = useState(0), [fps, setFps] = useState(30);
-  useEffect(() => { void attempt(api<NonNullable<typeof list>>("/projects")).then((l) => setList(l ?? [])); }, []);
+  const load = () => attempt(api<Recent[]>("/projects")).then((l) => setList((old) => l ?? old ?? []));
+  useEffect(() => { void load(); }, []);
+  const found = list?.filter((p) => p.name.toLowerCase().includes(q.trim().toLowerCase())) ?? [];
+  const copy = async (p: Recent) => { setCopying(p.id); if (await attempt(api(`/projects/${p.id}/duplicate`, {}))) await load(); setCopying(null); };
+  const remove = async (p: Recent) => { const v = await ask(`Type DELETE to permanently delete “${p.name}” and its files`); if (v?.trim().toUpperCase() === "DELETE" && (await attempt(api(`/projects/${p.id}/delete`, {})))) setList((l) => l!.filter((x) => x.id !== p.id)); };
   return (
     <main className="start">
       <form onSubmit={async (e) => {
@@ -40,10 +47,13 @@ function Start() {
         <button className="primary">Create</button>
       </form>
       <section>
-        <header><h2>Recent</h2><button className="icon" onClick={() => { void loadConfig(); set({ dialog: "settings" }); }}><Gear />Settings</button></header>
-        {list === null ? <p className="dim">Loading…</p> : list.length ? <ul>{list.map((p) => (
-          <li key={p.id}><a href={"#" + p.id}><FolderOpen /><span>{p.name}</span><time>{new Date(p.updatedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</time></a><button className="icon" aria-label={`Delete ${p.name}`} title="Delete project" onClick={async () => { const v = await ask(`Type DELETE to permanently delete “${p.name}” and its files`); if (v?.trim().toUpperCase() === "DELETE" && (await attempt(api(`/projects/${p.id}/delete`, {})))) setList((l) => l!.filter((x) => x.id !== p.id)); }}><Trash2 /></button></li>
-        ))}</ul> : <p className="dim">Projects you create will show up here.</p>}
+        <header><h2>Recent</h2>{list && list.length > 6 ? <input type="search" aria-label="Search projects" placeholder="Search projects" value={q} onChange={(e) => setQ(e.target.value)} /> : null}<button className="icon" onClick={() => { void loadConfig(); set({ dialog: "settings" }); }}><Gear />Settings</button></header>
+        {list === null ? <p className="dim">Loading…</p> : found.length ? <ul className="projects">{found.map((p) => (
+          <li key={p.id}><a href={"#" + p.id}>
+            <span className="cover" style={p.cover ? { background: `var(--panel) url("${encodeURI(p.cover)}") ${p.cover.endsWith(".strip.jpg") ? "left center / auto 100%" : "center / cover"} no-repeat` } : undefined}>{p.cover ? null : <Film />}{p.seconds ? <small>{timecode(p.seconds, 1).slice(0, -3)}</small> : null}</span>
+            <b title={p.name}>{p.name}</b><time dateTime={new Date(p.updatedAt).toISOString()} title={new Date(p.updatedAt).toLocaleString()}>{ago(p.updatedAt)}{p.seconds ? "" : ", empty"}</time></a>
+            <div><button className="icon" aria-label={`Duplicate ${p.name}`} title="Duplicate project" disabled={!!copying} onClick={() => void copy(p)}>{copying === p.id ? <LoaderCircle className="spin" /> : <Copy />}</button><button className="icon" aria-label={`Delete ${p.name}`} title="Delete project" onClick={() => void remove(p)}><Trash2 /></button></div></li>
+        ))}</ul> : <p className="dim">{list.length ? "No project has that name." : "Projects you create will show up here."}</p>}
       </section>
     </main>
   );
@@ -104,7 +114,7 @@ function Desk({ wide }: { wide: number }) {
           {shot ? <Preview onImport={() => run("import")} /> : <Rail pane="preview" />}
           {side ? <>{shot ? <Split of="side" dir={-1} /> : null}<aside className="right" style={{ width: page && w === "thumbs" ? Math.max(sideW, tiny ? 260 : 320) : sideW }}><PaneBar pane="side" title={w === "deliver" ? "Export" : w === "thumbs" ? "Thumbnails" : undefined} /><Side /></aside></> : tiny && !out.side && l.showSide ? null : <Rail pane="side" />}
         </div>
-        {still ? null : time ? <><Split of="time" dir={-1} /><div className="lower" style={shot ? { height: dock ? Math.min(l.time, 210) : l.time } : undefined}><TimelinePanel />{out.preview ? null : <Suspense fallback={null}><MasterMeter /></Suspense>}</div></> : <Rail pane="time" row />}
+        {still ? null : time ? <><Split of="time" dir={-1} /><div className="lower" style={shot ? { height: dock || w === "deliver" ? Math.min(l.time, 210) : l.time } : undefined}><TimelinePanel />{out.preview ? null : <Suspense fallback={null}><MasterMeter /></Suspense>}</div></> : <Rail pane="time" row />}
         {dock ? <div style={{ height: dock }} className="dockbox"><Suspense fallback={null}>{w === "colour" ? <ColourDock /> : <MixerDock />}</Suspense></div> : null}
       </div>
     </div>

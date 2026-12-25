@@ -1,11 +1,13 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { cpus } from "node:os";
 import path from "node:path";
 import { makeCancelSignal, openBrowser, renderMedia, renderStill } from "@remotion/renderer";
 import type { VideoConfig } from "remotion";
-import { type Project, projectDuration, range, uid } from "../shared/model.ts";
-import { pauseCache } from "./cache.ts";
+import { type Project, allClips, clipEnd, projectDuration, range, uid } from "../shared/model.ts";
+import { EditError } from "../shared/ops.ts";
+import { pauseCache, pieceKey, soundKey } from "./cache.ts";
 import { exec } from "./media.ts";
 import { handOff } from "./handoff.ts";
 import { peopleDone, peoplePending } from "./people.ts";
@@ -91,23 +93,64 @@ export async function renderPiece(project: Project, out: string, frames: [number
 /** How many pieces or pages to render side by side. More than this only makes them fight over the decoder. */
 export const LANES = Math.max(1, Math.min(4, Math.floor(cpus().length / 4)));
 
-export type Export = { id: string; name: string; status: "running" | "done" | "error" | "cancelled"; progress: number; stage: string; error?: string; seconds?: number; folder?: boolean };
+export type Export = {
+  id: string; name: string; status: "running" | "done" | "error" | "cancelled"; progress: number; stage: string; error?: string; seconds?: number; folder?: boolean;
+  auto?: boolean; // made by itself after the agents finished
+  left?: number; // seconds to go, once there is something to judge by
+  reused?: number; // 0..1, how much of the picture came from earlier exports
+  size?: number; at?: number;
+};
 const exportsByProject = new Map<string, Export[]>();
 const cancels = new Map<string, () => void>();
 export const listExports = (pid: string) => exportsByProject.get(pid) ?? [];
 export const cancelExport = (id: string) => cancels.get(id)?.();
+/** Exports of this session, then the files earlier sessions left in the exports folder. */
+export async function allExports(pid: string): Promise<Export[]> {
+  const now = listExports(pid), known = new Set(now.map((x) => x.name));
+  const old = await Promise.all((await readdir(dir(pid, "exports"), { withFileTypes: true }).catch(() => [])).filter((e) => !known.has(e.name) && !/^\.|\.parts-/.test(e.name)).map(async (e): Promise<Export | null> => {
+    const s = await stat(dir(pid, "exports", e.name)).catch(() => null);
+    return s && { id: "old_" + e.name, name: e.name, status: "done", progress: 1, stage: "Done", at: s.mtimeMs, ...(e.isDirectory() ? { folder: true } : { size: s.size }) };
+  }));
+  return [...now, ...old.filter((x) => x !== null).sort((a, b) => b.at! - a.at!).slice(0, 50)];
+}
 
 export const FORMATS = {
   mp4: { ext: "mp4", codec: "h264" }, hevc: { ext: "mp4", codec: "h265" }, webm: { ext: "webm", codec: "vp9" }, prores: { ext: "mov", codec: "prores" }, alpha: { ext: "mov", codec: "prores" },
   gif: { ext: "gif", codec: "gif" }, wav: { ext: "wav", codec: "wav" }, mp3: { ext: "mp3", codec: "mp3" },
 } as const;
 export type Format = keyof typeof FORMATS | "srt" | "edl" | "premiere" | "resolve";
-export type ExportOptions = { format: Format; quality: "draft" | "good" | "best"; scale: number; fps?: number; range: boolean; captions: boolean };
+export type ExportOptions = { format: Format; quality: "draft" | "good" | "best"; scale: number; fps?: number; range: boolean; captions: boolean; level?: boolean };
+/** Is an export of this project using its kept pieces right now? */
+export const exporting = (pid: string) => listExports(pid).some((x) => x.status === "running");
+
+// Finished stretches of picture are kept, named after everything that is on screen in them and how
+// they were encoded. The next export only draws the stretches that changed.
+const STRETCH = 2, SPARE = 1e9; // seconds; bytes kept beyond what the last export used
+const sha = (x: unknown) => createHash("sha1").update(JSON.stringify(x)).digest("hex").slice(0, 20);
+/** Size and date of every media file, in case an original was changed outside the editor. */
+async function stamps(p: Project) {
+  const all = await Promise.all(p.assets.map(async (a) => { const s = await stat(dir(p.id, "media", a.file)).catch(() => null); return [a.id, `${s?.size} ${Math.round(s?.mtimeMs ?? 0)}`] as const; }));
+  const of = new Map(all), reach = Math.max(0, ...p.clips.map((c) => c.transitionFrames ?? 0));
+  return (from: number, to: number) => [...new Set(allClips(p.clips.filter((c) => c.start < to && clipEnd(c) + reach > from)).map((c) => c.assetId))].map((id) => id && of.get(id));
+}
+async function tidy(folder: string, used: Set<string>) {
+  const files = await Promise.all((await readdir(folder)).filter((f) => !used.has(f)).map(async (f) => ({ f: path.join(folder, f), s: await stat(path.join(folder, f)).catch(() => null) })));
+  let size = 0;
+  for (const { f, s } of files.filter((x) => x.s).sort((a, b) => b.s!.mtimeMs - a.s!.mtimeMs)) if ((size += s!.size) > SPARE || /^(tmp|list)-/.test(path.basename(f))) await rm(f, { force: true }).catch(() => {});
+}
+
+/** Gain that brings a mix to the loudness phones and streaming sites play at (-14 LUFS), with peaks held under full scale. */
+export async function levelling(wav: string): Promise<string[]> {
+  const out = (await exec("ffmpeg", ["-v", "error", "-i", wav, "-af", "ebur128=metadata=1,ametadata=mode=print:key=lavfi.r128.I:file=-", "-f", "null", "-"])).toString();
+  const now = Number(/.*lavfi\.r128\.I=(-?[\d.]+)/s.exec(out)?.[1]);
+  if (!Number.isFinite(now) || now <= -60) return []; // silent
+  return ["-af", `volume=${Math.min(20, -14 - now).toFixed(2)}dB,alimiter=limit=0.84:level=false:latency=true,aresample=48000`];
+}
 
 type Signal = ReturnType<typeof makeCancelSignal>["cancelSignal"];
 type Tick = (progress: number, stage: string) => void;
 
-export async function renderVideo(project: Project, out: string, o: ExportOptions & { transparent?: boolean }, tick: Tick, cancelSignal?: Signal) {
+export async function renderVideo(project: Project, out: string, o: ExportOptions & { transparent?: boolean }, tick: Tick, cancelSignal?: Signal, keep?: { folder: string; note: (reused: number) => void }) {
   const f = FORMATS[o.format as keyof typeof FORMATS], alpha = o.format === "alpha" || !!o.transparent, audioOnly = f.codec === "wav" || f.codec === "mp3";
   const p: Project = o.captions ? project : { ...project, clips: project.clips.filter((c) => c.kind !== "captions") };
   const s = setup(p), [a, b] = o.range ? range(p) : [0, projectDuration(p)];
@@ -127,45 +170,74 @@ export async function renderVideo(project: Project, out: string, o: ExportOption
 
   // Everything else: several stretches side by side, each drawn in order by its own page, so every
   // video is decoded once and forwards. Then the stretches are joined without encoding again.
-  const work = await mkdtemp(out + ".parts-"), total = b - a, size = Math.max(Math.round(p.fps * 2), Math.ceil(total / (LANES * 2)));
-  const parts = Array.from({ length: Math.ceil(total / size) }, (_, i) => ({ from: a + i * size, to: Math.min(b, a + (i + 1) * size) - 1, file: path.join(work, `${i}.${f.ext}`), done: 0 }));
-  const gpu = f.codec !== "prores" && (await gpuEncodes()), sound = path.join(work, "sound.wav");
+  const work = await mkdtemp(out + ".parts-"), total = b - a, size = keep ? Math.round(p.fps * STRETCH) : Math.max(Math.round(p.fps * 2), Math.ceil(total / (LANES * 2)));
+  const gpu = f.codec !== "prores" && (await gpuEncodes());
   const encode = f.codec === "prores" ? { proResProfile: alpha ? "4444" as const : "hq" as const } : gpu
     ? { hardwareAcceleration: "required" as const, ffmpegOverride: nvenc(["-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", String({ h264: { best: 17, good: 22, draft: 29 }, h265: { best: 19, good: 25, draft: 32 } }[f.codec][o.quality]), "-b:v", "0", "-spatial-aq", "1"]) }
     : { crf: { h264: { best: 16, good: 20, draft: 27 }, h265: { best: 18, good: 23, draft: 30 } }[f.codec][o.quality], ...(f.codec === "h264" ? { x264Preset: o.quality === "best" ? "medium" as const : o.quality === "good" ? "fast" as const : "veryfast" as const } : {}) };
   // the sound pass skips everything that makes no sound
   const silent = (c: Project["clips"][number]) => c.kind !== "nest" && ((c.kind !== "audio" && c.kind !== "video") || (c.volume === 0 && !c.keyframes?.volume && !c.transition));
   const heard = { ...inputProps, project: { ...p, clips: p.clips.filter((c) => !silent(c)) } };
+  if (keep) await mkdir(keep.folder, { recursive: true });
+  const home = keep?.folder ?? work, me = uid("t"), stamp = keep && (await stamps(p));
+  const made = keep && [await readFile(path.join(common.serveUrl, ".made"), "utf8").catch(() => me), f.codec, gpu, o.quality, o.scale, alpha]; // the renderer's own code, and the encoding
+  // Stretches start on whole multiples, so the same moment is always cut the same way.
+  const parts: { from: number; to: number; file: string; done: number }[] = [];
+  for (let from = a; from < b; ) { const to = Math.min(b, keep ? (Math.floor(from / size) + 1) * size : from + size); parts.push({ from, to: to - 1, file: made ? `${sha([made, pieceKey(p, from, to), stamp!(from, to)])}.${f.ext}` : `${parts.length}.${f.ext}`, done: 0 }); from = to; }
+  const sound = made ? `${sha([made[0], soundKey(p), a, b, stamp!(a, b)])}.wav` : "sound.wav", at = (n: string) => path.join(home, n), list = at(`list-${me}.txt`);
   const report = () => tick((0.97 * parts.reduce((n, x) => n + x.done, 0)) / total, "Rendering");
+  /** Make a file under a passing name, so a cancelled one is never taken for a finished one. */
+  const make = async (name: string, how: (tmp: string) => Promise<unknown>) => { const tmp = at(`tmp-${me}-${name}`); await how(tmp); await rename(tmp, at(name)).catch((e) => { if (!existsSync(at(name))) throw e; }); }; // another export may just have made the same one
   try {
-    const todo = [...parts], page = await getBrowser();
+    const missing = parts.filter((x) => !keep || !existsSync(at(x.file))), page = await getBrowser(), now = new Date();
+    for (const x of parts) if (!missing.includes(x)) { x.done = x.to - x.from + 1; await utimes(at(x.file), now, now).catch(() => {}); }
+    keep?.note(1 - missing.reduce((n, x) => n + x.to - x.from + 1, 0) / total);
+    report();
+    // When only a few stretches are missing they are shared out over all lanes in shorter ones.
+    const share = Math.max(1, Math.floor(LANES / Math.max(1, missing.length)));
+    const todo = missing.flatMap((x) => {
+      const len = x.to - x.from + 1, n = Math.min(share, Math.max(1, Math.floor(len / 12))), cut = (k: number) => x.from + Math.round((len * k) / n), whole = { x, left: n, bits: [] as string[] };
+      return Array.from({ length: n }, (_, k) => { whole.bits.push(n > 1 ? `tmp-${me}-${k}-${x.file}` : x.file); return { whole, k, from: cut(k), to: cut(k + 1) - 1, done: 0 }; });
+    });
     await Promise.all([
-      renderMedia({ ...common, inputProps: heard, composition: { ...composition, props: heard }, scale: 1, puppeteerInstance: page, codec: "wav", outputLocation: sound, frameRange: [a, b - 1], concurrency: 2 }),
+      keep && existsSync(at(sound)) ? null : make(sound, (tmp) => renderMedia({ ...common, inputProps: heard, composition: { ...composition, props: heard }, scale: 1, puppeteerInstance: page, codec: "wav", outputLocation: tmp, frameRange: [a, b - 1], concurrency: 2 })),
       ...Array.from({ length: LANES }, async () => {
-        for (let x = todo.shift(); x; x = todo.shift()) {
-          const me = x;
-          await renderMedia({ ...common, ...picture, ...encode, puppeteerInstance: page, codec: f.codec, muted: true, colorSpace: "bt709", outputLocation: me.file, frameRange: [me.from, me.to], concurrency: 1,
-            onProgress: ({ renderedFrames }) => { me.done = renderedFrames; report(); } });
+        for (let job = todo.shift(); job; job = todo.shift()) {
+          const { whole, k, from, to } = job, mine = job, { x, bits } = whole;
+          await make(bits[k], (tmp) => renderMedia({ ...common, ...picture, ...encode, puppeteerInstance: page, codec: f.codec as "h264" | "h265" | "prores", muted: true, colorSpace: "bt709", outputLocation: tmp, frameRange: [from, to], concurrency: 1,
+            onProgress: ({ renderedFrames }) => { x.done += renderedFrames - mine.done; mine.done = renderedFrames; report(); } }));
+          if (--whole.left || bits.length < 2) continue;
+          const own = at(`list-${me}-${x.file}.txt`);
+          await writeFile(own, bits.map((n) => `file '${n}'`).join("\n"));
+          await make(x.file, (tmp) => exec("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", own, "-c", "copy", tmp]));
         }
       }),
     ]);
     tick(0.98, "Finishing");
-    const list = path.join(work, "list.txt");
-    await writeFile(list, parts.map((x) => `file '${path.basename(x.file)}'`).join("\n"));
-    await exec("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", list, "-i", sound, "-map", "0:v", "-map", "1:a", "-c:v", "copy", ...(f.codec === "h265" ? ["-tag:v", "hvc1"] : []),
-      ...(f.codec === "prores" ? ["-c:a", "pcm_s16le"] : ["-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart"]), out]);
-  } finally { await rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}); }
+    await writeFile(list, parts.map((x) => `file '${x.file}'`).join("\n"));
+    const whole = path.join(work, `whole.${f.ext}`);
+    await exec("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", list, "-i", at(sound), "-map", "0:v", "-map", "1:a", "-c:v", "copy", ...(f.codec === "h265" ? ["-tag:v", "hvc1"] : []), ...(o.level ? await levelling(at(sound)) : []),
+      ...(f.codec === "prores" ? ["-c:a", "pcm_s16le"] : ["-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart"]), whole]);
+    await rename(whole, out);
+    return new Set([sound, ...parts.map((x) => x.file)]);
+  } finally {
+    if (keep) for (const n of await readdir(home).catch(() => [] as string[])) if (/^(tmp|list)-/.test(n) && n.includes(me)) await rm(at(n), { force: true }).catch(() => {}); await rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}); }
 }
 
-export async function startExport(project: Project, o: ExportOptions): Promise<Export> {
+export async function startExport(project: Project, o: ExportOptions, auto = false): Promise<Export> {
+  if (!project.clips.length) throw new EditError("There is nothing on the timeline to export yet");
   const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
   const safe = project.name.replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, 60) || "video";
   const handoff = o.format === "premiere" || o.format === "resolve";
-  const x: Export = { id: uid("x"), name: handoff ? `${safe} for ${o.format === "premiere" ? "Premiere" : "Resolve"} ${stamp}` : `${safe} ${stamp}${{ hevc: " H265", prores: " ProRes", alpha: " transparent" }[o.format as string] ?? ""}.${o.format in FORMATS ? FORMATS[o.format as "mp4"].ext : o.format}`, status: "running", progress: 0, stage: "Preparing", folder: handoff };
+  const x: Export = { id: uid("x"), name: handoff ? `${safe} for ${o.format === "premiere" ? "Premiere" : "Resolve"} ${stamp}` : `${safe} ${stamp}${{ hevc: " H265", prores: " ProRes", alpha: " transparent" }[o.format as string] ?? ""}.${o.format in FORMATS ? FORMATS[o.format as "mp4"].ext : o.format}`, status: "running", progress: 0, stage: "Preparing", folder: handoff, at: Date.now(), ...(auto ? { auto } : {}) };
+  // two in the same second (a double click, or one by hand while one starts by itself) must not share a file
+  for (let i = 2, n = x.name; listExports(project.id).some((y) => y.name === x.name); i++) x.name = n.replace(/(\.\w+)?$/, (e) => ` ${i}${e}`);
   exportsByProject.set(project.id, [x, ...listExports(project.id)]);
   let last = 0;
   const send = () => emit(project.id, { type: "export", export: { ...x } });
-  const tick: Tick = (progress, stage) => { x.progress = progress; x.stage = stage; if (Date.now() - last > 250) { last = Date.now(); send(); } };
+  let first: { at: number; progress: number } | null = null; // what is reused is there at once and says nothing about speed
+  const tick: Tick = (progress, stage) => { x.progress = progress; x.stage = stage; if (stage !== "Rendering") first = null; else first ??= { at: Date.now(), progress };
+    const gone = first ? progress - first.progress : 0; x.left = first && gone > 0.03 ? Math.round(((Date.now() - first.at) / 1000 / gone) * (1 - progress)) : undefined; if (Date.now() - last > 250) { last = Date.now(); send(); } };
   const { cancelSignal, cancel } = makeCancelSignal();
   let stopped = false;
   cancels.set(x.id, () => { stopped = true; cancel(); });
@@ -178,8 +250,13 @@ export async function startExport(project: Project, o: ExportOptions): Promise<E
     if (o.format === "srt") await writeFile(out, "\ufeff" + toSrt(project), "utf8");
     else if (o.format === "edl") await writeFile(out, toEdl(project));
     else if (handoff) await handOff(project, out, tick, cancelSignal, () => stopped);
-    else await renderVideo(project, out, o, tick, cancelSignal);
-    Object.assign(x, { status: "done", progress: 1, stage: "Done", seconds: Math.max(1, Math.round((Date.now() - t0) / 1000)) });
+    else {
+      const folder = dir(project.id, "parts"), keep = o.format === "mp4" || o.format === "hevc" ? { folder, note: (n: number) => { x.reused = n; } } : undefined;
+      const used = await renderVideo(project, out, o, tick, cancelSignal, keep);
+      if (keep && used && listExports(project.id).filter((y) => y.status === "running").length === 1) await tidy(folder, used);
+    }
+    if (!handoff) x.size = (await stat(out)).size;
+    Object.assign(x, { left: undefined, at: Date.now(), status: "done", progress: 1, stage: "Done", seconds: Math.max(1, Math.round((Date.now() - t0) / 1000)) });
   })().catch((e) => {
     Object.assign(x, stopped ? { status: "cancelled", stage: "Cancelled" } : { status: "error", stage: "Failed", error: String(e.message ?? e).slice(0, 600) });
   }).finally(() => { cancels.delete(x.id); resume(); send(); });
