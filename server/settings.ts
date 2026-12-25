@@ -1,9 +1,9 @@
 // What the person chose once for the whole editor: which AI works, and their own keys.
 // Kept in one file on this computer. Keys are never sent back to the browser.
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { EditError } from "../shared/ops.ts";
-import { PROJECTS } from "./store.ts";
+import { PROJECTS, swapIn } from "./store.ts";
 
 export const ENGINES = ["claude", "codex", "opencode", "api"] as const;
 export type EngineId = (typeof ENGINES)[number];
@@ -70,7 +70,7 @@ export async function saveSettings(patch: Record<string, unknown>) {
   await (saving = saving.catch(() => {}).then(async () => {
     await mkdir(path.dirname(FILE), { recursive: true });
     await writeFile(FILE + ".tmp", JSON.stringify(s, null, 1), { mode: 0o600 });
-    await rename(FILE + ".tmp", FILE);
+    await swapIn(FILE + ".tmp", FILE);
     await chmod(FILE, 0o600).catch(() => {});
   }));
   return publicSettings();

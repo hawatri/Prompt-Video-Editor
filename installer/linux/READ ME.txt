@@ -1,0 +1,11 @@
+PromptVideoEditor for Linux (x64, glibc 2.35 or newer, such as Ubuntu 22.04)
+
+Unpack it where it may stay. ./add-to-menu.sh puts it in your applications menu; ./prompt-video-editor starts it directly.
+It opens in your browser. Right-click its menu entry to quit it, or run: ./prompt-video-editor --quit
+
+Your projects are in ~/PromptVideoEditor, settings in ~/.local/share/prompt-video-editor. To update, quit it and replace
+this folder with the new one. Both stay as they are.
+
+Previews and exports are drawn by a small Chromium, which needs a few system libraries that most desktops have.
+If exports fail on Ubuntu or Debian:  sudo apt install libnss3 libatk-bridge2.0-0 libcups2 libgbm1 libxkbcommon0 libasound2t64
+Captions, transcripts and cut-outs are optional:  ./prompt-video-editor --setup

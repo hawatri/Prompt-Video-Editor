@@ -106,7 +106,7 @@ export function Preview({ onImport, phone }: { onImport: () => void; phone?: boo
         setFront(true);
         if (v().paused) handBack(250);
       },
-      requestFullscreen: () => { const el = v(); if (readyNow.current) { setFront(true); void el.requestFullscreen(); } else void el.parentElement!.requestFullscreen(); },
+      requestFullscreen: () => { const el = v(); if (readyNow.current) setFront(true); void (readyNow.current ? el : el.parentElement!).requestFullscreen().catch(() => notify("Full screen is not available here")); },
     };
     player.current = api;
     return () => { player.current = null; cancelAnimationFrame(raf.current); clearTimeout(settle.current); };

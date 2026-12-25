@@ -3,3 +3,6 @@
 *.sh text eol=lf
 *.command text eol=lf
 *.mjs text eol=lf
+*.applescript text eol=lf
+*.desktop text eol=lf
+installer/linux/prompt-video-editor text eol=lf

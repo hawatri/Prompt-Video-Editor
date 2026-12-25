@@ -94,8 +94,8 @@ kbd { font: inherit; font-size: 11px; color: var(--dim); white-space: nowrap; }
 .mixer { padding: 10px; gap: 6px; }
 .strip { width: 88px; flex: none; background: var(--raised); border-radius: 5px; padding: 8px; display: grid; grid-template-rows: auto auto 1fr auto; gap: 7px; justify-items: center; } .strip b { font-size: 12px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .strip small { color: var(--dim); font-variant-numeric: tabular-nums; }
 .strip.out { grid-template-rows: auto 1fr auto; background: #303236; }
-.ms { display: flex; gap: 4px; } .ms button, .solo { width: 24px; padding: 2px 0; font-size: 11px; font-weight: 700; background: var(--bg); border-radius: 3px; } .ms .m.on { background: #b23b2e; } .ms .s.on, .solo.on { background: #d9a92b; color: #111; }
-.solo { width: 18px; color: var(--dim); }
+.ms { display: flex; gap: 4px; } .ms button, button.solo { width: 24px; padding: 2px 0; font-size: 11px; font-weight: 700; background: var(--bg); border-radius: 3px; } .ms .m.on { background: #b23b2e; } .ms .s.on, button.solo.on { background: #d9a92b; color: #111; }
+button.solo { width: 18px; color: var(--dim); }
 .fader { display: flex; gap: 12px; min-height: 0; height: 100%; align-items: stretch; } .fader input { writing-mode: vertical-lr; direction: rtl; width: 20px; height: 100%; min-height: 0; accent-color: #d5d7db; padding: 0; background: none; border: 0; }
 .meter { position: relative; width: 9px; background: #0c0d0e; border-radius: 1px; overflow: hidden; min-height: 40px; } .meter.wide { width: 16px; } .meter i { position: absolute; inset: 0; background: linear-gradient(0deg, #2f9e5b 0 62%, #d3b53a 80%, #e0503f 96%); clip-path: inset(100% 0 0 0); } .meter b { position: absolute; left: 0; right: 0; height: 2px; }
 .master { width: 44px; flex: none; display: grid; grid-template-columns: 16px 1fr; grid-template-rows: repeat(4, 1fr) auto; gap: 0 3px; padding: 8px 4px; border-left: 1px solid #0b0b0c; font-size: 9px; color: var(--dim); } .master .meter { grid-row: 1 / -1; grid-column: 1; } .master span { grid-column: 2; }

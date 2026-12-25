@@ -5,6 +5,8 @@ import { type Asset, type Project, newProject, projectDuration, uid } from "../s
 import { type Op, applyOps, EditError } from "../shared/ops.ts";
 
 export const ROOT = path.resolve(import.meta.dirname, "..");
+/** What the editor makes for itself and can make again. An installed copy keeps it outside its own folder, which may be read-only. */
+export const CACHE = process.env.EDITOR_CACHE ?? path.join(ROOT, ".cache");
 export const PROJECTS = process.env.EDITOR_PROJECTS ?? path.join(ROOT, "projects");
 // A project's folder is named after the project, with its id at the end: "Summer reel p_ab12cd".
 const folders = new Map<string, string>();
@@ -29,6 +31,14 @@ export const onSaved = (l: (p: Project) => void) => void saved.add(l);
 export const onMessage = (l: Listener) => void listeners.add(l);
 export const emit: Listener = (id, msg) => listeners.forEach((l) => l(id, msg));
 
+/** Put a freshly written file in the place of the old one. On Windows a virus scanner or backup that is just reading the old file makes that fail for a moment. */
+export async function swapIn(tmp: string, to: string) {
+  for (let i = 1; ; i++) try { return await rename(tmp, to); } catch (e) {
+    if (i > 12 || !["EPERM", "EACCES", "EBUSY"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
+    await new Promise((r) => setTimeout(r, 15 * i));
+  }
+}
+
 async function save(id: string, o: Open) {
   o.dirty = true;
   if (o.saving) return;
@@ -37,7 +47,7 @@ async function save(id: string, o: Open) {
       o.dirty = false;
       const f = dir(id, "project.json");
       await writeFile(f + ".tmp", JSON.stringify(o.project));
-      await rename(f + ".tmp", f);
+      await swapIn(f + ".tmp", f);
       saved.forEach((l) => l(o.project));
       await new Promise((r) => setTimeout(r, 200));
     }

@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=PromptVideoEditor
+Comment=Describe an edit and watch AI agents make it
+Exec="@HERE@/prompt-video-editor"
+Icon=@HERE@/icon.png
+Terminal=false
+Categories=AudioVideo;AudioVideoEditing;
+Actions=folder;setup;quit;
+
+[Desktop Action folder]
+Name=Open the projects folder
+Exec="@HERE@/prompt-video-editor" --folder
+
+[Desktop Action setup]
+Name=Set up speech and cut-outs
+Exec="@HERE@/prompt-video-editor" --setup-window
+
+[Desktop Action quit]
+Name=Quit the editor
+Exec="@HERE@/prompt-video-editor" --quit
