@@ -1,3 +1,4 @@
+import { flat } from "../shared/nest.ts";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -9,8 +10,8 @@ import { mediaPath } from "./media.ts";
 import { renderVideo } from "./render.ts";
 
 /** A folder another editor can open: timeline.xml, the media, and every graphic as transparent ProRes. */
-export async function handOff(p: Project, out: string, tick: (n: number, s: string) => void, signal: ReturnType<typeof makeCancelSignal>["cancelSignal"], stopped: () => boolean) {
-  const media = path.join(out, "Media");
+export async function handOff(whole: Project, out: string, tick: (n: number, s: string) => void, signal: ReturnType<typeof makeCancelSignal>["cancelSignal"], stopped: () => boolean) {
+  const p = flat(whole), media = path.join(out, "Media");
   await mkdir(media, { recursive: true });
   const sources = new Map<string, Source>(), used = new Set<string>();
   const nameFor = (n: string) => {
@@ -45,10 +46,10 @@ export async function handOff(p: Project, out: string, tick: (n: number, s: stri
   await writeFile(path.join(out, "timeline.xml"), toXml(p, (c) => sources.get(c.id) ?? null), "utf8");
   const srt = toSrt(p);
   if (srt) await writeFile(path.join(out, "captions.srt"), "\ufeff" + srt, "utf8");
-  const lost = [["looks, colour, blur and other effects", (c: Clip) => (c.look && c.look !== "none") || ["brightness", "contrast", "saturation", "blur", "temperature", "tint", "hue", "vignette", "grain", "sharpen"].some((k) => (c as any)[k] !== undefined && (c as any)[k] !== (["brightness", "contrast", "saturation"].includes(k) ? 1 : 0)) || c.lift || c.gamma || c.gain],
+  const lost = [["effects on a nested clip itself (what is inside is there)", (c: Clip) => c.kind === "nest"], ["looks, colour, blur and other effects", (c: Clip) => (c.look && c.look !== "none") || ["brightness", "contrast", "saturation", "blur", "temperature", "tint", "hue", "vignette", "grain", "sharpen"].some((k) => (c as any)[k] !== undefined && (c as any)[k] !== (["brightness", "contrast", "saturation"].includes(k) ? 1 : 0)) || c.lift || c.gamma || c.gain],
     ["masks, crops, green screen and blend modes", (c: Clip) => c.mask || c.crop || c.chroma || (c.blend && c.blend !== "normal")], ["transitions", (c: Clip) => c.transition && c.transition !== "none"], ["adjustment layers", (c: Clip) => c.kind === "adjust"], ["moving position keyframes", (c: Clip) => c.keyframes?.x || c.keyframes?.y], ["fades", (c: Clip) => c.fadeIn || c.fadeOut]] as const;
   const behind = p.clips.some((c) => c.behind && !c.disabled) ? ["words behind the person (they are in front there)"] : [];
-  const gone = lost.filter(([, f]) => p.clips.some((c) => (c.kind === "video" || c.kind === "image" || c.kind === "audio" || c.kind === "adjust") && f(c))).map(([n]) => n);
+  const gone = lost.filter(([, f]) => whole.clips.some((c) => (c.kind === "nest" || c.kind === "video" || c.kind === "image" || c.kind === "audio" || c.kind === "adjust") && f(c))).map(([n]) => n);
   await writeFile(path.join(out, "READ ME.txt"), [
     "Premiere Pro: File > Import, choose timeline.xml.", "DaVinci Resolve: File > Import > Timeline, choose timeline.xml.", "Keep this folder where it is; the timeline points to the files in Media.", "",
     "Carried over: cuts, tracks, positions, scale, rotation, opacity, volume, speed and markers. Text and graphics are finished video files with transparency.",

@@ -87,7 +87,7 @@ function Sounds() {
 function SavedItems() {
   const v = useStore((s) => s.library), [list, setList] = useState<Saved[] | null>(null);
   useEffect(() => { void attempt(api<Saved[]>("/library")).then((r) => setList(r ?? [])); }, [v]);
-  const add = async (s: Saved) => { const r = await working("Adding…", api<{ ids: string[] }>(`/projects/${get().project!.id}/library/${s.id}`, { frame: getFrame() })); if (r) set({ selection: r.ids }); };
+  const add = async (s: Saved) => { const r = await working("Adding…", api<{ ids: string[] }>(`/projects/${get().project!.id}/library/${s.id}`, { frame: getFrame(), insert: get().insert })); if (r) set({ selection: r.ids }); };
   return <div className="media"><button onClick={() => run("saveItem")}><Plus />Save selection</button>
     {list?.map((s) => <div key={s.id} className="asset" draggable onDragStart={(e) => e.dataTransfer.setData("text/saved", s.id)} onDoubleClick={() => add(s)}><div className="thumb" style={{ backgroundImage: `url(/library/${s.id}/thumb.jpg)` }} /><div><b title={s.name}>{s.name}</b><small>{cap(s.kind)}, {s.seconds.toFixed(1)}s{s.clips.length > 1 ? `, ${s.clips.length} clips` : ""}</small></div>
       <span className="pair"><button className="icon" title="Add at the playhead" aria-label={`Add ${s.name}`} onClick={() => add(s)}><Plus /></button><button className="icon" title="Remove from library" aria-label={`Remove ${s.name}`} onClick={async () => { if (await attempt(api(`/library/${s.id}/delete`, {}))) set({ library: v + 1 }); }}><Trash2 /></button></span></div>)}

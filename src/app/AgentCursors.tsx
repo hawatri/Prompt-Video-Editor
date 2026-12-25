@@ -25,7 +25,8 @@ function locate(t: Target, run: Run): Point | null {
   switch (t.kind) {
     case "clip": {
       const r = rect(`[data-clip="${CSS.escape(t.id)}"]`), c = p.clips.find((x) => x.id === t.id);
-      if (!r || !c) return null;
+      if (!c) return null;
+      if (!r) return atFrame(t.edge === "end" ? c.start + c.duration : t.frame ?? c.start, c.trackId); // scrolled out of view, so not drawn
       const x = t.edge === "start" ? r.left + 2 : t.edge === "end" ? r.right - 2 : t.frame !== undefined ? r.left + (r.width * (t.frame - c.start)) / c.duration : r.left + Math.min(r.width * 0.5, 90);
       return inLanes(x, r.top + r.height * 0.55);
     }

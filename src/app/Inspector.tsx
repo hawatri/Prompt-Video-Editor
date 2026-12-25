@@ -120,7 +120,7 @@ function Ramp({ clips }: { clips: Clip[] }) {
   return <section><h3>Speed ramp</h3><div className="chips">{Object.entries(RAMPS).map(([k, r]) => <button key={k} onClick={() => go(r, `Speed ramp: ${k}`)}>{k}</button>)}</div>
     {["Start", "Middle", "End"].map((l, i) => <Num key={l} label={l} unit="×" step={0.1} value={v[i]} onSet={(x) => setV(v.map((o, j) => (j === i ? Math.max(0.2, Math.min(6, x)) : o)))} />)}
     <div className="row2"><button onClick={() => go([{ at: 0, speed: v[0] }, { at: 0.5, speed: v[1] }, { at: 1, speed: v[2] }], "Speed ramp")}>Apply this curve</button>{c.ramp ? <button onClick={() => go([], "Remove speed ramp")}>Remove ramp</button> : null}</div>
-    <p className="dim">The clip becomes a group of short slices, so the whole edit keeps working on it. Sound changes pitch with the speed.</p></section>;
+    <p className="dim">The clip becomes a group of short slices, so the whole edit keeps working on it. Sound changes pitch with the speed, unless you press Keep the pitch when you are done.</p>{c.ramp ? <button onClick={() => run("pitch")}>Keep the pitch</button> : null}</section>;
 }
 
 export function Inspector() {
@@ -135,7 +135,8 @@ export function Inspector() {
   const c = cs[0], { fps } = p, a = p.assets.find((x) => x.id === c.assetId);
   const up = (patch: Partial<Clip>, label: string) => void edit([{ type: "update", id: c.id, patch }], label);
   const one = (op: Op, label: string) => void edit([op], label);
-  const visual = c.kind !== "audio", sound = isMedia(c) && !!a?.hasAudio, words = c.kind === "text" || c.kind === "captions" || (c.kind === "motion" && (c.text !== undefined || c.accent !== undefined));
+  const visual = c.kind !== "audio", sound = (isMedia(c) && !!a?.hasAudio) || c.kind === "nest", words = c.kind === "text" || c.kind === "captions" || (c.kind === "motion" && (c.text !== undefined || c.accent !== undefined));
+  const followed = p.clips.some((x) => x.trackId === c.trackId && x.start === clipEnd(c));
   const touching = p.clips.some((x) => x.trackId === c.trackId && clipEnd(x) === c.start);
   const tabs = [words && ["text", "Text"], visual && ["video", p.still ? "Look" : "Video"], visual && ["colour", "Colour"], sound && ["audio", "Audio"], !p.still && ["time", "Time"]].filter(Boolean) as [string, string][];
   const now = tabs.some(([t]) => t === tab) ? tab : tabs[0][0], cr = c.crop ?? { l: 0, t: 0, r: 0, b: 0 }, m = c.mask;
@@ -181,8 +182,11 @@ export function Inspector() {
           {c.kind === "video" || c.kind === "image" ? <section><h3>Green screen</h3>
             <Pick label="Remove" value={c.chroma?.key ?? "off"} options={["off", "green", "blue"]} onSet={(k) => up({ chroma: (k === "off" ? null : { strength: 0.6, soft: 0.3, ...c.chroma, key: k }) as Clip["chroma"] }, "Green screen")} />
             {c.chroma ? <>{pct("Strength", c.chroma.strength, 0, 100, 60, (v) => ({ chroma: { ...c.chroma!, strength: v } }))}{pct("Softness", c.chroma.soft, 0, 100, 30, (v) => ({ chroma: { ...c.chroma!, soft: v } }))}</> : null}</section> : null}
-          {touching ? <section><h3>Transition in</h3><Pick label="Type" value={c.transition ?? "none"} options={TRANSITIONS} onSet={(transition) => up({ transition, transitionFrames: c.transitionFrames ?? Math.round(fps * 0.4) }, "Transition")} />
+          {c.nest ? <section><h3>Nested clip</h3><div className="row2"><button onClick={() => run("openNest")}>Open it</button><button onClick={() => run("unnest")}>Take apart</button></div></section> : null}
+          {!p.still ? <section><h3>Transition in</h3><Pick label="Type" value={c.transition ?? "none"} options={TRANSITIONS} onSet={(transition) => up({ transition, alone: !touching, transitionFrames: c.transitionFrames ?? Math.round(fps * 0.4) }, "Transition")} />
             {c.transition && c.transition !== "none" ? <Num label="Over" unit="fr" digits={0} value={c.transitionFrames ?? 0} onSet={(v) => up({ transitionFrames: Math.max(1, v) }, "Transition length")} /> : null}</section> : null}
+          {!p.still && !followed ? <section><h3>Transition out</h3><Pick label="Type" value={c.out ?? "none"} options={TRANSITIONS} onSet={(out) => up({ out, outFrames: c.outFrames ?? Math.round(fps * 0.4) }, "Transition out")} />
+            {c.out && c.out !== "none" ? <Num label="Over" unit="fr" digits={0} value={c.outFrames ?? 0} onSet={(v) => up({ outFrames: Math.max(1, v) }, "Transition length")} /> : null}</section> : null}
           {c.kind === "image" ? <section><h3>Subject</h3><button onClick={() => void cutOutSelected()}>Remove the background</button></section> : null}
           {c.kind === "video" ? <section><h3>Process</h3><div className="chips">{["stabilize", "reverse", "smooth", "freeze", "scenes"].map((id) => <button key={id} onClick={() => run(id)}>{COMMANDS.find((x) => x.id === id)!.label}</button>)}</div></section> : null}
           {visual && c.kind !== "adjust" ? <section><h3>Outline</h3><Num label="Width" unit="px" digits={0} value={c.outline ?? 0} onSet={(v) => up({ outline: Math.max(0, Math.min(60, v)) }, "Outline")} />{c.outline ? <Color label="Colour" value={c.outlineColor ?? "#ffffff"} onSet={(outlineColor) => up({ outlineColor }, "Outline colour")} /> : null}</section> : null}
@@ -201,7 +205,7 @@ export function Inspector() {
             <div className="chips">{[0.25, 0.5, 1, 1.5, 2, 4].map((s) => <button key={s} aria-pressed={c.speed === s} onClick={() => one({ type: "speed", id: c.id, speed: s, ripple }, "Speed")}>{s}×</button>)}</div>
             <Num label="Source in" unit="s" digits={3} step={0.001} value={c.srcIn} onSet={(srcIn) => up({ srcIn }, "Slip")} />
             <div className="slip" role="group" aria-label="Slip content"><span>Slip</span>{[-10, -1, 1, 10].map((n) => <button key={n} title={`Shift the content ${Math.abs(n)} ms ${n > 0 ? "later" : "earlier"} without moving the clip`} onClick={() => slip(n / 1000)}>{n > 0 ? "+" : "−"}{Math.abs(n)} ms</button>)}</div></> : null}</section>
-          <section><h3>Fades</h3><Num label="Fade in" unit="fr" digits={0} value={c.fadeIn} onSet={(fadeIn) => up({ fadeIn }, "Fade in")} /><Num label="Fade out" unit="fr" digits={0} value={c.fadeOut} onSet={(fadeOut) => up({ fadeOut }, "Fade out")} /></section>{isMedia(c) ? <Ramp clips={[c]} /> : null}</> : null}
+          <section><h3>Fades</h3><Num label="Fade in" unit="fr" digits={0} value={c.fadeIn} onSet={(fadeIn) => up({ fadeIn }, "Fade in")} /><Num label="Fade out" unit="fr" digits={0} value={c.fadeOut} onSet={(fadeOut) => up({ fadeOut }, "Fade out")} /></section>{isMedia(c) && Math.abs(c.speed - 1) > 0.001 ? <section><button onClick={() => run("pitch")}>Keep the pitch</button></section> : null}{isMedia(c) ? <Ramp clips={[c]} /> : null}</> : null}
       </div>
     </>
   );

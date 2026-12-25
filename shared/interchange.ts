@@ -1,3 +1,4 @@
+import { flat } from "./nest.ts";
 import { captionLines } from "./captions.ts";
 import { type Asset, type Clip, type Project, type Word, clipEnd, isMedia, projectDuration, valueAt } from "./model.ts";
 
@@ -27,7 +28,8 @@ export function fromSrt(s: string): Word[] {
 const tc = (f: number, fps: number) => { const r = Math.round(fps), s = Math.floor(f / r); return `${pad(s / 3600)}:${pad((s / 60) % 60)}:${pad(s % 60)}:${pad(f % r)}`; };
 
 /** CMX 3600: the main picture track only. That is all the format can hold. */
-export function toEdl(p: Project): string {
+export function toEdl(whole: Project): string {
+  const p = flat(whole);
   const out = [`TITLE: ${p.name}`, "FCM: NON-DROP FRAME", ""];
   p.clips.filter((c) => c.trackId === "V1" && c.kind === "video").sort((a, b) => a.start - b.start).forEach((c, i) => {
     const a = p.assets.find((x) => x.id === c.assetId)!, si = Math.round(c.srcIn * p.fps), so = si + Math.round(c.duration * c.speed);

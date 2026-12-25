@@ -3,10 +3,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { timelineWords } from "../shared/captions.ts";
-import {
-  type Asset, type Clip, type Project, AIMS, ANIMATABLE, BLENDS, CAPTION_STYLES, FONTS, NEUTRAL, TEXT_ANIMATIONS, TEXT_STYLES, TRANSITIONS,
-  clipEnd, isMedia, projectDuration, sourceTime, uid,
-} from "../shared/model.ts";
+import { type Asset, type Clip, type Project, AIMS, ANIMATABLE, BLENDS, CAPTION_STYLES, FONTS, NEUTRAL, TEXT_ANIMATIONS, TEXT_STYLES, TRANSITIONS,
+  clipEnd, isMedia, projectDuration, sourceTime, uid, allClips } from "../shared/model.ts";
 import { EFFECTS, LOOK_NAMES } from "../shared/looks.ts";
 import { type Op, EditError, applyOps } from "../shared/ops.ts";
 import { cutOut, grabFrame, makeImage, placePicture, shapeOf } from "./pictures.ts";
@@ -69,6 +67,9 @@ export function describe(p: Project): string {
       if (c.fadeIn) bits.push(`fade_in ${s(c.fadeIn)}`);
       if (c.fadeOut) bits.push(`fade_out ${s(c.fadeOut)}`);
       if (c.transition && c.transition !== "none") bits.push(`${c.transition} in over ${s(c.transitionFrames ?? 0)}`);
+      if (c.out && c.out !== "none") bits.push(`${c.out} out over ${s(c.outFrames ?? 0)}`);
+      if (c.link) bits.push(`sound link ${c.link}`);
+      if (c.nest) bits.push(`NESTED, holds ${allClips(c.nest.clips).map((x) => x.text ?? x.name).slice(0, 12).join(", ")}; unnest to edit what is inside`);
       if (c.keyframes) bits.push("keyframes " + Object.entries(c.keyframes).map(([k, v]) => `${k}[${v!.map((x) => `${s(x.f)}:${n(x.v)}`).join(" ")}]`).join(" "));
       if (c.kind === "text" || c.kind === "captions") bits.push([c.textStyle, c.animation, c.font, c.fontSize].filter(Boolean).join("/"));
       out.push(`  ${c.id} ${bits.join(" · ")}`);
@@ -101,6 +102,7 @@ const look = {
   volume: z.number().min(0).max(2).optional().describe("1 = original, 0.1 = quiet music bed"),
   fade_in: sec.optional(), fade_out: sec.optional(), fit: z.enum(["cover", "contain"]).optional(),
   transition: z.enum(TRANSITIONS).optional().describe("how this clip arrives over the clip touching its left edge"), transition_duration: sec.optional(),
+  transition_out: z.enum(TRANSITIONS).optional().describe("how it leaves when nothing touches its right edge"), transition_out_duration: sec.optional(),
   text: z.string().optional(), color: z.string().optional(), accent: z.string().optional().describe("highlight or box colour"),
   font: z.enum(FONTS).optional().describe("Poppins also covers Hindi/Devanagari"), font_size: z.number().optional().describe("px at project resolution"),
   text_style: z.enum([...new Set([...TEXT_STYLES, ...CAPTION_STYLES])] as [string, ...string[]]).optional().describe(`text: ${TEXT_STYLES.join(", ")}. captions: ${CAPTION_STYLES.join(", ")}`),
@@ -111,6 +113,7 @@ const toPatch = (l: Look, fps: number): Partial<Clip> => {
   const f = (x?: number) => (x === undefined ? undefined : Math.round(x * fps));
   const patch: Partial<Clip> = {
     name: l.name, x: l.x, y: l.y, scale: l.scale, rotation: l.rotation, opacity: l.opacity, volume: l.volume, fadeIn: f(l.fade_in), fadeOut: f(l.fade_out),
+    out: l.transition_out, outFrames: f(l.transition_out_duration) ?? (l.transition_out && l.transition_out !== "none" ? Math.round(fps * 0.4) : undefined),
     fit: l.fit, transition: l.transition, transitionFrames: f(l.transition_duration) ?? (l.transition && l.transition !== "none" ? Math.round(fps * 0.4) : undefined),
     text: l.text, color: l.color, accent: l.accent, font: l.font, fontSize: l.font_size, textStyle: l.text_style, animation: l.animation,
     behind: l.behind_person, outline: l.outline, outlineColor: l.outline_color, blend: l.blend, flipX: l.flip_x, flipY: l.flip_y, disabled: l.disabled, crop: l.crop, mask: (l.mask === null ? undefined : l.mask) as Clip["mask"], chroma: (l.chroma === null ? undefined : l.chroma) as Clip["chroma"],
@@ -136,6 +139,10 @@ const EditOp = z.discriminatedUnion("op", [
   z.object({ op: z.literal("move"), id: z.string(), to: sec.describe("new start"), track: z.string().optional() }),
   z.object({ op: z.literal("insert_move"), ids: z.array(z.string()), to: sec.describe("timeline time to put them at, best on a cut"), track: z.string().optional() }).describe("reorder: put clips between others without overwriting anything"),
   z.object({ op: z.literal("ramp"), id: z.string(), points: z.array(z.object({ at: z.number().min(0).max(1).describe("share of the clip's footage"), speed: z.number().min(0.2).max(6) })), ripple: z.boolean() }).describe("speed ramp: speed glides between the points. No points = normal speed again. Replaces the clip with a group of short slices"),
+  z.object({ op: z.literal("slide"), id: z.string(), by: sec }).describe("move a clip while the clips touching it on both sides give and take"),
+  z.object({ op: z.literal("replace"), id: z.string(), media: z.string(), source_in: sec.optional() }).describe("other footage in the same place, keeping length, effects and keyframes"),
+  z.object({ op: z.literal("nest"), ids: z.array(z.string()), name: z.string().optional() }).describe("fold clips into one that can be moved, scaled and graded as a whole"),
+  z.object({ op: z.literal("unnest"), id: z.string() }),
   z.object({ op: z.literal("split"), id: z.string(), at: sec }),
   z.object({ op: z.literal("roll"), left: z.string(), right: z.string(), to: sec }).describe("move the cut between two touching clips"),
   z.object({ op: z.literal("delete"), ids: z.array(z.string()), ripple: z.boolean() }),
@@ -178,6 +185,10 @@ function toOp(p: Project, e: z.infer<typeof EditOp>): Op {
     case "move": return { type: "move", ids: [e.id], delta: f(e.to) - clip(e.id).start, trackId: e.track };
     case "insert_move": return { type: "insertMove", ids: e.ids, at: f(e.to), trackId: e.track };
     case "ramp": return { type: "ramp", id: e.id, points: e.points, ripple: e.ripple };
+    case "slide": return { type: "slide", id: e.id, delta: f(e.by) };
+    case "replace": { const a = asset(p, e.media); notReference(a); return { type: "replace", id: e.id, assetId: a.id, srcIn: e.source_in }; }
+    case "nest": return { type: "nest", ids: e.ids, name: e.name };
+    case "unnest": return { type: "unnest", id: e.id };
     case "split": return { type: "split", ids: [e.id], frame: f(e.at) };
     case "roll": return { type: "roll", leftId: e.left, rightId: e.right, frame: f(e.to) };
     case "delete": return { type: "delete", ids: e.ids, ripple: e.ripple };

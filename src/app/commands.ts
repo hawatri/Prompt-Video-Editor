@@ -3,12 +3,13 @@
 import { ANIMATIONS, LAYOUTS, animation, beatFrames, duck, soundOffset } from "../../shared/auto.ts";
 import { fromSrt } from "../../shared/interchange.ts";
 import { gradeOf } from "../../shared/looks.ts";
-import { type Clip, TRANSITIONS, clipEnd, isMedia, projectDuration, uid } from "../../shared/model.ts";
-import type { Op } from "../../shared/ops.ts";
+import { type Clip, TRANSITIONS, clipEnd, isMedia, mainTrack, projectDuration, uid } from "../../shared/model.ts";
+import { type Op, drift } from "../../shared/ops.ts";
+import { keyFrames } from "./ClipParts.tsx";
 import { multicamAt, toCamera } from "./Angles.tsx";
 import * as act from "./actions.ts";
 import { PANES, type Pane } from "./link.ts";
-import { type Workspace, stillFrame, bringBack, detach, api, ask, chooseFiles, edit, get, getFrame, importFiles, notify, player, redo, seek, set, setLayout, undo, working } from "./store.ts";
+import { goInside, type Workspace, stillFrame, bringBack, detach, api, ask, chooseFiles, edit, get, getFrame, importFiles, notify, player, redo, seek, set, setLayout, undo, working } from "./store.ts";
 
 export type Command = { id: string; label: string; menu: string; key?: string; run: () => unknown; when?: () => boolean; sep?: boolean };
 const P = () => get().project!;
@@ -27,11 +28,14 @@ export function transition(name: string) {
   const p = P(), f = getFrame();
   let cs = sel().filter(visual);
   if (!cs.length) { const near = p.clips.filter((c) => c.trackId === "V1" && p.clips.some((x) => x.trackId === "V1" && clipEnd(x) === c.start)).sort((a, b) => Math.abs(a.start - f) - Math.abs(b.start - f))[0]; if (near) cs = [near]; }
-  cs = cs.filter((c) => p.clips.some((x) => x.trackId === c.trackId && clipEnd(x) === c.start));
-  if (!cs.length) return notify("A transition needs a clip with another one right before it");
-  return edit([{ type: "updateMany", ids: cs.map((c) => c.id), patch: { transition: name, transitionFrames: cs[0].transitionFrames ?? Math.round(p.fps * 0.4) } }], `Transition: ${name}`);
+  if (!cs.length) return notify("Select a clip first, or drag the transition onto a cut");
+  return edit(cs.map((c): Op => ({ type: "update", id: c.id, patch: { transition: name, transitionFrames: c.transitionFrames ?? Math.round(p.fps * 0.4), alone: !p.clips.some((x) => x.trackId === c.trackId && clipEnd(x) === c.start) } })), `Transition: ${name}`);
 }
 export const animate = (name: string) => { const cs = sel().filter(visual); return cs.length ? edit(cs.flatMap((c) => animation(P(), c, name)), `Animate: ${name}`) : notify("Select a clip to animate"); };
+/** The track the last right-click was on, or the one of the selected clip. */
+const row = () => { const p = P(), id = get().track ?? sel()[0]?.trackId; return p.tracks.find((t) => t.id === id); };
+const kin = () => { const t = row(); return t ? P().tracks.filter((x) => x.kind === t.kind) : []; };
+const linkedSound = () => sel().filter((c) => c.kind === "audio" && c.link && drift(P(), c));
 /** Trade places with the neighbour on the same track. */
 function swap(dir: 1 | -1) {
   const cs = sel().sort((a, b) => a.start - b.start), p = P();
@@ -147,7 +151,7 @@ export const COMMANDS: Command[] = [
   { id: "pasteAttr", label: "Paste all settings", menu: "Edit", key: "Ctrl+Alt+V", when: () => some() && !!attributes, run: () => patchAll(attributes!, "Paste settings") },
   { id: "selectAll", label: "Select all", menu: "Edit", key: "Ctrl+A", sep: true, run: () => set({ selection: P().clips.map((c) => c.id) }) },
   { id: "selectAfter", label: "Select everything after playhead", menu: "Edit", run: () => set({ selection: P().clips.filter((c) => c.start >= getFrame()).map((c) => c.id) }) },
-  { id: "deselect", label: "Deselect", menu: "Edit", key: "Esc", run: () => set({ selection: [], tool: "select", menu: null }) },
+  { id: "deselect", label: "Deselect", menu: "Edit", key: "Esc", run: () => set({ selection: [], keys: null, tool: "select", menu: null }) },
   { id: "delete", label: "Delete, leave gap", menu: "Edit", key: "Del", sep: true, when: some, run: () => act.remove(false) },
   { id: "rippleDelete", label: "Delete and close gap", menu: "Edit", key: "Shift+Del", when: some, run: () => act.remove(true) },
 
@@ -159,6 +163,14 @@ export const COMMANDS: Command[] = [
   { id: "nudgeR", label: "Nudge one frame right", menu: "Clip", key: ".", when: some, run: () => act.nudge(1) },
   { id: "swapL", label: "Swap with the clip before", menu: "Clip", key: "Alt+,", when: some, run: () => swap(-1) },
   { id: "swapR", label: "Swap with the clip after", menu: "Clip", key: "Alt+.", when: some, run: () => swap(1) },
+  { id: "nest", label: "Nest into one clip…", menu: "Clip", key: "Ctrl+Alt+G", sep: true, when: () => sel().some(visual) && !P().still, run: async () => { const n = await ask("Name of the nested clip", "Nested clip"); if (n) set({ selection: await edit([{ type: "nest", ids: get().selection, name: n }], "Nest clips") }); } },
+  { id: "openNest", label: "Open nested clip", menu: "Clip", key: "Enter", when: () => sel().length === 1 && !!sel()[0].nest, run: () => goInside([...get().inside, { id: sel()[0].id, name: sel()[0].name }]) },
+  { id: "closeNest", label: "Back out of the nested clip", menu: "Clip", key: "Shift+Enter", when: () => get().inside.length > 0, run: () => goInside(get().inside.slice(0, -1)) },
+  { id: "unnest", label: "Take nested clip apart", menu: "Clip", when: () => sel().length === 1 && !!sel()[0].nest, run: async () => set({ selection: await edit([{ type: "unnest", id: sel()[0].id }], "Take apart") }) },
+  { id: "replace", label: "Replace footage…", menu: "Clip", when: () => sel().length === 1 && (!!sel()[0].assetId || !!sel()[0].nest), run: () => { set({ bin: "media", workspace: "edit" }); notify("Click the swap button next to a file in Media, or hold Alt and drop a file on the clip"); } },
+  { id: "selectKeys", label: "Select all keyframes of the clip", menu: "Edit", sep: true, when: () => sel().length === 1 && keyFrames(sel()[0], false).length > 0, run: () => set({ keys: { clip: sel()[0].id, fs: keyFrames(sel()[0], false) } }) },
+  { id: "copyKeys", label: "Copy keyframes", menu: "Edit", key: "Ctrl+Shift+C", when: () => sel().some((c) => keyFrames(c, false).length > 0), run: act.copyKeys },
+  { id: "pasteKeys", label: "Paste keyframes at playhead", menu: "Edit", key: "Ctrl+Shift+V", when: some, run: act.pasteKeys },
   { id: "group", label: "Group", menu: "Clip", key: "Ctrl+G", sep: true, when: () => get().selection.length > 1, run: () => edit([{ type: "group", ids: get().selection }], "Group") },
   { id: "ungroup", label: "Ungroup", menu: "Clip", key: "Ctrl+Shift+G", when: () => sel().some((c) => c.groupId), run: () => edit([{ type: "ungroup", ids: get().selection }], "Ungroup") },
   { id: "enable", label: "Turn clip on or off", menu: "Clip", key: "D", when: some, run: () => patchAll({ disabled: !sel()[0].disabled }, sel()[0].disabled ? "Turn on" : "Turn off") },
@@ -190,6 +202,11 @@ export const COMMANDS: Command[] = [
   { id: "gaps", label: "Close gaps on main track", menu: "Timeline", sep: true, run: () => edit([{ type: "closeGaps", trackId: "V1" }], "Close gaps") },
   { id: "addV", label: "Add video track", menu: "Timeline", run: () => edit([{ type: "addTrack", kind: "visual" }], "Add track") },
   { id: "addA", label: "Add audio track", menu: "Timeline", run: () => edit([{ type: "addTrack", kind: "audio" }], "Add track") },
+  { id: "trackUp", label: "Move track up", menu: "Timeline", sep: true, when: () => { const k = kin(), t = row(); return !!t && (t.kind === "visual" ? k.at(-1) : k[0]) !== t; }, run: () => { const t = row()!; return edit([{ type: "moveTrack", id: t.id, by: t.kind === "visual" ? 1 : -1 }], "Move track up"); } },
+  { id: "trackDown", label: "Move track down", menu: "Timeline", when: () => { const k = kin(), t = row(); return !!t && (t.kind === "visual" ? k[0] : k.at(-1)) !== t; }, run: () => { const t = row()!; return edit([{ type: "moveTrack", id: t.id, by: t.kind === "visual" ? -1 : 1 }], "Move track down"); } },
+  { id: "trackName", label: "Rename track…", menu: "Timeline", when: () => !!row(), run: async () => { const t = row()!, n = await ask("Track name", t.name); if (n) return edit([{ type: "track", id: t.id, patch: { name: n } }], "Rename track"); } },
+  { id: "trackDelete", label: "Delete track and its clips", menu: "Timeline", when: () => { const t = row(); return !!t && !t.locked && t.id !== mainTrack(P()) && kin().length > 1; }, run: () => { const t = row()!, n = P().clips.filter((c) => c.trackId === t.id).length; void edit([{ type: "deleteTrack", id: t.id }], `Delete track ${t.name}`); if (n) notify(`Track removed with ${n} clip${n > 1 ? "s" : ""}. Ctrl+Z brings them back`); } },
+  { id: "linked", label: "Linked selection on or off", menu: "Timeline", key: "Shift+L", run: () => set({ linked: !get().linked }) },
   { id: "ripple", label: "Ripple on or off", menu: "Timeline", key: "R", sep: true, run: () => set({ ripple: !get().ripple }) },
   { id: "insert", label: "Push clips aside when dropping, on or off", menu: "Timeline", key: "P", run: () => set({ insert: !get().insert }) },
   { id: "curves", label: "Curve editor", menu: "Timeline", key: "Shift+C", run: () => { const on = !get().curves; set({ curves: on }); if (on && get().layout.time < 480) setLayout({ time: 480 }); } },
@@ -203,6 +220,10 @@ export const COMMANDS: Command[] = [
   { id: "sounds", label: "Sound effects…", menu: "Insert", run: () => set({ bin: "sounds" }) },
 
   { id: "detach", label: "Detach audio from video", menu: "Audio", when: () => sel().some((c) => c.kind === "video"), run: () => edit(sel().filter((c) => c.kind === "video").map((c): Op => ({ type: "detachAudio", id: c.id })), "Detach audio") },
+  { id: "link", label: "Link picture and sound", menu: "Audio", when: () => sel().some((c) => c.kind === "video") && sel().some((c) => c.kind === "audio") && !sel().every((c) => c.link && c.link === sel()[0].link), run: () => edit([{ type: "link", ids: get().selection, on: true }], "Link") },
+  { id: "unlink", label: "Unlink picture and sound", menu: "Audio", when: () => sel().some((c) => c.link), run: () => edit([{ type: "link", ids: get().selection, on: false }], "Unlink") },
+  { id: "resync", label: "Bring sound back in step", menu: "Audio", when: () => linkedSound().length > 0, run: () => edit(linkedSound().map((c): Op => ({ type: "move", ids: [c.id], delta: drift(P(), c)! })), "Bring sound back in step") },
+  { id: "pitch", label: "Keep the pitch at this speed", menu: "Audio", when: () => sel().some((c) => isMedia(c) && Math.abs(c.speed - 1) > 0.001), run: async () => { const c = sel().find((x) => isMedia(x) && Math.abs(x.speed - 1) > 0.001)!; await working("Making sound that keeps its pitch…", api(base() + "/pitch", { clip: c.id })); } },
   { id: "duck", label: "Lower music while someone speaks", menu: "Audio", run: () => { const p = P(), s = sel().filter((c) => c.kind === "audio"), cs = s.length ? s : p.clips.filter((c) => c.trackId === "A2"); return cs.length ? edit(duck(p, cs.map((c) => c.id)), "Duck music") : notify("Select the music clip first"); } },
   { id: "mute", label: "Mute or unmute clip", menu: "Audio", key: "Shift+D", when: () => sel().some(isMedia), run: () => patchAll({ volume: sel().find(isMedia)!.volume ? 0 : 1 }, "Mute", isMedia) },
   { id: "record", label: "Record voice-over", menu: "Audio", run: record },
@@ -236,6 +257,7 @@ export const COMMANDS: Command[] = [
   { id: "fwd", label: "Play forwards, again for faster", menu: "Play", key: "L", run: forward },
 
   { id: "blade", label: "Blade tool", menu: "Tools", key: "B", run: () => set({ tool: "blade" }) },
+  { id: "slide", label: "Slide tool", menu: "Tools", key: "U", run: () => set({ tool: "slide" }) },
   { id: "select", label: "Selection tool", menu: "Tools", key: "V", run: () => set({ tool: "select" }) },
   { id: "palette", label: "Search every command", menu: "Help", key: "Ctrl+K", run: () => set({ dialog: "palette" }) },
   { id: "keys", label: "Keyboard shortcuts", menu: "Help", key: "?", run: () => set({ dialog: "keys" }) },
@@ -247,7 +269,7 @@ export function run(id: string) {
   if (c.when && !c.when()) return id.startsWith("cam") ? undefined : notify("Select a clip that this applies to first");
   void Promise.resolve(c.run()).catch((e: Error) => notify(e.message, true));
 }
-const names: Record<string, string> = { " ": "Space", delete: "Del", backspace: "Del", escape: "Esc", arrowdown: "↓", arrowup: "↑", "=": "+" };
+const names: Record<string, string> = { " ": "Space", delete: "Del", backspace: "Del", escape: "Esc", enter: "Enter", arrowdown: "↓", arrowup: "↑", "=": "+" };
 const byKey = new Map(COMMANDS.filter((c) => c.key).map((c) => [c.key!.toLowerCase(), c.id]));
 export function onKey(e: KeyboardEvent) {
   if (!get().project || get().ask) return;

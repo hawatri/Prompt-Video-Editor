@@ -19,7 +19,7 @@ import { family, listRuns, runForToken, startRun, stopAll, stopRun } from "./age
 import { cacheState, schedule, stopCache } from "./cache.ts";
 import { clean, deleteProject, openPage, pickFiles, show, storage, writeGraphics } from "./files.ts";
 import { importStream, mediaPath, transcribe, upgradeCopies } from "./media.ts";
-import { freeze, process as processMedia, snapshot as snapshotFrame, splitScenes } from "./jobs.ts";
+import { keepPitch, freeze, process as processMedia, snapshot as snapshotFrame, splitScenes } from "./jobs.ts";
 import { deleteSaved, insertSaved, libraryRoot, listSaved, renameSaved, saveItem } from "./library.ts";
 import { basicFile, searchSounds } from "./sfx.ts";
 import { createTools, placeSound } from "./mcp.ts";
@@ -74,10 +74,14 @@ app.post("/api/projects", h((req) => createProject(String(req.body.name || "Unti
 app.post("/api/projects/:id/ops", h(async (req) => {
   const ops = req.body.ops;
   if (!Array.isArray(ops)) throw new EditError("ops must be a list");
-  for (const op of ops) {
-    if (op.type === "update" && op.patch) { delete op.patch.compiled; if (typeof op.patch.code === "string") op.patch.compiled = compileMotion(op.patch.code); }
-    if (op.type === "add" && op.clip) { delete op.clip.compiled; if (op.clip.code) op.clip.compiled = compileMotion(op.clip.code); }
-  }
+  // Compiled code never comes from the browser: it is made here, also for what is inside nested clips.
+  const bake = (c: any) => { delete c.compiled; if (c.code) c.compiled = compileMotion(c.code); for (const x of c.nest?.clips ?? []) bake(x); };
+  const clean = (list: any[]) => { for (const op of list) {
+    if (op.type === "inside" && Array.isArray(op.ops)) clean(op.ops);
+    if ((op.type === "update" || op.type === "updateMany") && op.patch) { delete op.patch.nest; delete op.patch.compiled; if (typeof op.patch.code === "string") op.patch.compiled = compileMotion(op.patch.code); }
+    if (op.type === "add" && op.clip) bake(op.clip);
+  } };
+  clean(ops);
   return { ids: (await commit(req.params.id, ops, String(req.body.label ?? "Edit"), "you")).ids };
 }));
 app.post("/api/projects/:id/undo", h((req) => undo(req.params.id, "undo")));
@@ -104,6 +108,7 @@ app.post("/api/projects/:id/reveal", h(async (req) => {
   if (!name || !existsSync(full)) throw new EditError("That file is no longer there");
   show(full, true);
 }));
+app.post("/api/projects/:id/pitch", h(async (req) => ({ ids: await keepPitch(req.params.id, String(req.body.clip), "you") })));
 app.post("/api/projects/:id/process", h((req) => processMedia(req.params.id, req.body.clips ?? [], String(req.body.effect), "you")));
 app.post("/api/projects/:id/freeze", h((req) => freeze(req.params.id, String(req.body.clip), Number(req.body.frame), 1.5, "you")));
 app.post("/api/projects/:id/scenes", h(async (req) => ({ cuts: await splitScenes(req.params.id, String(req.body.clip), "you") })));
@@ -121,7 +126,7 @@ app.get("/api/sounds/:sound/listen", (req, res, next) => { basicFile(req.params.
 app.post("/api/projects/:id/sounds", h((req) => placeSound(req.params.id, String(req.body.sound), Number(req.body.at) || 0, {}, (ops, label) => commit(req.params.id, ops, label, "you")).then((id) => ({ id }))));
 app.get("/api/library", h(() => listSaved()));
 app.post("/api/projects/:id/library", h((req) => saveItem(req.params.id, req.body.clips ?? [], String(req.body.name ?? ""))));
-app.post("/api/projects/:id/library/:item", h(async (req) => ({ ids: await insertSaved(req.params.id, req.params.item, Number(req.body.frame) || 0, "you") })));
+app.post("/api/projects/:id/library/:item", h(async (req) => ({ ids: await insertSaved(req.params.id, req.params.item, Number(req.body.frame) || 0, "you", undefined, !!req.body.insert) })));
 app.post("/api/library/:item/delete", h((req) => deleteSaved(req.params.item)));
 app.post("/api/library/:item/rename", h((req) => renameSaved(req.params.item, String(req.body.name ?? ""))));
 app.get("/api/projects/:id/history", h((req) => history(req.params.id)));

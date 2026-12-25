@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, rm, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { Project } from "../shared/model.ts";
+import { type Project, allClips } from "../shared/model.ts";
 import { EditError } from "../shared/ops.ts";
 import { exec, importPath } from "./media.ts";
 import { dir, forget, getProject, listProjects } from "./store.ts";
@@ -55,7 +55,7 @@ export async function deleteProject(pid: string) {
 /** The code of every motion graphic, as files you can read and keep. */
 const written = new Map<string, string>();
 export async function writeGraphics(p: Project) {
-  const all = p.clips.filter((c) => c.kind === "motion" && c.code), sum = JSON.stringify(all.map((c) => [c.name, c.code]));
+  const all = allClips(p.clips).filter((c) => c.kind === "motion" && c.code), sum = JSON.stringify(all.map((c) => [c.name, c.code]));
   if (written.get(p.id) === sum) return;
   written.set(p.id, sum);
   const folder = dir(p.id, "graphics"), keep = new Set<string>();

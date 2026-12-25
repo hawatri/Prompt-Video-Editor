@@ -1,3 +1,4 @@
+import { flat } from "./nest.ts";
 import { type Clip, type Project, clipEnd, isMedia } from "./model.ts";
 
 export type CaptionWord = { t: string; from: number; to: number; assetId: string; index: number; b?: boolean };
@@ -5,7 +6,8 @@ export type CaptionLine = { from: number; to: number; words: CaptionWord[] };
 
 /** Every spoken word that survives the current cut, in timeline frames.
  *  Derived from the clips each time, so captions can never drift from an edit. */
-export function timelineWords(p: Project): CaptionWord[] {
+export function timelineWords(whole: Project): CaptionWord[] {
+  const p = flat(whole);
   const out: CaptionWord[] = [];
   const tracks = new Map(p.tracks.map((t) => [t.id, t]));
   for (const c of p.clips) {

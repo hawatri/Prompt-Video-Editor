@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { type Asset, type Clip, type Project, projectDuration } from "../../shared/model.ts";
+import { type Asset, type Clip, type Project, inner, projectDuration } from "../../shared/model.ts";
 import { type Op, applyOps } from "../../shared/ops.ts";
 import { type Pane, hear, popOut, say, solo } from "./link.ts";
 import { type Step, stepFor } from "../../shared/cursor.ts";
@@ -17,7 +17,9 @@ export type Layout = { agent: number; bin: number; side: number; time: number; s
 const saved = <T extends object>(key: string, d: T): T => { try { return { ...d, ...JSON.parse(localStorage.getItem(key) ?? "{}") }; } catch { return d; } };
 export type Config = { settings: Awaited<ReturnType<typeof import("../../server/settings.ts").publicSettings>>; engines: import("../../server/engines.ts").EngineInfo[]; makers: { id: string; name: string }[]; cutout: boolean; person: boolean; power: { cores: number; memory: number } };
 type State = {
-  project: Project | null;
+  project: Project | null; // what is on screen: the video, or the inside of a nested clip
+  root: Project | null; // always the whole video
+  inside: { id: string; name: string }[]; // the nested clips that are open, outermost first
   draft: Project | null; // what a drag in progress would produce
   replay: Project | null; // an agent's batch of edits, played back step by step on the timeline
   undo: string | null; redo: string | null; undoRun: string | null;
@@ -30,13 +32,15 @@ type State = {
   connected: boolean;
   uploads: { name: string; progress: number; role?: "reference" }[];
   drafts: Record<string, Draft>; // graphics being written right now, by run
-  tool: "select" | "blade" | "trim"; workspace: Workspace; bin: string; layout: Layout;
+  tool: "select" | "blade" | "slide"; linked: boolean; track: string | null; // the track last right-clicked
+  keys: { clip: string; fs: number[] } | null; // keyframes picked on the timeline
+  workspace: Workspace; bin: string; layout: Layout;
   guides: boolean; loop: boolean; rate: number; follow: boolean; tall: boolean; library: number;
   insert: boolean; // dropping on a clip pushes it aside instead of replacing it
   curves: boolean; heights: Record<string, number>; // track heights, by project and track
   twoUp: [Shot, Shot] | null; // the pictures on both sides of a cut being trimmed
   source: string | null; marks: Record<string, [number, number]>; // the file being looked at, and the part marked in each, in seconds
-  menu: { x: number; y: number; clip: string | null } | null;
+  menu: { x: number; y: number; clip: string | null; track?: string } | null;
   compose: string; // a request put into the agent box for the person to send
   welcome: boolean; dialog: "palette" | "keys" | "storage" | "settings" | "templates" | null;
   templates: Template[]; // editing styles that can be picked or mentioned
@@ -48,6 +52,7 @@ type State = {
   cache: CacheState | null; // the smooth preview being built on the server
 };
 let state: State = {
+  root: null, inside: [], linked: true, track: null, keys: null,
   project: null, draft: null, replay: null, undo: null, redo: null, undoRun: null, runs: [], exports: [], selection: [], playing: false, ripple: true, snap: true,
   pxPerSec: 80, flash: { ids: [], key: 0 }, notice: null, connected: false, uploads: [],
   drafts: {}, tool: "select", workspace: "edit", bin: "media", layout: saved("layout", { agent: 300, bin: 290, side: 290, time: 330, showAgent: true, showBin: true, showSide: true, showTime: true, showPreview: true }),
@@ -56,7 +61,7 @@ let state: State = {
 const subs = new Set<() => void>();
 export const get = () => state;
 // What all windows of a project share.
-const SHARED = ["selection", "tool", "ripple", "snap", "insert", "twoUp", "playing", "loop", "rate", "guides", "follow", "workspace"] as const;
+const SHARED = ["selection", "tool", "ripple", "snap", "insert", "linked", "inside", "twoUp", "playing", "loop", "rate", "guides", "follow", "workspace"] as const;
 let echo = false;
 export const set = (patch: Partial<State>) => {
   const old = state;
@@ -97,7 +102,10 @@ export function notify(text: string, bad = false) {
   setTimeout(() => { if (state.notice?.key === key) set({ notice: null }); }, bad ? 7000 : 3000);
 }
 
+// These work on the main timeline only; the server does not know which nested clip is open here.
+const MAIN_ONLY = /\/(process|pitch|freeze|scenes|sounds|stock|image|cutout|library(\/\w+)?)$/;
 export async function api<T = unknown>(url: string, body?: unknown): Promise<T> {
+  if (state.inside.length && body !== undefined && url.startsWith("/projects/") && MAIN_ONLY.test(url)) throw new Error("Go back to the main timeline to do this");
   const r = await fetch("/api" + url, body === undefined ? undefined : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
     .catch(() => { throw new Error("The editor's server is not answering. Is it still running?"); });
   const j = await r.json().catch(() => ({}));
@@ -114,23 +122,50 @@ const pid = () => state.project!.id;
 export const loadTemplates = () => api<Template[]>("/templates").then((templates) => set({ templates }), () => {});
 export const setTemplates = (templates: string[]) => edit([{ type: "project", patch: { templates } }], templates.length ? "Choose template" : "Remove template");
 
+/** Follow the open nested clips down from the whole video. Stops at one that is gone. */
+function open(root: Project, path: State["inside"]) {
+  let p = root;
+  const inside: State["inside"] = [];
+  for (const x of path) { const c = p.clips.find((y) => y.id === x.id); if (!c?.nest) break; p = inner(p, c); inside.push({ id: c.id, name: c.name }); }
+  return { project: p, inside };
+}
+const offset = () => { let p = state.root!, f = 0; for (const x of state.inside) { const c = p.clips.find((y) => y.id === x.id)!; f += c.start - Math.round(c.srcIn * p.fps); p = inner(p, c); } return f; };
+/** Open nested clips, or go back up by giving fewer. The playhead stays on the same moment. */
+export function goInside(path: State["inside"]) {
+  const at = frame + offset(), r = open(state.root!, path);
+  player.current?.pause();
+  set({ ...r, selection: [], draft: null, replay: null, keys: null, twoUp: null, source: state.source });
+  seek(at - offset());
+}
+// What belongs to the whole video goes there as it is; the rest is wrapped for the nested clip that is open.
+const WHOLE = ["project", "word", "words", "addAsset", "assetRole", "deleteAsset"];
+const wrap = (ops: Op[]): Op[] => (ops.every((o) => WHOLE.includes(o.type)) ? ops : state.inside.reduceRight<Op[]>((l, x) => [{ type: "inside", id: x.id, ops: l }], ops));
+/** Keep the clips an edit did not touch as they were, so only what changed is drawn again. */
+function settle(next: Project, old: Project): Project {
+  const was = new Map(old.clips.map((c) => [c.id, c]));
+  const same = (a: Clip, b: Clip) => { const ka = Object.keys(a) as (keyof Clip)[]; return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k] || (typeof a[k] === "object" && JSON.stringify(a[k]) === JSON.stringify(b[k]))); };
+  return { ...next, clips: next.clips.map((c) => { const o = was.get(c.id); return o && same(c, o) ? o : c; }) };
+}
+const tried = (ops: Op[]) => settle(applyOps(state.project!, ops, true).project, state.project!);
+
 /** Preview edits locally without saving them (during a drag). */
 let telling = 0;
 export function preview(ops: Op[], far = false) {
   if (!far) { cancelAnimationFrame(telling); telling = requestAnimationFrame(() => say({ t: "ops", ops })); }
-  try { set({ draft: applyOps(state.project!, ops).project, replay: null }); } catch { /* not possible here; keep the last valid state */ }
+  try { set({ draft: tried(ops), replay: null }); } catch { /* not possible here; keep the last valid state */ }
 }
 /** Drop what a drag was showing. */
 export const cancelPreview = () => { cancelAnimationFrame(telling); set({ draft: null }); };
 let sending = Promise.resolve<unknown>(undefined);
 export function edit(ops: Op[], label: string): Promise<string[]> {
   cancelAnimationFrame(telling);
-  try { set({ draft: applyOps(state.project!, ops).project, replay: null }); } catch (e) {
+  const sent = wrap(ops);
+  try { set({ draft: tried(ops), replay: null }); } catch (e) {
     set({ draft: null });
     notify((e as Error).message, true);
     return Promise.resolve([]);
   }
-  const job = sending.then(() => api<{ ids: string[] }>(`/projects/${pid()}/ops`, { ops, label }));
+  const job = sending.then(() => api<{ ids: string[] }>(`/projects/${pid()}/ops`, { ops: sent, label }));
   sending = job.catch(() => {});
   return job.then((r) => r.ids, (e) => { set({ draft: null }); notify(e.message, true); return []; });
 }
@@ -241,16 +276,16 @@ export function connect(id: string) {
     const m = JSON.parse(e.data);
     if (m.type === "project") {
       const before = state.project, ch = m.change;
-      const show = ch?.author === "agent" && ch.ops?.length && before && !document.hidden && !state.draft;
+      const show = ch?.author === "agent" && ch.ops?.length && before && !state.inside.length && !document.hidden && !state.draft;
       if (ch && !show) dropReplay(); // the person edited or undid something: show the real state at once
       if (show && !state.replay) set({ replay: before }); // hold the picture until its turn
-      const live = new Set(m.project.clips.map((c: { id: string }) => c.id));
+      const v = open(m.project, state.inside), live = new Set(v.project.clips.map((c) => c.id));
       set({
-        project: m.project, draft: null, undo: m.undo, redo: m.redo, undoRun: m.undoRun, connected: true,
+        root: m.project, ...v, draft: null, undo: m.undo, redo: m.redo, undoRun: m.undoRun, connected: true,
         selection: state.selection.filter((x) => live.has(x)),
       });
       if (show) { batches.push({ run: ch.runId, before, ops: ch.ops, ids: ch.ids }); void playBatches(); }
-      if (frame >= projectDuration(m.project)) seek(projectDuration(m.project) - 1);
+      if (frame >= projectDuration(v.project)) seek(projectDuration(v.project) - 1);
       if (!before) say(solo ? { t: "here", pane: solo } : { t: "ask" });
     } else if (m.type === "draft") onDraft(m.runId, m);
     else if (m.type === "cache") set({ cache: m.cache });
@@ -275,7 +310,7 @@ export function disconnect() {
   ws = null;
   old?.close();
   noteFrame(0);
-  set({ project: null, draft: null, replay: null, drafts: {}, cache: null, menu: null, out: {}, runs: [], exports: [], selection: [], playing: false, source: null, marks: {}, twoUp: null });
+  set({ project: null, root: null, inside: [], keys: null, draft: null, replay: null, drafts: {}, cache: null, menu: null, out: {}, runs: [], exports: [], selection: [], playing: false, source: null, marks: {}, twoUp: null });
 }
 
 /** Import with the system's own file window (links files instead of copying them); falls back to the browser's. */
@@ -319,13 +354,13 @@ export const timecode = (f: number, fps: number, ms = false) => {
 };
 
 /** The rendered preview, when it matches the project exactly as it is now. */
-export const smoothFile = (s: State) => (s.project && s.cache?.file && s.cache.updatedAt === s.project.updatedAt && !s.draft && !Object.keys(s.drafts).length ? `/cache/${s.project.id}/${s.cache.file}` : null);
+export const smoothFile = (s: State) => (s.project && !s.inside.length && s.cache?.file && s.cache.updatedAt === s.project.updatedAt && !s.draft && !Object.keys(s.drafts).length ? `/cache/${s.project.id}/${s.cache.file}` : null);
 
 /* ---- other windows of this project ---- */
 hear((m) => {
   if (m.t === "state") {
     echo = true;
-    try { set(m.patch as Partial<State>); } finally { echo = false; }
+    try { set(m.patch as Partial<State>); if (m.patch.inside && state.root) set({ ...open(state.root, state.inside), draft: null, keys: null }); } finally { echo = false; }
   } else if (m.t === "frame") noteFrame(m.f, true);
   else if (m.t === "cmd" && !stage) { if (m.c === "seekTo" && typeof m.a === "number") noteFrame(m.a, true); }
   else if (m.t === "cmd" && stage) {

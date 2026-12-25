@@ -134,7 +134,7 @@ export async function renderVideo(project: Project, out: string, o: ExportOption
     ? { hardwareAcceleration: "required" as const, ffmpegOverride: nvenc(["-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", String({ h264: { best: 17, good: 22, draft: 29 }, h265: { best: 19, good: 25, draft: 32 } }[f.codec][o.quality]), "-b:v", "0", "-spatial-aq", "1"]) }
     : { crf: { h264: { best: 16, good: 20, draft: 27 }, h265: { best: 18, good: 23, draft: 30 } }[f.codec][o.quality], ...(f.codec === "h264" ? { x264Preset: o.quality === "best" ? "medium" as const : o.quality === "good" ? "fast" as const : "veryfast" as const } : {}) };
   // the sound pass skips everything that makes no sound
-  const silent = (c: Project["clips"][number]) => (c.kind !== "audio" && c.kind !== "video") || (c.volume === 0 && !c.keyframes?.volume && !c.transition);
+  const silent = (c: Project["clips"][number]) => c.kind !== "nest" && ((c.kind !== "audio" && c.kind !== "video") || (c.volume === 0 && !c.keyframes?.volume && !c.transition));
   const heard = { ...inputProps, project: { ...p, clips: p.clips.filter((c) => !silent(c)) } };
   const report = () => tick((0.97 * parts.reduce((n, x) => n + x.done, 0)) / total, "Rendering");
   try {

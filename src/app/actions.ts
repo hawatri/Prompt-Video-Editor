@@ -1,6 +1,7 @@
-import { type Asset, type Clip, type Project, clipEnd, isMedia, projectDuration, uid } from "../../shared/model.ts";
+import { type Asset, type Clip, type Project, clipEnd, isMedia, mainTrack, projectDuration, uid, type Animatable, type Keyframe } from "../../shared/model.ts";
 import type { Element } from "../../shared/elements.ts";
-import type { Op } from "../../shared/ops.ts";
+import { type Op, mates } from "../../shared/ops.ts";
+import { shiftKeys } from "./ClipParts.tsx";
 import { behindState } from "../../shared/person.ts";
 import { api, edit, get, getFrame, loadConfig, notify, player, seek, set, working } from "./store.ts";
 
@@ -15,14 +16,20 @@ export const togglePlay = () => {
   p.toggle();
 };
 
+/** Clips to cut at a frame: the given ones, with their linked sound if that is switched on. */
+export const together = (ids: string[], f: number) => (get().linked ? mates(project(), ids).filter((id) => ids.includes(id) || under(project(), f).some((c) => c.id === id)) : ids);
+
 export function split() {
   const f = getFrame(), at = under(project(), f), sel = at.filter((c) => get().selection.includes(c.id));
   const targets = sel.length ? sel : at.filter((c) => c.trackId === "V1").length ? at.filter((c) => c.trackId === "V1") : at;
   if (!targets.length) return notify("Move the playhead inside a clip to split it");
-  void edit([{ type: "split", ids: targets.map((c) => c.id), frame: f }], "Split");
+  void edit([{ type: "split", ids: together(targets.map((c) => c.id), f), frame: f }], "Split");
 }
 
+const picked = () => { const k = get().keys, c = k && selected().find((x) => x.id === k.clip); return c && k!.fs.length ? { c, fs: k!.fs } : null; };
 export function remove(ripple: boolean) {
+  const k = picked();
+  if (k) { set({ keys: null }); return void edit([{ type: "update", id: k.c.id, patch: { keyframes: shiftKeys(k.c, k.fs, null) } }], "Remove keyframes"); }
   const ids = selected().map((c) => c.id);
   if (ids.length) void edit([{ type: "delete", ids, ripple }], ripple ? "Ripple delete" : "Delete");
 }
@@ -55,7 +62,7 @@ export async function addAsset(a: Asset, at?: number, trackId?: string, insert =
   const track = trackId ?? (a.kind === "audio" ? "A2" : "V1");
   const start = at ?? Math.max(0, ...p.clips.filter((c) => c.trackId === track).map(clipEnd));
   const duration = a.kind === "image" ? p.fps * 3 : Math.max(1, Math.floor((to - from) * p.fps + 0.02));
-  const main = p.tracks.find((t) => t.kind === "visual")?.id;
+  const main = mainTrack(p);
   const ids = await edit([{ type: "add", insert: insert ? (track === main ? true : "aside") : undefined, clip: { id: uid("c"), kind: a.kind, srcIn: a.kind === "image" ? 0 : from, assetId: a.id, start, duration, ...(p.tracks.some((t) => t.id === track) ? { trackId: track } : {}) } }], `Add ${a.name}`);
   set({ selection: ids });
 }
@@ -101,13 +108,41 @@ export async function addCaptions() {
   set({ selection: ids });
 }
 
-let clipboard: Clip[] = [];
-export const copy = () => { clipboard = structuredClone(selected()); };
+let clipboard: Clip[] = [], keyboard: Partial<Record<Animatable, Keyframe[]>> | null = null, last: "clips" | "keys" = "clips";
+/** Copy the picked keyframes, or all of a clip's when none are picked. */
+export function copyKeys() {
+  const k = picked(), c = k?.c ?? selected().find((x) => Object.values(x.keyframes ?? {}).some((l) => l!.length));
+  if (!c) return notify("Select a clip with keyframes first");
+  const ls = Object.entries(c.keyframes!).map(([n, l]) => [n, l!.filter((x) => !k || k.fs.includes(x.f))] as const).filter(([, l]) => l.length), first = Math.min(...ls.flatMap(([, l]) => l.map((x) => x.f)));
+  keyboard = Object.fromEntries(ls.map(([n, l]) => [n, l.map((x) => ({ ...x, f: x.f - first }))]));
+  last = "keys";
+  notify(`${new Set(Object.values(keyboard).flatMap((l) => l!.map((x) => x.f))).size} keyframes copied. Paste puts them at the playhead`);
+}
+export function pasteKeys() {
+  const at = getFrame(), cs = selected();
+  if (!keyboard) return notify("Copy some keyframes first");
+  if (!cs.length) return notify("Select the clips that should get the keyframes");
+  const ops = cs.flatMap((c): Op[] => {
+    const f0 = at >= c.start && at < clipEnd(c) ? at - c.start : 0, keyframes = { ...c.keyframes };
+    let n = 0;
+    for (const [name, l] of Object.entries(keyboard!) as [Animatable, Keyframe[]][]) {
+      if (name === "volume" ? !isMedia(c) && c.kind !== "nest" : c.kind === "audio") continue;
+      const add = l.map((k) => ({ ...k, f: k.f + f0 })).filter((k) => k.f <= c.duration);
+      n += add.length;
+      keyframes[name] = [...(c.keyframes?.[name] ?? []).filter((k) => !add.some((x) => x.f === k.f)), ...add];
+    }
+    return n ? [{ type: "update", id: c.id, patch: { keyframes } }] : [];
+  });
+  if (!ops.length) return notify("Those keyframes do not fit this kind of clip");
+  void edit(ops, "Paste keyframes");
+}
+export const copy = () => { if (picked()) return copyKeys(); clipboard = structuredClone(selected()); last = "clips"; };
 export async function paste() {
+  if (last === "keys") return pasteKeys();
   if (!clipboard.length) return;
   const first = Math.min(...clipboard.map((c) => c.start)), g = new Map<string, string>();
   const regroup = (x?: string) => { if (!x) return undefined; if (!g.has(x)) g.set(x, uid("g")); return g.get(x); };
-  set({ selection: await edit(clipboard.map((c): Op => ({ type: "add", clip: { ...c, id: uid("c"), groupId: regroup(c.groupId), start: getFrame() + c.start - first } })), "Paste") });
+  set({ selection: await edit(clipboard.map((c): Op => ({ type: "add", clip: { ...c, id: uid("c"), groupId: regroup(c.groupId), link: regroup(c.link), ramp: regroup(c.ramp), start: getFrame() + c.start - first } })), "Paste") });
 }
 
 /** Moving around: the keys that are not single commands. */

@@ -47,7 +47,7 @@ export type Track = {
   sync: boolean; // moves along when another track is ripple-edited
 };
 
-export type ClipKind = "video" | "audio" | "image" | "text" | "captions" | "motion" | "adjust";
+export type ClipKind = "video" | "audio" | "image" | "text" | "captions" | "motion" | "adjust" | "nest";
 export type Ease = "linear" | "in" | "out" | "inOut" | "hold";
 export type Keyframe = { f: number; v: number; ease?: Ease }; // f is relative to clip start
 export const ANIMATABLE = ["x", "y", "scale", "rotation", "opacity", "volume", "brightness", "contrast", "saturation", "blur", "temperature", "tint", "hue", "vignette", "grain", "sharpen"] as const;
@@ -90,6 +90,9 @@ export type Clip = {
   fit: "cover" | "contain";
   transition?: string; // how this clip arrives over the one it touches on its left
   transitionFrames?: number;
+  alone?: boolean; // the transition also plays when nothing touches this clip on its left
+  out?: string; // how it leaves when nothing touches it on its right
+  outFrames?: number;
   // picture effects; missing means neutral
   brightness?: number; // 1 = unchanged
   contrast?: number;
@@ -112,6 +115,8 @@ export type Clip = {
   mask?: { shape: "ellipse" | "rectangle"; x: number; y: number; w: number; h: number; feather: number; round: number; invert: boolean }; // fractions; x, y from centre
   groupId?: string;
   ramp?: string; // slices of one speed ramp share this; see "ramp" in ops.ts
+  link?: string; // a picture and the sound that was detached from it share this
+  nest?: { tracks: Track[]; clips: Clip[] }; // kind "nest": a small timeline of its own, played as one clip
   angles?: Angle[]; // the cameras this clip can switch between
   disabled?: boolean;
   tag?: string; // colour label on the timeline
@@ -158,6 +163,14 @@ export const uid = (prefix: string) => prefix + "_" + Math.random().toString(36)
 export const clipEnd = (c: Clip) => c.start + c.duration;
 export const projectDuration = (p: Project) => Math.max(1, ...p.clips.map(clipEnd));
 export const isMedia = (c: Clip) => c.kind === "video" || c.kind === "audio";
+/** Clips that play from a place inside something, so trimming their start moves that place. */
+export const hasSource = (c: Clip) => isMedia(c) || c.kind === "nest";
+/** Every clip, those inside nested clips included. */
+export const allClips = (cs: Clip[]): Clip[] => cs.flatMap((c) => (c.nest ? [c, ...allClips(c.nest.clips)] : [c]));
+export const nestLength = (c: Clip) => Math.max(1, ...(c.nest?.clips ?? []).map(clipEnd));
+/** The timeline inside a nested clip, as a project. */
+export const inner = (p: Project, c: Clip): Project => ({ ...p, tracks: c.nest!.tracks, clips: c.nest!.clips, markers: [], inPoint: null, outPoint: null });
+export const mainTrack = (p: Project) => (p.tracks.find((t) => t.id === "V1") ?? p.tracks.find((t) => t.kind === "visual"))?.id;
 export const trackKindFor = (k: ClipKind): TrackKind => (k === "audio" ? "audio" : "visual");
 /** Source position (seconds) shown at an absolute timeline frame. */
 export const sourceTime = (c: Clip, frame: number, fps: number) => c.srcIn + ((frame - c.start) / fps) * c.speed;
@@ -208,9 +221,17 @@ export function transitionInto(p: Project, c: Clip): { prev: Clip; frames: numbe
   if (!prev) return null;
   let room = Infinity;
   const a = p.assets.find((x) => x.id === prev.assetId);
+  if (prev.kind === "nest") room = nestLength(prev) - Math.round(sourceTime(prev, clipEnd(prev), p.fps) * p.fps);
   if (isMedia(prev) && a) room = Math.floor(((a.duration - sourceTime(prev, clipEnd(prev), p.fps)) / prev.speed) * p.fps);
   const frames = Math.min(c.transitionFrames, c.duration, room);
   return frames >= 1 ? { prev, frames } : null;
+}
+
+/** Frames a clip takes to arrive from nothing and to leave into nothing. */
+export function edges(p: Project, c: Clip): { enter: number; exit: number } {
+  const real = (t?: string) => !!t && t !== "none", on = (f: (x: Clip) => boolean) => p.clips.some((x) => x.trackId === c.trackId && x.id !== c.id && f(x));
+  const enter = c.alone && real(c.transition) && !on((x) => clipEnd(x) === c.start) ? Math.min(c.transitionFrames ?? 0, c.duration) : 0;
+  return { enter, exit: real(c.out) && !on((x) => x.start === clipEnd(c)) ? Math.max(0, Math.min(c.outFrames ?? 0, c.duration - enter)) : 0 };
 }
 
 /** Is this track silent right now (muted, hidden, or another one is soloed)? */

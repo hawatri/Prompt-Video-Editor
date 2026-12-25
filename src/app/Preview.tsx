@@ -27,6 +27,7 @@ export function Preview({ onImport, phone }: { onImport: () => void; phone?: boo
   const draftMap = useDeferredValue(draftNow);
   // a graphic being rewritten steps aside while its new version is drawn
   const p = useMemo(() => { const gone = Object.values(draftMap).filter((d) => d.draft?.compiled && d.replaces).map((d) => d.replaces); return gone.length ? { ...whole, clips: whole.clips.filter((c) => !gone.includes(c.id)) } : whole; }, [whole, draftMap]);
+  const calm = useDeferredValue(p); // the picture may follow a moment later, the timeline under the pointer may not
   const drafts = useMemo(() => Object.values(draftMap).map((d) => d.draft).filter((d): d is NonNullable<typeof d> => !!d), [draftMap]);
   const wrap = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
@@ -111,6 +112,9 @@ export function Preview({ onImport, phone }: { onImport: () => void; phone?: boo
     return () => { player.current = null; cancelAnimationFrame(raf.current); clearTimeout(settle.current); };
   }, []);
 
+  // The player can only go to frames it knows: after its length changed, or another timeline was opened, bring it to the playhead.
+  const place = useStore((s) => s.inside.map((x) => x.id).join()), length = projectDuration(calm);
+  useEffect(() => { if (!get().playing) live.current?.seekTo(getFrame()); }, [length, place]);
   // An edit while the film is playing: carry on live from the same frame.
   useEffect(() => {
     if (ready) return;
@@ -158,7 +162,7 @@ export function Preview({ onImport, phone }: { onImport: () => void; phone?: boo
       <div className="stage" ref={wrap}>
         <div className="screen" style={{ width: box.w, height: box.h }}>
           <video ref={film} className="film" src={smooth ?? loaded ?? undefined} preload="auto" playsInline style={{ visibility: front || (!wantLive && ready) ? undefined : "hidden" }} onLoadedData={(e) => { if (e.currentTarget.paused) e.currentTarget.currentTime = (getFrame() + 0.5) / get().project!.fps; setLoaded(smoothNow.current); }} />
-          {wantLive ? <div className="live" style={{ visibility: front && !still ? "hidden" : undefined }}><Suspense fallback={null}><Live p={p} drafts={drafts} bind={bind} rate={rate} loop={loop} /></Suspense></div>
+          {wantLive ? <div className="live" style={{ visibility: front && !still ? "hidden" : undefined }}><Suspense fallback={null}><Live p={calm} drafts={drafts} bind={bind} rate={rate} loop={loop} /></Suspense></div>
             : !front && !ready && p.clips.length ? <img className="live" alt="" src={`/api/projects/${p.id}/frame/${rest}?w=960&v=${p.updatedAt}`} /> : null}
           <TwoUp />
           {guides ? <div className="guides"><i /><i /><b /><b /></div> : null}

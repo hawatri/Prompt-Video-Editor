@@ -72,7 +72,7 @@ export function ContextMenu() {
     return () => removeEventListener("pointerdown", f);
   }, [m]);
   if (!m) return null;
-  const ids = m.clip ? ["cut", "copy", "duplicate", "split", "rippleDelete", "|", "group", "ungroup", "enable", "behind", "rename", "saveItem", "|", "copyGrade", "pasteGrade", "copyAttr", "pasteAttr", "|", "freeze", "reverse", "stabilize", "smooth", "scenes", "|", "detach", "duck", "mute", "snd_voice"]
+  const ids = m.track ? ["trackUp", "trackDown", "trackName", "trackDelete", "|", "addV", "addA"] : m.clip ? ["openNest", "cut", "copy", "duplicate", "split", "rippleDelete", "|", "group", "ungroup", "nest", "unnest", "link", "unlink", "resync", "replace", "enable", "behind", "rename", "saveItem", "|", "copyGrade", "pasteGrade", "copyAttr", "pasteAttr", "selectKeys", "copyKeys", "pasteKeys", "|", "freeze", "reverse", "stabilize", "smooth", "scenes", "|", "detach", "pitch", "duck", "mute", "snd_voice"]
     : ["paste", "text", "captions", "adjust", "|", "marker", "in", "out", "clearRange", "cutRange", "|", "gaps", "addV", "addA", "fit"];
   const list: Command[] = [];
   let sep = false;

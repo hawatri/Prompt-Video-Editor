@@ -7,8 +7,8 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { makeCancelSignal } from "@remotion/renderer";
-import { captionLines } from "../shared/captions.ts";
-import { type Project, clipEnd, projectDuration, transitionInto } from "../shared/model.ts";
+import { captionLines, timelineWords } from "../shared/captions.ts";
+import { type Project, clipEnd, projectDuration, transitionInto, type Clip, allClips, edges, inner } from "../shared/model.ts";
 import { personLayers } from "../shared/person.ts";
 import { exec } from "./media.ts";
 import { peoplePending } from "./people.ts";
@@ -27,14 +27,18 @@ const look = (p: Project) => [VERSION, p.width, p.height, p.fps, p.tracks.map((t
 export function pieceKey(p: Project, from: number, to: number): string {
   // a transition keeps the clip before it on screen a little longer
   const tails = new Map(p.clips.flatMap((c) => { const t = c.disabled ? null : transitionInto(p, c); return t ? [[t.prev.id, t.frames] as const] : []; }));
-  const clips = p.clips.filter((c) => c.kind !== "audio" && !c.disabled && c.start < to && clipEnd(c) + (tails.get(c.id) ?? 0) > from).map(({ volume: _v, name: _n, tag: _t, groupId: _g, ramp: _r, angles: _a, fadeIn, fadeOut, ...c }) => ({ ...c, fadeIn, fadeOut }));
-  const media = p.assets.filter((a) => clips.some((c) => c.assetId === a.id)).map((a) => [a.id, a.file, a.proxy, a.mini]);
+  const clips = p.clips.filter((c) => c.kind !== "audio" && !c.disabled && c.start < to && clipEnd(c) + (tails.get(c.id) ?? 0) > from).map(({ volume: _v, name: _n, tag: _t, groupId: _g, link: _l, ramp: _r, angles: _a, fadeIn, fadeOut, ...c }) => ({ ...c, fadeIn, fadeOut }));
+  const media = p.assets.filter((a) => allClips(clips as Clip[]).some((c) => c.assetId === a.id)).map((a) => [a.id, a.file, a.proxy, a.mini]);
   const words = clips.filter((c) => c.kind === "captions").map((c) => captionLines(p, p.clips.find((x) => x.id === c.id)!).filter((l) => l.from < to && l.to > from));
   const people = personLayers(p).filter((x) => x.from < to && x.to > from).map((x) => [x.clip.id, x.above, x.from, x.to, x.mask, x.maskFrom]);
-  return hash([look(p), from, to, clips, media, words, ...(people.length ? [people] : [])]);
+  // Only added when there is something to say, so pieces made before keep their names.
+  const edge = clips.map((c) => { const e = edges(p, c as Clip); return [c.id, e.enter, e.exit]; }).filter((x) => x[1] || x[2]);
+  const nests = clips.filter((c) => c.nest).map((c) => { const q = inner(p, c as Clip); return [personLayers(q).map((x) => [x.clip.id, x.above, x.from, x.to, x.mask, x.maskFrom]), allClips(q.clips).some((x) => x.kind === "captions") ? timelineWords(q) : 0]; });
+  return hash([look(p), from, to, clips, media, words, ...(people.length ? [people] : []), ...(edge.length ? [edge] : []), ...(nests.length ? [nests] : [])]);
 }
 const soundKey = (p: Project) => hash([VERSION, p.fps, projectDuration(p), p.tracks.map((t) => [t.id, t.muted, t.hidden, t.solo, t.volume]),
-  p.clips.filter((c) => c.kind === "audio" || c.kind === "video").filter((c) => !c.disabled).map((c) => [c.trackId, c.assetId, c.start, c.duration, c.srcIn, c.speed, c.volume, c.fadeIn, c.fadeOut, c.keyframes?.volume, c.transition, c.transitionFrames])]);
+  p.clips.filter((c) => c.kind === "audio" || c.kind === "video").filter((c) => !c.disabled).map((c) => [c.trackId, c.assetId, c.start, c.duration, c.srcIn, c.speed, c.volume, c.fadeIn, c.fadeOut, c.keyframes?.volume, c.transition, c.transitionFrames, ...(c.out || c.alone ? [Object.values(edges(p, c))] : [])]),
+  ...p.clips.filter((c) => c.nest && !c.disabled)]);
 
 type Job = { timer?: NodeJS.Timeout; cancel?: () => void; running?: Promise<void>; again?: boolean };
 const jobs = new Map<string, Job>();
@@ -61,7 +65,7 @@ async function build(pid: string, job: Job) {
   const p = await getProject(pid);
   if (!p.clips.length || p.still) return;
   // Previews are made from the light copies; wait until those exist.
-  if (p.assets.some((a) => a.kind === "video" && !a.mini && a.status !== "error" && p.clips.some((c) => c.assetId === a.id))) return schedule(pid, 3000);
+  if (p.assets.some((a) => a.kind === "video" && !a.mini && a.status !== "error" && allClips(p.clips).some((c) => c.assetId === a.id))) return schedule(pid, 3000);
   if (peoplePending(p)) return schedule(pid, 3000); // drawing it twice would only slow the cut-out down
   const folder = dir(pid, "cache"), at = (f: string) => path.join(folder, f), total = projectDuration(p), piece = Math.round(p.fps * SECONDS);
   await mkdir(folder, { recursive: true });
@@ -76,7 +80,7 @@ async function build(pid: string, job: Job) {
   if (!existsSync(at(whole))) {
     send();
     const audio = existsSync(at(sound)) ? null : (async () => {
-      await renderPiece({ ...p, clips: p.clips.filter((c) => c.kind === "audio" || c.kind === "video") }, at(sound + ".wav"), [0, total - 1], cancelSignal, "sound");
+      await renderPiece({ ...p, clips: p.clips.filter((c) => c.kind === "audio" || c.kind === "video" || c.kind === "nest") }, at(sound + ".wav"), [0, total - 1], cancelSignal, "sound");
       await exec("ffmpeg", ["-v", "error", "-y", "-i", at(sound + ".wav"), "-c:a", "aac", "-b:a", "192k", "-ar", "48000", at("tmp-" + sound)]);
       await rm(at(sound + ".wav"), { force: true });
       await rename(at("tmp-" + sound), at(sound));

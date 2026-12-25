@@ -1,7 +1,7 @@
 // Saved clips, groups and elements, shared by all projects.
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { type Asset, type Clip, type Project, clipEnd, newProject, uid } from "../shared/model.ts";
+import { type Asset, type Clip, type Project, allClips, clipEnd, mainTrack, newProject, uid } from "../shared/model.ts";
 import { type Op, EditError } from "../shared/ops.ts";
 import { place } from "./jobs.ts";
 import { mediaPath } from "./media.ts";
@@ -26,7 +26,7 @@ export async function saveItem(pid: string, ids: string[], name: string): Promis
   const p = await getProject(pid), clips = p.clips.filter((c) => ids.includes(c.id));
   if (!clips.length) throw new EditError("Select something on the timeline to save");
   const first = Math.min(...clips.map((c) => c.start)), end = Math.max(...clips.map(clipEnd));
-  const assets = p.assets.filter((a) => clips.some((c) => c.assetId === a.id));
+  const assets = p.assets.filter((a) => allClips(clips).some((c) => c.assetId === a.id));
   if (assets.some((a) => a.status !== "ready")) throw new EditError("Wait until the media has finished preparing");
   const item: Saved = {
     id: uid("s"), name: name.trim().slice(0, 80) || clips[0].name, kind: clips.length > 1 ? "group" : ["motion", "text", "adjust", "captions"].includes(clips[0].kind) ? "element" : "clip",
@@ -43,7 +43,7 @@ export async function saveItem(pid: string, ids: string[], name: string): Promis
   return item;
 }
 
-export async function insertSaved(pid: string, id: string, frame: number, author: Author, runId?: string) {
+export async function insertSaved(pid: string, id: string, frame: number, author: Author, runId?: string, insert = false) {
   const s: Saved = await readFile(at(id, "item.json"), "utf8").then(JSON.parse, () => { throw new EditError("That saved item is gone"); });
   const p: Project = await getProject(pid), k = p.fps / s.fps, size = Math.min(p.width / s.width, p.height / s.height);
   const ops: Op[] = [];
@@ -60,12 +60,17 @@ export async function insertSaved(pid: string, id: string, frame: number, author
     tracks.set(t, t);
   }
   const ids: string[] = [];
-  for (const c of s.clips) {
-    const n = uid("c");
-    ids.push(n);
+  const fit = (c: Clip): Clip => {
     const keyframes = c.keyframes && Object.fromEntries(Object.entries(c.keyframes).map(([prop, ks]) => [prop, ks!.map((x) => ({ ...x, f: Math.round(x.f * k), v: prop === "x" || prop === "y" ? x.v * size : x.v }))]));
-    ops.push({ type: "add", clip: { ...c, id: n, groupId, trackId: tracks.get(c.trackId), start: frame + Math.round(c.start * k), duration: Math.max(1, Math.round(c.duration * k)), x: c.x * size, y: c.y * size, fontSize: c.fontSize && c.fontSize * size, keyframes, compiled: c.code ? compileMotion(c.code) : undefined } });
+    return { ...c, start: Math.round(c.start * k), duration: Math.max(1, Math.round(c.duration * k)), x: c.x * size, y: c.y * size, fontSize: c.fontSize && c.fontSize * size, keyframes, compiled: c.code ? compileMotion(c.code) : undefined, ...(c.nest ? { nest: { ...c.nest, clips: c.nest.clips.map(fit) } } : {}) };
+  };
+  const clips = s.clips.map((c) => ({ ...fit(c), id: uid("c"), groupId, ...(c.link ? { link: groupId } : {}), trackId: tracks.get(c.trackId)! }));
+  // Push what is there aside, the main track first because the others follow it.
+  if (insert) for (const t of [...tracks.values()].sort((a, b) => +(b === mainTrack(p)) - +(a === mainTrack(p)))) {
+    const on = clips.filter((c) => c.trackId === t), from = t === mainTrack(p) ? 0 : Math.min(...on.map((c) => c.start)), to = t === mainTrack(p) ? Math.max(...clips.map(clipEnd)) : Math.max(...on.map(clipEnd));
+    if (have.has(t)) ops.push({ type: "makeRoom", trackId: t, at: frame + from, len: to - from });
   }
+  for (const c of clips) { ids.push(c.id); ops.push({ type: "add", clip: { ...c, start: frame + c.start } }); }
   await commit(pid, ops, `Add “${s.name}”`, author, runId);
   return ids;
 }

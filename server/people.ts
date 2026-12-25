@@ -6,7 +6,7 @@ import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Project } from "../shared/model.ts";
 import { EditError } from "../shared/ops.ts";
-import { type Stretch, missingMasks, personNeeds } from "../shared/person.ts";
+import { type Stretch, allNeeds, missingMasks } from "../shared/person.ts";
 import { calm, mediaPath } from "./media.ts";
 import { PYTHON } from "./python.ts";
 import { ROOT, emit, getProject, patchAsset } from "./store.ts";
@@ -86,7 +86,7 @@ async function make(pid: string, s: Stretch) {
         if (n && Date.now() - at > 400) {
           at = Date.now();
           tell(pid, a.id, { name: a.name, progress: +n[1] });
-          void getProject(pid).then((q) => { if (!personNeeds(q).some((x) => x.asset.id === a.id)) { dropped = true; c.kill(); } }, () => { dropped = true; c.kill(); });
+          void getProject(pid).then((q) => { if (!allNeeds(q).some((x) => x.asset.id === a.id)) { dropped = true; c.kill(); } }, () => { dropped = true; c.kill(); });
         }
       });
       c.stderr.on("data", (d) => (err = (err + d).slice(-2000)));

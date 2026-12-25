@@ -1,6 +1,6 @@
 // Words behind the person. A clip marked `behind` is drawn as usual, then the people in the pictures
 // under it are drawn again on top, cut out with a mask that server/people.ts makes once per stretch of footage.
-import { type Asset, type Clip, type Project, clipEnd, sourceTime, transitionInto } from "./model.ts";
+import { type Asset, type Clip, type Project, clipEnd, inner, sourceTime, transitionInto } from "./model.ts";
 
 /** One stretch of one picture clip whose person comes back in front, right after track `above`. */
 export type PersonLayer = { clip: Clip; above: string; from: number; to: number; mask: string; maskFrom: number };
@@ -31,6 +31,8 @@ export function personNeeds(p: Project): Need[] {
   return out;
 }
 
+/** The same, with what happens inside nested clips. */
+export const allNeeds = (p: Project): Need[] => [...personNeeds(p), ...p.clips.filter((c) => c.nest).flatMap((c) => allNeeds(inner(p, c)))];
 const maskFor = (n: Need) => n.asset.people?.find((s) => s.from <= n.a + 0.02 && s.to >= n.b - 0.02);
 export const personLayers = (p: Project): PersonLayer[] => personNeeds(p).flatMap((n) => {
   if (isCutout(n.asset)) return [{ clip: n.clip, above: n.above, from: n.from, to: n.to, mask: "", maskFrom: 0 }];
@@ -42,7 +44,7 @@ export type Stretch = { asset: Asset; from: number; to: number };
 /** Footage that still needs a mask, with room at both ends so small trims need no new one. */
 export function missingMasks(p: Project, room = 1): Stretch[] {
   const by = new Map<string, { asset: Asset; l: Range[] }>();
-  for (const n of personNeeds(p)) if (!isCutout(n.asset) && n.asset.status === "ready" && !maskFor(n)) {
+  for (const n of allNeeds(p)) if (!isCutout(n.asset) && n.asset.status === "ready" && !maskFor(n)) {
     const x = by.get(n.asset.id) ?? { asset: n.asset, l: [] };
     x.l.push(n.clip.kind === "image" ? [0, 0] : [Math.max(0, n.a - room), Math.min(n.asset.duration, n.b + room)]);
     by.set(n.asset.id, x);

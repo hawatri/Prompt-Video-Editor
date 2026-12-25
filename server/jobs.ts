@@ -2,7 +2,7 @@
 // Each makes a new media file and points the clip at it; the original is never changed.
 import { copyFile, link, rm } from "node:fs/promises";
 import { type Asset, type Clip, sourceTime, uid } from "../shared/model.ts";
-import { type Op, EditError } from "../shared/ops.ts";
+import { type Op, EditError, rampSlices } from "../shared/ops.ts";
 import { exec, finishDerived, importFile, mediaPath } from "./media.ts";
 import { type Author, commit, getProject } from "./store.ts";
 import { shotChanges } from "./reference.ts";
@@ -76,6 +76,42 @@ export async function process(pid: string, clipIds: string[], effect: string, au
     if (effect === "smooth") ops.push({ type: "trim", id: c.id, edge: "end", frame: c.start + c.duration * 2, ripple: true });
   }
   if (ops.length) await commit(pid, ops, info.label, author, runId);
+}
+
+/** Give a clip whose speed was changed a sound that keeps its pitch: one new sound file, already at that speed. */
+export async function keepPitch(pid: string, clipId: string, author: Author, runId?: string): Promise<string[]> {
+  const p = await getProject(pid), picked = p.clips.find((x) => x.id === clipId);
+  if (!picked) throw new EditError("That clip is gone");
+  // The sound may have been detached before.
+  const quiet = picked.kind === "video" && picked.volume === 0 && !picked.keyframes?.volume;
+  const c = quiet && picked.link ? p.clips.find((x) => x.kind === "audio" && x.link === picked.link && x.start < picked.start + picked.duration && x.start + x.duration > picked.start) : picked;
+  const a = p.assets.find((x) => x.id === c?.assetId);
+  if (!c || !a?.hasAudio || (c.kind !== "video" && c.kind !== "audio") || (quiet && c === picked)) throw new EditError("This clip has no sound");
+  const cs = rampSlices(p, c), first = cs[0], last = cs.at(-1)!, frames = last.start + last.duration - first.start, seconds = frames / p.fps;
+  if (cs.every((x) => Math.abs(x.speed - 1) < 0.001)) throw new EditError("This clip plays at normal speed, so its pitch is already right");
+  // Every slice is stretched on its own to exactly its length, so sound and picture meet at each of them.
+  // Neighbours overlap by 20 ms and are blended, or the joins would click.
+  const JOIN = 0.02, id = uid("m"), file = id + ".m4a", n = cs.length;
+  const parts = cs.map((x, i) => {
+    const from = x.srcIn - first.srcIn, long = x.duration / p.fps + (i < n - 1 ? JOIN : 0.05), tempo = x.speed < 0.5 ? `atempo=${Math.sqrt(x.speed).toFixed(6)},atempo=${Math.sqrt(x.speed).toFixed(6)}` : `atempo=${x.speed.toFixed(6)}`;
+    return `[i${i}]atrim=${from.toFixed(5)}:${(from + (long + 0.1) * x.speed).toFixed(5)},asetpts=PTS-STARTPTS,${tempo},apad,atrim=0:${long.toFixed(5)},asetpts=PTS-STARTPTS[s${i}]`;
+  });
+  const joins = cs.slice(1).map((_, i) => `[${i ? "j" + i : "s0"}][s${i + 1}]acrossfade=d=${JOIN}:c1=qsin:c2=qsin[j${i + 1}]`);
+  const graph = [`[0:a:0]aresample=48000,asplit=${n}${cs.map((_, i) => `[i${i}]`).join("")}`, ...parts, ...joins].join(";");
+  await exec("ffmpeg", ["-v", "error", "-y", "-ss", first.srcIn.toFixed(4), "-t", (sourceTime(last, last.start + last.duration, p.fps) - first.srcIn + 1).toFixed(4), "-i", mediaPath(pid, a.file), "-filter_complex", graph, "-map", n > 1 ? `[j${n - 1}]` : "[s0]", "-t", (seconds + 0.05).toFixed(4), "-c:a", "aac", "-b:a", "256k", "-ar", "48000", mediaPath(pid, file)]);
+  const made = await finishDerived(pid, a, id, file, `pitch:${a.id}`, `${a.name.replace(/\.[^.]+$/, "")} (pitch kept)`, false);
+  const now = await getProject(pid), still = cs.every((x) => { const y = now.clips.find((z) => z.id === x.id); return y && y.start === x.start && y.duration === x.duration && y.speed === x.speed && y.srcIn === x.srcIn; });
+  if (!still) throw new EditError("The clip was changed meanwhile. Try again");
+  const clip = { id: uid("c"), kind: "audio" as const, assetId: made.id, name: made.name, start: first.start, duration: frames, volume: first.volume, fadeIn: first.fadeIn, fadeOut: last.fadeOut, ...(first.keyframes?.volume ? { keyframes: { volume: first.keyframes.volume } } : {}) };
+  const ops: Op[] = [];
+  if (c.kind === "audio") ops.push({ type: "delete", ids: cs.map((x) => x.id) }, { type: "add", clip: { ...clip, trackId: c.trackId } });
+  else {
+    const free = now.tracks.find((x) => x.kind === "audio" && x.sync && !x.locked && !now.clips.some((y) => y.trackId === x.id && y.start < first.start + frames && y.start + y.duration > first.start))?.id, track = free ?? "A" + (1 + Math.max(0, ...now.tracks.filter((x) => /^A\d+$/.test(x.id)).map((x) => +x.id.slice(1))));
+    if (!free) ops.push({ type: "addTrack", kind: "audio", id: track });
+    for (const x of cs) { const { volume: _v, ...keyframes } = x.keyframes ?? {}; ops.push({ type: "update", id: x.id, patch: { volume: 0, keyframes } }); }
+    ops.push({ type: "add", clip: { ...clip, trackId: track } });
+  }
+  return (await commit(pid, ops, "Keep the pitch", author, runId)).ids;
 }
 
 /** Hold the frame at `frame` for `seconds`, pushing the rest of the timeline along. */

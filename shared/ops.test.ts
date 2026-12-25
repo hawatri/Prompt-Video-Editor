@@ -5,8 +5,9 @@ import { cssEffects, lookFilter } from "./looks.ts";
 import { duck, soundOffset } from "./auto.ts";
 import { fromSrt, toSrt } from "./interchange.ts";
 import { captionLines, timelineWords } from "./captions.ts";
-import { type Project, clipEnd, newProject, sourceTime, valueAt } from "./model.ts";
-import { type Op, applyOps } from "./ops.ts";
+import { type Project, clipEnd, edges, inner, nestLength, newProject, sourceTime, valueAt } from "./model.ts";
+import { flat } from "./nest.ts";
+import { type Op, applyOps, drift, mates } from "./ops.ts";
 
 const base = (): Project => {
   const p = newProject("p", "test");
@@ -270,4 +271,93 @@ test("cameras are lined up by their sound", () => {
   const a = scene.slice(0, 5000), b = scene.slice(730, 5600).map((v) => v * 0.5 + rnd() * 6);
   assert.ok(Math.abs(soundOffset(a, b)! + 7.3) < 0.021);
   assert.equal(soundOffset(a, Uint8Array.from({ length: 4000 }, () => rnd() * 60)), null);
+});
+
+test("slide moves a clip between its neighbours and nothing else", () => {
+  const p = run(base(), { type: "slide", id: "b", delta: 20 });
+  assert.deepEqual(["a", "b", "c"].map((id) => [get(p, id).start, get(p, id).duration]), [[0, 110], [110, 90], [200, 70]]);
+  assert.ok(Math.abs(get(p, "c").srcIn - (10 + 20 / 30)) < 1e-6);
+  assert.equal(get(p, "b").srcIn, 5);
+  noOverlap(run(base(), { type: "slide", id: "b", delta: 5000 }));
+  noOverlap(run(base(), { type: "slide", id: "b", delta: -5000 }));
+  assert.throws(() => run(base(), { type: "slide", id: "a", delta: 5 }));
+  const s = run(base(), { type: "detachAudio", id: "b" }, { type: "slide", id: "b", delta: 20 });
+  assert.equal(s.clips.find((c) => c.kind === "audio" && c.link)!.start, 110, "linked sound comes along");
+});
+
+test("replace keeps place, length and keyframes", () => {
+  const p0 = base();
+  p0.assets.push({ id: "n", name: "new.mp4", kind: "video", file: "n.mp4", duration: 9, hasAudio: false, status: "ready" });
+  const p = run(p0, { type: "update", id: "b", patch: { scale: 1.4, keyframes: { opacity: [{ f: 0, v: 0 }, { f: 9, v: 1 }] } } }, { type: "replace", id: "b", assetId: "n", srcIn: 2 }), b = get(p, "b");
+  assert.deepEqual([b.assetId, b.start, b.duration, b.srcIn, b.scale, b.keyframes!.opacity!.length], ["n", 90, 90, 2, 1.4, 2]);
+  const r = run(p0, { type: "ramp", id: "b", points: [{ at: 0, speed: 1 }, { at: 1, speed: 2 }], ripple: true }, { type: "replace", id: "b", assetId: "n" });
+  assert.ok(r.clips.filter((c) => c.ramp).every((c) => c.assetId === "n"));
+  assert.throws(() => run(p0, { type: "replace", id: "b", assetId: "m" }));
+});
+
+test("detached sound stays linked, shows its drift, and follows speed and ramps", () => {
+  const p = run(base(), { type: "detachAudio", id: "b" }), a = p.clips.find((c) => c.kind === "audio" && c.link)!;
+  assert.equal(drift(p, a), 0);
+  assert.deepEqual(new Set(mates(p, ["b"])), new Set(["b", a.id]));
+  const off = run(p, { type: "move", ids: [a.id], delta: 7 });
+  assert.equal(drift(off, get(off, a.id)), -7);
+  assert.equal(drift(run(off, { type: "move", ids: [a.id], delta: -7 }), a), 0);
+  const cut = run(p, { type: "split", ids: ["b"], frame: 120 });
+  assert.deepEqual(mates(cut, ["b"]), ["b"], "sound shared by two pictures stays put");
+  const fast = run(p, { type: "speed", id: "b", speed: 2, ripple: true }), fa = get(fast, a.id);
+  assert.deepEqual([fa.start, fa.duration, fa.speed, get(fast, "c").start], [90, 45, 2, 135]);
+  // a ramp in the middle of a long shared sound
+  const q = run(p, { type: "split", ids: ["b"], frame: 120 }), right = q.clips.find((c) => c.start === 120 && c.trackId === "V1")!;
+  const r = run(q, { type: "ramp", id: right.id, points: [{ at: 0, speed: 1 }, { at: 1, speed: 3 }], ripple: true }), v = r.clips.filter((c) => c.kind === "video" && c.ramp), s = r.clips.filter((c) => c.kind === "audio" && c.ramp);
+  assert.deepEqual(s.map((c) => [c.start, c.duration, +c.srcIn.toFixed(4), +c.speed.toFixed(4)]), v.map((c) => [c.start, c.duration, +c.srcIn.toFixed(4), +c.speed.toFixed(4)]));
+  noOverlap(r);
+  const back = run(r, { type: "ramp", id: v[2].id, points: [], ripple: true });
+  assert.equal(back.clips.filter((c) => c.ramp).length, 0);
+  assert.equal(back.clips.filter((c) => c.kind === "audio" && c.link).reduce((n, c) => n + c.duration, 0), 90);
+  noOverlap(back);
+});
+
+test("nest, trim, split, edit inside and take apart again", () => {
+  const p = run(base(), { type: "nest", ids: ["b", "c", "t"], name: "Scene" }), n = p.clips.find((c) => c.kind === "nest")!;
+  assert.deepEqual([n.trackId, n.start, n.duration, nestLength(n), p.clips.length], ["V1", 90, 180, 180, 3]);
+  assert.deepEqual(timelineWords(p).map((w) => [w.t, Math.round(w.from)]), timelineWords(base()).map((w) => [w.t, Math.round(w.from)]), "words are heard at the same moments");
+  const cut = run(p, { type: "split", ids: [n.id], frame: 150 }), r = cut.clips.find((c) => c.start === 150)!;
+  assert.deepEqual([r.kind, r.srcIn, r.duration], ["nest", 2, 120]);
+  assert.deepEqual(timelineWords(cut).map((w) => w.t), timelineWords(p).map((w) => w.t));
+  const trimmed = run(p, { type: "trim", id: n.id, edge: "start", frame: 120, ripple: false });
+  assert.equal(get(trimmed, n.id).srcIn, 1);
+  assert.equal(get(run(trimmed, { type: "trim", id: n.id, edge: "end", frame: 999, ripple: false }), n.id).duration, 150, "never longer than what is inside");
+  const grown = run(p, { type: "inside", id: n.id, ops: [{ type: "trim", id: "b", edge: "end", frame: 120, ripple: true }] });
+  assert.equal(get(grown, n.id).duration, 210);
+  const less = run(p, { type: "inside", id: n.id, ops: [{ type: "delete", ids: ["c"], ripple: true }] });
+  assert.equal(get(less, n.id).duration, 90);
+  assert.throws(() => run(p, { type: "inside", id: n.id, ops: [{ type: "delete", ids: ["b", "c", "t"] }] }));
+  const back = run(p, { type: "unnest", id: n.id });
+  assert.deepEqual(back.clips.map((c) => [c.id, c.trackId, c.start, c.duration, c.srcIn]), base().clips.map((c) => [c.id, c.trackId, c.start, c.duration, c.srcIn]));
+  const part = run(cut, { type: "unnest", id: r.id });
+  assert.equal(part.clips.filter((c) => c.trackId === "V1" && c.kind === "video").reduce((s, c) => s + c.duration, 0), 90 + 120);
+  noOverlap(part);
+  const twice = run(p, { type: "nest", ids: ["a", n.id] }), deep = flat(twice);
+  assert.deepEqual(deep.clips.filter((c) => c.kind === "video").map((c) => [c.start, c.duration, c.srcIn]), base().clips.filter((c) => c.kind === "video").map((c) => [c.start, c.duration, c.srcIn]));
+  assert.equal(inner(p, get(p, n.id)).clips.length, 3);
+  assert.equal(run(p, { type: "project", patch: { fps: 60 } }).clips.find((c) => c.nest)!.nest!.clips.find((c) => c.id === "c")!.start, 180);
+  assert.ok(!run(p, { type: "deleteAsset", id: "v" }).clips.some((c) => c.kind === "video" || c.nest?.clips.some((x) => x.assetId === "v")));
+});
+
+test("transitions at free ends stop when something touches", () => {
+  const p = run(base(), { type: "update", id: "c", patch: { out: "wipe", outFrames: 12 } }, { type: "update", id: "a", patch: { transition: "slide", transitionFrames: 10, alone: true } });
+  assert.deepEqual([edges(p, get(p, "c")), edges(p, get(p, "a"))], [{ enter: 0, exit: 12 }, { enter: 10, exit: 0 }]);
+  const q = run(p, { type: "update", id: "b", patch: { out: "wipe", outFrames: 12 } });
+  assert.equal(edges(q, get(q, "b")).exit, 0);
+});
+
+test("room is made without losing anything, and tracks can go but not the main one", () => {
+  const p = run(base(), { type: "makeRoom", trackId: "V1", at: 45, len: 30 });
+  assert.equal(p.clips.filter((c) => c.trackId === "V1").reduce((n, c) => n + c.duration, 0), 270);
+  assert.ok(!p.clips.some((c) => c.trackId === "V1" && c.start < 75 && clipEnd(c) > 45));
+  assert.ok(!run(base(), { type: "deleteTrack", id: "V3" }).clips.some((c) => c.id === "t"));
+  assert.throws(() => run(base(), { type: "deleteTrack", id: "V1" }));
+  const quick = applyOps(p, [{ type: "move", ids: ["t"], delta: 5 }], true).project;
+  assert.equal(quick.assets[0], p.assets[0]);
+  assert.notEqual(quick.clips[0], p.clips[0]);
 });

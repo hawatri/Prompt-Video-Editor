@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { type Asset, type Project, projectDuration, uid } from "../shared/model.ts";
+import { type Asset, type Project, projectDuration, uid, type Clip } from "../shared/model.ts";
 import { type Op, EditError } from "../shared/ops.ts";
 import { codexImage, engines } from "./engines.ts";
 import { exec, importFile, mediaPath } from "./media.ts";
@@ -96,7 +96,8 @@ export type StillFormat = keyof typeof STILLS;
 
 /** The clean picture of the video at a moment: no captions, titles or graphics on it. */
 async function cleanFrame(video: Project, seconds: number): Promise<Buffer> {
-  const clips = video.clips.filter((c) => !["captions", "text", "motion"].includes(c.kind));
+  const bare = (cs: Clip[]): Clip[] => cs.filter((c) => !["captions", "text", "motion"].includes(c.kind)).map((c) => (c.nest ? { ...c, nest: { ...c.nest, clips: bare(c.nest.clips) } } : c));
+  const clips = bare(video.clips);
   if (!clips.length) throw new EditError("The video has no picture yet");
   return renderFrame({ ...video, clips }, Math.min(projectDuration(video) - 1, Math.round(seconds * video.fps)), 99999, "png");
 }

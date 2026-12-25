@@ -24,6 +24,12 @@ export function stepFor(p: Project, op: Op): Step {
     case "move": return { target: { kind: "clip", id: op.ids[0] }, label: "Moving" };
     case "insertMove": return { target: { kind: "clip", id: op.ids[0] }, label: "Reordering" };
     case "ramp": return { target: { kind: "clip", id: op.id }, label: "Ramping the speed" };
+    case "slide": return { target: { kind: "clip", id: op.id }, label: "Sliding" };
+    case "replace": return { target: { kind: "clip", id: op.id }, label: "Swapping footage" };
+    case "link": return { target: { kind: "clip", id: op.ids[0] }, label: op.on ? "Linking sound" : "Unlinking sound" };
+    case "makeRoom": return { target: { kind: "frame", frame: op.at, track: op.trackId }, label: "Making room" };
+    case "nest": return { target: { kind: "clip", id: op.ids[0] }, label: "Nesting" };
+    case "unnest": case "inside": return { target: { kind: "clip", id: op.id }, label: op.type === "inside" ? "Editing inside" : "Unnesting" };
     case "multicam": return { target: { kind: "clip", id: op.id }, label: "Lining up cameras" };
     case "angle": return { target: { kind: "clip", id: op.id, frame: op.frame }, label: "Switching camera" };
     case "delete": return { target: { kind: "clip", id: op.ids[0] }, label: "Removing" };

@@ -193,10 +193,17 @@ The agents and you work on the same timeline, and every edit can be undone.
 - **Volume and fades on the clip.** Drag the line up or down, double-click it to add points, and pull the round handles for fades.
 - **Keyframes.** Drag the diamonds on a selected clip, or open the curve editor with <kbd>Shift</kbd>+<kbd>C</kbd>.
 - **Trim before adding.** The scissors next to a file in Media let you play it and mark the part to use.
-- **Transitions.** Drag one from Effects onto a cut, then pull its edge to make it longer.
+- **Transitions.** Drag one from Effects onto a cut, or onto the free start or end of a clip, then pull its edge to make it longer.
 - **Trimming** shows the last frame before the cut and the first one after it. <kbd>Esc</kbd> cancels any drag, and the timeline scrolls when you reach its edge.
 - **Tracks.** Drag the bottom edge of a track's name to resize it. Several selected clips can move to another track together.
-- **Speed ramps.** In the Inspector, under Time.
+- **Speed ramps.** In the Inspector, under Time. **Keep the pitch** makes voices sound normal at the new speed.
+- **Nested clips.** <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>G</kbd> folds several clips into one that moves, scales and fades as a whole. Double-click it to edit what is inside.
+- **Replace footage.** Select a clip and press the swap button next to a file in Media, or hold <kbd>Alt</kbd> while dropping a file on it. Length, effects and keyframes stay.
+- **Slide.** With the slide tool (<kbd>U</kbd>), drag a clip and its neighbours give and take.
+- **Linked sound.** Detached sound stays with its picture. If it slips, a red badge says by how many frames; click it to fix.
+- **Copy keyframes.** Shift-click several diamonds, then copy and paste them onto other clips.
+- **Long videos.** The strip under the timeline shows the whole video; drag in it to get around. On a touch screen, pinch to zoom.
+- **Track order.** Right-click a track name to move, rename or delete it.
 - **Multicam.** Select clips from different cameras and choose Camera, Make multicam. They are lined up by their sound; press <kbd>1</kbd> to <kbd>9</kbd> to cut between them.
 
 ### Colour
