@@ -205,3 +205,14 @@ test("a dub is recognised, checked against the edit, and removed cleanly", () =>
   const q = run(p, ...undub(p));
   assert.deepEqual([q.clips.length, q.assets.length, q.clips.find((c) => c.id === "a")!.volume, dubState(q)], [2, 1, 1, null]);
 });
+
+test("a fixed number of words per line never leaves one word alone at the end", () => {
+  for (const [count, per] of [[7, 3], [10, 3], [13, 4]]) {
+    const p = newProject("p", "t"), src = Array.from({ length: count }, (_, i) => ({ t: `w${i}`, s: i, e: i + 0.9 }));
+    p.assets.push({ id: "v", name: "v", kind: "video", file: "v.mp4", duration: 30, hasAudio: true, status: "ready", transcript: { language: "en", words: src } });
+    const q = applyOps(p, [{ type: "add", clip: { kind: "video", assetId: "v", start: 0, duration: 900 } }, { type: "translate", assetId: "v", lang: "de", segs: [{ from: 0, to: count, t: Array.from({ length: count }, (_, i) => `Wort${i}`).join(" ") }] },
+      { type: "add", clip: { id: "cap", kind: "captions", start: 0, duration: 900, lang: "de", wordsPerLine: per } }]).project;
+    const sizes = translatedLines(q, q.clips.find((c) => c.id === "cap")!, "de").map((l) => l.words.length);
+    assert.ok(Math.min(...sizes) > 1 && Math.max(...sizes) <= per && sizes.reduce((a, b) => a + b) === count, sizes.join());
+  }
+});

@@ -136,7 +136,7 @@ export function translatedLines(p: Project, cap: Clip, lang: string): CaptionLin
     let at = 0;
     const words = toks.map((t, i): CaptionWord => { const a = when(at / total); at += w[i]; return { t, from: a.f, to: when(at / total).f, assetId: u.assetId, index: a.index }; });
     const most = Math.max(1, Math.floor(secs / 0.8)), n = single ? toks.length : cap.wordsPerLine ? Math.ceil(toks.length / cap.wordsPerLine) : Math.min(toks.length, most, Math.ceil(total / room));
-    const starts = single ? toks.map((_, i) => i) : cap.wordsPerLine ? Array.from({ length: n }, (_, i) => i * cap.wordsPerLine!) : shareOut(toks, n);
+    const starts = single ? toks.map((_, i) => i) : cap.wordsPerLine ? Array.from({ length: n }, (_, i) => Math.round((i * toks.length) / n)) /* evenly, so no word is left alone at the end */ : shareOut(toks, n);
     starts.forEach((s, i) => { const mine = words.slice(s, starts[i + 1]); lines.push({ from: mine[0].from, to: mine.at(-1)!.to, words: mine, need: single ? 0 : (weight(joinText(mine.map((x) => x.t))) / READ) * p.fps }); });
   }
   lines.sort((a, b) => a.from - b.from);
