@@ -42,7 +42,7 @@ type State = {
   source: string | null; marks: Record<string, [number, number]>; // the file being looked at, and the part marked in each, in seconds
   menu: { x: number; y: number; clip: string | null; track?: string } | null;
   compose: string; // a request put into the agent box for the person to send
-  welcome: boolean; dialog: "palette" | "keys" | "storage" | "settings" | "templates" | "check" | null;
+  welcome: boolean; dialog: "palette" | "keys" | "storage" | "settings" | "templates" | "check" | "shorts" | "openings" | null;
   templates: Template[]; // editing styles that can be picked or mentioned
   out: Partial<Record<Pane, boolean>>; // panes that are in windows of their own
   config: Config | null;

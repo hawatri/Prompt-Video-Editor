@@ -67,11 +67,11 @@ function coverOf(p: Project): string | null {
 }
 /** Videos, or with `stills` the thumbnails that belong to them. */
 export async function listProjects(stills = false) {
-  const out: { id: string; name: string; updatedAt: number; of?: string; width: number; height: number; seconds: number; cover: string | null }[] = [];
+  const out: { id: string; name: string; updatedAt: number; of?: string; from?: Project["from"]; width: number; height: number; seconds: number; cover: string | null }[] = [];
   for (const f of await readdir(PROJECTS).catch(() => [] as string[])) {
     const id = idOf(f) ?? f;
     const p = open.get(id)?.project ?? (await readFile(path.join(PROJECTS, f, "project.json"), "utf8").then(JSON.parse, () => null));
-    if (p && !!p.still === stills) out.push({ id: p.id, name: p.name, updatedAt: p.updatedAt, of: p.still?.of, width: p.width, height: p.height, seconds: p.clips?.length ? projectDuration(p) / p.fps : 0, cover: coverOf(p) });
+    if (p && !!p.still === stills) out.push({ id: p.id, name: p.name, updatedAt: p.updatedAt, of: p.still?.of, from: p.from, width: p.width, height: p.height, seconds: p.clips?.length ? projectDuration(p) / p.fps : 0, cover: p.from && p.clips?.length ? `/api/projects/${p.id}/cover?v=${p.updatedAt}` : coverOf(p) });
   }
   return out.sort((a, b) => b.updatedAt - a.updatedAt);
 }
@@ -174,6 +174,17 @@ export async function patchAsset(id: string, asset: Partial<Asset> & { id: strin
   o.project = { ...o.project, assets };
   for (const e of [...o.undo, ...o.redo])
     if (e.before.assets.some((a) => a.id === asset.id)) e.before = { ...e.before, assets: e.before.assets.map((a) => (a.id === asset.id ? { ...a, ...asset } : a)) };
+  void save(id, o);
+  emit(id, await snapshot(id));
+}
+
+/** How far a short or another opening has got. A background fact as well, so undo leaves it alone. */
+export async function patchFrom(id: string, patch: Partial<NonNullable<Project["from"]>>) {
+  const o = await get(id);
+  if (!o.project.from) return;
+  const from = { ...o.project.from, ...patch };
+  o.project = { ...o.project, from };
+  for (const e of [...o.undo, ...o.redo]) e.before = { ...e.before, from };
   void save(id, o);
   emit(id, await snapshot(id));
 }

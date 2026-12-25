@@ -2,6 +2,7 @@
 // positions inside source media (srcIn) are in seconds, so a clip's content can
 // be slipped by single milliseconds independently of the frame grid.
 
+import type { From } from "./shorts.ts";
 export type Word = { t: string; s: number; e: number; b?: boolean }; // b: starts a new caption (from a subtitle file)
 
 /** What a reference is for, when there are several. */
@@ -157,6 +158,7 @@ export type Project = {
   outPoint?: number | null;
   templates?: string[]; // editing styles chosen for this project, see server/templates.ts
   still?: { of?: string }; // a thumbnail: one frame, made for the project `of`
+  from?: From; // a short or another opening, made from the project named here; see shorts.ts
   updatedAt: number;
 };
 

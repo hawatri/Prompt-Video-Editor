@@ -51,7 +51,7 @@ export async function clean(pid: string) {
 }
 /** A second project with the same edit, to try another direction. Originals are linked, so it takes little room. */
 export async function duplicateProject(pid: string) {
-  const { id: _id, name, updatedAt: _u, still: _s, ...rest } = await getProject(pid);
+  const { id: _id, name, updatedAt: _u, still: _s, from: _f, ...rest } = await getProject(pid);
   if (rest.assets.some((a) => a.status === "processing")) throw new EditError("Some media is still being prepared. Try again in a moment.");
   const p = await createProject(`${name} copy`.slice(0, 80), structuredClone(rest));
   try {

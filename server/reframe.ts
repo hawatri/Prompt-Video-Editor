@@ -14,7 +14,7 @@ const LOOKS = 4; // a second
 const known = new Map<string, Promise<{ seen: Seen[]; cuts: number[] }>>();
 
 /** People and shot changes between two source times. Kept while the editor runs: framing is often tried again. */
-function watch(pid: string, a: Asset, from: number, to: number) {
+export function watch(pid: string, a: Asset, from: number, to: number) {
   const key = [pid, a.id, a.file, from.toFixed(1), to.toFixed(1)].join(" ");
   let job = known.get(key);
   if (!job) {
