@@ -2,11 +2,16 @@
 // positions inside source media (srcIn) are in seconds, so a clip's content can
 // be slipped by single milliseconds independently of the frame grid.
 
-export type Word = { t: string; s: number; e: number; b?: boolean }; // b: starts a new caption (from a subtitle file)
+export type Word = { t: string; s: number; e: number; b?: boolean; who?: number }; // b: starts a new caption (from a subtitle file); who: place in the asset's speakers
 
 /** What a reference is for, when there are several. */
 export const AIMS = { pace: "Pacing and cuts", look: "Colour and look", text: "Captions and titles", graphics: "Graphics", movement: "Transitions and movement", sound: "Music and sound" } as const;
 export type Aim = keyof typeof AIMS;
+
+export type Speaker = { name: string; color?: string };
+export const SPEAKER_COLORS = ["#ffd23f", "#6fd3ff", "#ff9ccf", "#a6e86b", "#c4a1ff", "#ffa566"];
+export const speakerName = (a: Asset | undefined, who: number) => a?.speakers?.[who]?.name || `Speaker ${who + 1}`;
+export const speakerColor = (a: Asset | undefined, who: number) => a?.speakers?.[who]?.color ?? SPEAKER_COLORS[who % SPEAKER_COLORS.length];
 
 export type Asset = {
   id: string;
@@ -23,6 +28,7 @@ export type Asset = {
   status: "processing" | "ready" | "error";
   error?: string;
   transcript?: { language: string; words: Word[] };
+  speakers?: Speaker[]; // the people heard in it; missing = nobody looked
   transcriptStatus?: "queued" | "running" | "done" | "error";
   beats?: number[]; // seconds
   bpm?: number;
@@ -138,6 +144,7 @@ export type Clip = {
   animation?: string;
   wordsPerLine?: number;
   uppercase?: boolean;
+  speakerColors?: boolean; // captions: each speaker's words in their own colour
   // motion graphic: a Remotion component written by an agent
   code?: string;
   compiled?: string;

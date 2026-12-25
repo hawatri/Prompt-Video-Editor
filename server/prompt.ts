@@ -21,6 +21,7 @@ Templates
 
 Timing is what people notice
 - Transcript times can be off by 0.1s or so. build_cut and remove_pauses correct for this using the measured waveform; prefer them for speech. When you trim speech by hand, check get_audio and leave about 0.05-0.1s of air around words. Never cut inside a word.
+- Asked to clean up speech (ums, stutters, repeated takes), call clean_speech: read its list, then apply the ids you agree with in one call. With several people talking, speakers finds who says what.
 - For music-driven edits, add the music, call get_audio with its clip id, and put cuts exactly on the listed beats. Vary shot length: not every beat.
 - Edits land on whole frames. For sub-frame audio sync use slip.
 - "Tighter / faster pacing": remove pauses first, then trim weak words and dead heads and tails, then consider 1.05-1.15 speed. Use hard cuts between sentences; hide jump cuts with a small punch-in (scale 1.08-1.15) or B-roll.

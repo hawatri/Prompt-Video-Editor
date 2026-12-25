@@ -61,6 +61,8 @@ const toolLabel = (name: string, input: any): string => {
     case "check_edit": return "Checking the edit for mistakes";
     case "follow_person": return "Keeping the person in frame";
     case "build_cut": return input.segments ? `Cutting ${input.segments.length} segments` : "Planning the cut";
+    case "clean_speech": return input.apply?.length ? "Cleaning up speech" : "Looking for fillers and repeats";
+    case "speakers": return ({ rename: "Naming a speaker", assign: "Correcting who speaks", cameras: "Switching to who speaks" } as Record<string, string>)[input.action] ?? "Finding who is speaking";
     case "remove_pauses": return "Removing pauses";
     case "edit_timeline": return input.summary ?? "Editing";
     case "add_motion_graphic": return input.summary ?? "Building a graphic";

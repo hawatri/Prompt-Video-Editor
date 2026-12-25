@@ -15,6 +15,8 @@ import { exportPrefs, publicSettings, saveSettings, settings } from "./settings.
 import { cutPeople, getPersonModel, peopleState, personReady, retryPeople } from "./people.ts";
 import { reframe } from "./reframe.ts";
 import { reviewProject } from "./review.ts";
+import { cleanup } from "./cleanup.ts";
+import { findSpeakers } from "./speakers.ts";
 import { addStock, searchStock } from "./stock.ts";
 import { templates, templatesFolder } from "./templates.ts";
 import { family, listRuns, onFinished, runForToken, startRun, stopAll, stopRun } from "./agents.ts";
@@ -116,6 +118,8 @@ app.post("/api/projects/:id/process", h((req) => processMedia(req.params.id, req
 app.post("/api/projects/:id/freeze", h((req) => freeze(req.params.id, String(req.body.clip), Number(req.body.frame), 1.5, "you")));
 app.post("/api/projects/:id/reframe", h((req) => reframe(req.params.id, (req.body.clips ?? []).map(String), "you")));
 app.get("/api/projects/:id/review", h(async (req) => reviewProject(await getProject(req.params.id))));
+app.get("/api/projects/:id/cleanup", h(async (req) => cleanup(await getProject(req.params.id))));
+app.post("/api/projects/:id/speakers", h((req) => findSpeakers(req.params.id, Array.isArray(req.body.assets) ? req.body.assets.map(String) : undefined, Number(req.body.count) || 0, "you")));
 app.post("/api/projects/:id/scenes", h(async (req) => ({ cuts: await splitScenes(req.params.id, String(req.body.clip), "you") })));
 app.get("/api/projects/:id/frame/:frame", (req, res, next) => {
   const jpg = req.query.format === "jpg", small = Math.min(1280, Number(req.query.w) || 0);

@@ -1,7 +1,7 @@
 import { flat } from "./nest.ts";
-import { type Clip, type Project, clipEnd, isMedia } from "./model.ts";
+import { type Clip, type Project, clipEnd, isMedia, speakerColor } from "./model.ts";
 
-export type CaptionWord = { t: string; from: number; to: number; assetId: string; index: number; b?: boolean };
+export type CaptionWord = { t: string; from: number; to: number; assetId: string; index: number; b?: boolean; who?: number; color?: string };
 export type CaptionLine = { from: number; to: number; words: CaptionWord[] };
 
 /** Every spoken word that survives the current cut, in timeline frames.
@@ -22,7 +22,7 @@ export function timelineWords(whole: Project): CaptionWord[] {
       const mid = (w.s + w.e) / 2;
       if (mid < c.srcIn || mid >= srcOut || !w.t.trim()) continue;
       const at = (s: number) => c.start + ((s - c.srcIn) / c.speed) * p.fps;
-      out.push({ t: w.t.trim(), from: Math.max(c.start, at(w.s)), to: Math.min(clipEnd(c), at(w.e)), assetId: c.assetId!, index, ...(w.b ? { b: true } : {}) });
+      out.push({ t: w.t.trim(), from: Math.max(c.start, at(w.s)), to: Math.min(clipEnd(c), at(w.e)), assetId: c.assetId!, index, ...(w.b ? { b: true } : {}), ...(w.who !== undefined ? { who: w.who } : {}) });
     }
   }
   return out.sort((a, b) => a.from - b.from);
@@ -36,9 +36,11 @@ export function captionLines(p: Project, cap: Clip): CaptionLine[] {
     if (cur.length) lines.push({ from: cur[0].from, to: cur[cur.length - 1].to, words: cur });
     cur = [];
   };
-  for (const w of timelineWords(p)) {
+  for (const { who, ...said } of timelineWords(p)) {
+    // Who speaks only matters to captions that show it; the others stay exactly as they were.
+    const w: CaptionWord = cap.speakerColors && who !== undefined ? { ...said, who, color: speakerColor(p.assets.find((a) => a.id === said.assetId), who) } : said;
     const last = cur[cur.length - 1];
-    if (last && (w.b || cur.length >= per || w.from - last.to > p.fps * 0.6 || /[.!?।]$/.test(last.t))) flush();
+    if (last && (w.b || last.who !== w.who || cur.length >= per || w.from - last.to > p.fps * 0.6 || /[.!?।]$/.test(last.t))) flush();
     cur.push(w);
   }
   flush();

@@ -59,7 +59,7 @@ export const Captions = ({ clip: c, project }: { clip: Clip; project: Project })
         ...(kind === "box" ? { background: "rgba(12,12,14,.86)", padding: `${size * 0.22}px ${size * 0.45}px`, borderRadius: size * 0.22 } : {}),
       }}>
         {line.words.map((w, i) => (
-          <span key={i} style={{ color: (kind === "highlight" || kind === "box") && i === active ? accent : undefined }}>{(c.uppercase ? w.t.toUpperCase() : w.t) + (i < line.words.length - 1 ? " " : "")}</span>
+          <span key={i} style={{ color: (kind === "highlight" || kind === "box") && i === active ? (w.color ? c.color ?? "#fff" : accent) : w.color }}>{(c.uppercase ? w.t.toUpperCase() : w.t) + (i < line.words.length - 1 ? " " : "")}</span>
         ))}
       </div>
     </AbsoluteFill>

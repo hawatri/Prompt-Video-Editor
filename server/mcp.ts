@@ -21,6 +21,7 @@ import { ELEMENTS } from "../shared/elements.ts";
 import { PROCESSES, freeze, process as processMedia, splitScenes } from "./jobs.ts";
 import { insertSaved, listSaved } from "./library.ts";
 import { addSound, searchSounds } from "./sfx.ts";
+import { nameOf, speechTools } from "./speech-tools.ts";
 import { reframe } from "./reframe.ts";
 import { reviewProject } from "./review.ts";
 import { reviewText } from "../shared/review.ts";
@@ -111,7 +112,7 @@ const look = {
   text: z.string().optional(), color: z.string().optional(), accent: z.string().optional().describe("highlight or box colour"),
   font: z.enum(FONTS).optional().describe("Poppins also covers Hindi/Devanagari"), font_size: z.number().optional().describe("px at project resolution"),
   text_style: z.enum([...new Set([...TEXT_STYLES, ...CAPTION_STYLES])] as [string, ...string[]]).optional().describe(`text: ${TEXT_STYLES.join(", ")}. captions: ${CAPTION_STYLES.join(", ")}`),
-  animation: z.enum(TEXT_ANIMATIONS).optional(), words_per_line: z.number().int().min(1).max(12).optional(), uppercase: z.boolean().optional(),
+  animation: z.enum(TEXT_ANIMATIONS).optional(), words_per_line: z.number().int().min(1).max(12).optional(), speaker_colors: z.boolean().optional().describe("captions: each speaker's words in their own colour, once `speakers` found them"), uppercase: z.boolean().optional(),
 };
 type Look = { [K in keyof typeof look]?: z.infer<(typeof look)[K]> };
 const toPatch = (l: Look, fps: number): Partial<Clip> => {
@@ -124,7 +125,7 @@ const toPatch = (l: Look, fps: number): Partial<Clip> => {
     behind: l.behind_person, outline: l.outline, outlineColor: l.outline_color, blend: l.blend, flipX: l.flip_x, flipY: l.flip_y, disabled: l.disabled, crop: l.crop, mask: (l.mask === null ? undefined : l.mask) as Clip["mask"], chroma: (l.chroma === null ? undefined : l.chroma) as Clip["chroma"],
     temperature: l.temperature, tint: l.tint, hue: l.hue, vignette: l.vignette, grain: l.grain, sharpen: l.sharpen, lift: l.lift as Clip["lift"], gamma: l.gamma as Clip["gamma"], gain: l.gain as Clip["gain"],
     look: l.look, lookStrength: l.look_strength, brightness: l.brightness, contrast: l.contrast, saturation: l.saturation, blur: l.blur,
-    wordsPerLine: l.words_per_line, uppercase: l.uppercase,
+    wordsPerLine: l.words_per_line, speakerColors: l.speaker_colors, uppercase: l.uppercase,
   };
   const clean: Partial<Clip> = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
   if (l.mask === null) clean.mask = undefined;
@@ -314,7 +315,7 @@ export async function createTools(run: Run) {
     inputSchema: { media: z.string().optional(), from: sec.optional(), to: sec.optional() }, ...ro },
     guard(async ({ media, from = 0, to = Infinity }) => {
       const p = await getProject(pid);
-      let words: { t: string; s: number; e: number; i?: number }[];
+      let words: { t: string; s: number; e: number; i?: number; by?: string }[];
       if (media) {
         let a = asset(p, media);
         for (let i = 0; i < 160 && run.status === "running" && (a.transcriptStatus === "queued" || a.transcriptStatus === "running"); i++) {
@@ -324,16 +325,19 @@ export async function createTools(run: Run) {
         }
         point([from, Math.min(to, a.duration - 0.1)].map((t) => ({ target: { kind: "source", media: a.id, t }, label: "Reading the transcript" })));
         if (!a.transcript) return text(`No transcript yet (status: ${a.transcriptStatus ?? "never started"}). Call transcribe to make one or wait for it.`);
-        words = a.transcript.words.map((w, i) => ({ ...w, i }));
-      } else words = timelineWords(p).map((w) => ({ t: w.t, s: w.from / p.fps, e: w.to / p.fps }));
+        words = a.transcript.words.map((w, i) => ({ ...w, i, by: nameOf(p, a.id, w.who) }));
+      } else words = timelineWords(p).map((w) => ({ t: w.t, s: w.from / p.fps, e: w.to / p.fps, by: nameOf(p, w.assetId, w.who) }));
       const lines: string[] = [];
-      let line = "", prev = -1, count = 0;
+      let line = "", prev = -1, count = 0, by = "";
+      const many = new Set(words.map((w) => w.by)).size > 1; // names only help when there is more than one
       for (const w of words.filter((w) => w.e >= from && w.s <= to)) {
         const gap = prev >= 0 ? w.s - prev : 0;
-        if (gap > 0.3 || count >= 8) {
+        if (gap > 0.3 || count >= 8 || (many && line && w.by !== by)) {
           lines.push(line + (gap > 0.3 ? `  (pause ${n(gap, 2)}s)` : ""));
           line = ""; count = 0;
         }
+        if (many && w.by && w.by !== by) line = `${w.by}:`;
+        if (many) by = w.by ?? "";
         line += `${line ? " " : ""}${w.i !== undefined ? "#" + w.i + " " : ""}${w.t}[${w.s.toFixed(2)}-${w.e.toFixed(2)}]`;
         prev = w.e; count++;
       }
@@ -436,6 +440,8 @@ export async function createTools(run: Run) {
 
   server.registerTool("check_edit", { description: "Measure the whole edit for mistakes: black frames, clipped words, stray frames, text that is gone before it can be read or runs out of the frame, text on captions, loud music under speech, missing sound, long pauses, repeats. Quick and free. Run it before you say you are done, fix the faults, and run it once more.", ...ro },
     guard(async () => { const p = await getProject(pid); return text(reviewText(p, await reviewProject(p))); }));
+
+  speechTools(server, { run, guard, did, mayEdit, point, asset });
 
   server.registerTool("follow_person", { description: "Keep the people in view in clips whose footage is wider or taller than the video, for example 16:9 talking heads in a vertical video. Finds them in the footage and sets the framing (pan_x or pan_y), moving calmly when they move and jumping with shot changes. Do it after the cut is made; later trims keep it right. About 1s per 5s of footage.",
     inputSchema: { clips: z.array(z.string()).min(1).describe("video or image clip ids") } },
@@ -660,6 +666,6 @@ The code must define \`Graphic\`, a function component. No imports. In scope: Re
       }));
   }
   // A thumbnail needs none of the tools for time and sound.
-  if (thumb) for (const t of ["get_transcript", "transcribe", "get_audio", "study_reference", "build_cut", "remove_pauses", "search_sounds", "collect_sound", "add_sound", "process_media", "auto_edit"]) made.get(t)?.disable();
+  if (thumb) for (const t of ["get_transcript", "transcribe", "get_audio", "study_reference", "build_cut", "remove_pauses", "clean_speech", "speakers", "search_sounds", "collect_sound", "add_sound", "process_media", "auto_edit"]) made.get(t)?.disable();
   return server;
 }

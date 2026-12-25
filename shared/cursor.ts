@@ -42,6 +42,7 @@ export function stepFor(p: Project, op: Op): Step {
     case "track": case "deleteTrack": return { target: { kind: "frame", frame: 0, track: op.id }, label: "Changing a track" };
     case "group": case "ungroup": return { target: { kind: "clip", id: op.ids[0] }, label: op.type === "group" ? "Grouping" : "Ungrouping" };
     case "marker": return { target: { kind: "frame", frame: op.frame }, label: "Adding a marker" };
+    case "speakers": return { target: { kind: "source", media: op.assetId, t: 0 }, label: "Naming who speaks" };
     case "project": return { target: { kind: "preview" }, label: "Changing the format" };
     default: return { target: { kind: "chat" }, label: "Editing" };
   }
