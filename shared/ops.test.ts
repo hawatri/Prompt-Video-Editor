@@ -193,3 +193,12 @@ test("ducking holds music down for every word and lifts it in long pauses", () =
   for (const w of timelineWords(q)) for (const f of [w.from, w.to]) assert.ok(Math.abs(valueAt(m, "volume", Math.round(f)) - 0.1) < 0.02, `${w.t} at ${f}`);
   assert.equal(valueAt(m, "volume", 100), 0.6);
 });
+
+test("thumbnails: everything lasts the whole picture, outlines are clamped and drawn", () => {
+  const p = { ...newProject("s", "still"), still: { of: "v" } };
+  const q = run(p, { type: "add", clip: { id: "t1", kind: "text", text: "Hi", start: 90, duration: 500 } });
+  assert.deepEqual([get(q, "t1").start, get(q, "t1").duration, get(q, "t1").animation], [0, p.fps, "none"]);
+  const o = run(q, { type: "update", id: "t1", patch: { outline: 999, outlineColor: "#ff0000" } });
+  assert.equal(get(o, "t1").outline, 60);
+  assert.match(cssEffects(get(o, "t1"), 0), /drop-shadow\(.*#ff0000/);
+});

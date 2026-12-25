@@ -5,9 +5,11 @@ import { EFFECTS, LOOKS, NEUTRAL_GRADE, gradeOf, lookFilter } from "../../shared
 import type { Op } from "../../shared/ops.ts";
 import { BLENDS } from "../../shared/model.ts";
 import { COMMANDS, run } from "./commands.ts";
-import { slip } from "./actions.ts";
-import { LookFilter } from "../remotion/Effects.tsx";
-import { edit, getFrame, preview, seek, shown, timecode, useFrame, useStore } from "./store.ts";
+import { behindState, personNeeds } from "../../shared/person.ts";
+import { setBehind, slip } from "./actions.ts";
+import { LookFilter } from "../remotion/Look.tsx";
+import { api, attempt, edit, getFrame, preview, seek, shown, timecode, useFrame, useStore } from "./store.ts";
+import { Layers, cutOutSelected } from "./Still.tsx";
 
 function Num({ label, value, step = 1, unit, digits = 2, onSet, extra }: { label: string; value: number; step?: number; unit?: string; digits?: number; onSet: (v: number) => void; extra?: ReactNode }) {
   const show = String(+value.toFixed(digits));
@@ -113,6 +115,7 @@ export function Inspector() {
   const p = useStore(shown), selection = useStore((s) => s.selection), ripple = useStore((s) => s.ripple);
   const [tab, setTab] = useState("video");
   const cs = p.clips.filter((x) => selection.includes(x.id));
+  if (p.still && !cs.length) return <div className="panel"><Layers /></div>;
   if (cs.length !== 1) {
     const many = cs.filter((x) => x.kind !== "audio");
     return cs.length ? <div className="panel"><h2>{cs.length} clips selected</h2><div className="row2"><button onClick={() => run("group")}>Group</button><button onClick={() => run("ungroup")}>Ungroup</button><button onClick={() => run("saveItem")}>Save to library</button></div>{many.length ? <ADJUST clips={many} /> : null}</div> : <ProjectPanel />;
@@ -122,15 +125,17 @@ export function Inspector() {
   const one = (op: Op, label: string) => void edit([op], label);
   const visual = c.kind !== "audio", sound = isMedia(c) && !!a?.hasAudio, words = c.kind === "text" || c.kind === "captions" || (c.kind === "motion" && (c.text !== undefined || c.accent !== undefined));
   const touching = p.clips.some((x) => x.trackId === c.trackId && clipEnd(x) === c.start);
-  const tabs = [words && ["text", "Text"], visual && ["video", "Video"], visual && ["colour", "Colour"], sound && ["audio", "Audio"], ["time", "Time"]].filter(Boolean) as [string, string][];
+  const tabs = [words && ["text", "Text"], visual && ["video", p.still ? "Look" : "Video"], visual && ["colour", "Colour"], sound && ["audio", "Audio"], !p.still && ["time", "Time"]].filter(Boolean) as [string, string][];
   const now = tabs.some(([t]) => t === tab) ? tab : tabs[0][0], cr = c.crop ?? { l: 0, t: 0, r: 0, b: 0 }, m = c.mask;
   const live = (patch: Partial<Clip>) => preview([{ type: "update", id: c.id, patch }]);
   const pct = (label: string, v: number, min: number, max: number, neutral: number, f: (v: number) => Partial<Clip>) => <Slider label={label} value={Math.round(v * 100)} min={min} max={max} neutral={neutral} onLive={(x) => live(f(x / 100))} onSet={(x) => up(f(x / 100), label)} />;
   return (
     <>
+      {p.still ? <div className="panel top-layers"><Layers /></div> : null}
       <nav className="tabs text" role="tablist">{tabs.map(([id, l]) => <button key={id} role="tab" aria-selected={now === id} onClick={() => setTab(id)}>{l}</button>)}</nav>
       <div className="panel" key={c.id + now}>
         <h2>{c.text?.split("\n")[0].slice(0, 40) || c.name}{c.disabled ? <small className="dim"> (off)</small> : null}</h2>
+        {(now === "text" || now === "video") && visual && c.kind !== "adjust" && c.trackId !== p.tracks.find((t) => t.kind === "visual")?.id ? <Behind c={c} /> : null}
         {now === "text" ? <section>
           {c.kind !== "captions" ? <Area value={c.text ?? ""} onSet={(text) => up({ text }, "Edit text")} /> : null}
           {c.kind === "motion" ? null : <>
@@ -166,7 +171,9 @@ export function Inspector() {
             {c.chroma ? <>{pct("Strength", c.chroma.strength, 0, 100, 60, (v) => ({ chroma: { ...c.chroma!, strength: v } }))}{pct("Softness", c.chroma.soft, 0, 100, 30, (v) => ({ chroma: { ...c.chroma!, soft: v } }))}</> : null}</section> : null}
           {touching ? <section><h3>Transition in</h3><Pick label="Type" value={c.transition ?? "none"} options={TRANSITIONS} onSet={(transition) => up({ transition, transitionFrames: c.transitionFrames ?? Math.round(fps * 0.4) }, "Transition")} />
             {c.transition && c.transition !== "none" ? <Num label="Over" unit="fr" digits={0} value={c.transitionFrames ?? 0} onSet={(v) => up({ transitionFrames: Math.max(1, v) }, "Transition length")} /> : null}</section> : null}
+          {c.kind === "image" ? <section><h3>Subject</h3><button onClick={() => void cutOutSelected()}>Remove the background</button></section> : null}
           {c.kind === "video" ? <section><h3>Process</h3><div className="chips">{["stabilize", "reverse", "smooth", "freeze", "scenes"].map((id) => <button key={id} onClick={() => run(id)}>{COMMANDS.find((x) => x.id === id)!.label}</button>)}</div></section> : null}
+          {visual && c.kind !== "adjust" ? <section><h3>Outline</h3><Num label="Width" unit="px" digits={0} value={c.outline ?? 0} onSet={(v) => up({ outline: Math.max(0, Math.min(60, v)) }, "Outline")} />{c.outline ? <Color label="Colour" value={c.outlineColor ?? "#ffffff"} onSet={(outlineColor) => up({ outlineColor }, "Outline colour")} /> : null}</section> : null}
           {c.kind === "motion" ? <section><h3>Graphic code</h3><Area code value={c.code ?? ""} onSet={(code) => up({ code }, "Edit graphic")} /></section> : null}
         </> : null}
         {now === "colour" ? <ADJUST clips={[c]} /> : null}
@@ -186,6 +193,17 @@ export function Inspector() {
       </div>
     </>
   );
+}
+
+/** The switch, and what is happening with it. */
+function Behind({ c }: { c: Clip }) {
+  const p = useStore(shown), people = useStore((s) => s.people), state = c.behind ? behindState(p, c) : null;
+  const under = new Set(personNeeds(p).filter((n) => n.above === c.trackId).map((n) => n.asset.id)), mine = Object.entries(people).filter(([id]) => under.has(id)).map(([, x]) => x), bad = mine.find((x) => x.error), busy = mine.find((x) => !x.error);
+  return <section className="behind"><label className="check"><input type="checkbox" checked={!!c.behind} onChange={(e) => void setBehind([c.id], e.target.checked)} />Behind the person</label>
+    {state === "none" ? <p className="dim">There is no video or picture under this clip.</p> : state === "empty" ? <p className="dim">Nobody was found in the picture here, so it stays in front.</p>
+      : bad ? <p className="bad">{bad.error} <button onClick={() => void attempt(api(`/projects/${p.id}/people`, {}))}>Try again</button></p>
+      : state === "waiting" ? <p className="dim">{busy ? `Cutting out the person, ${Math.round(busy.progress * 100)}%` : "Waiting to cut out the person"}. You can keep working.</p>
+      : state === "ready" ? <p className="dim">Move it so that a head or shoulder covers part of it.</p> : null}</section>;
 }
 
 const Color = ({ label, value, onSet }: { label: string; value: string; onSet: (v: string) => void }) => {

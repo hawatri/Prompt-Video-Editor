@@ -47,11 +47,12 @@ export async function handOff(p: Project, out: string, tick: (n: number, s: stri
   if (srt) await writeFile(path.join(out, "captions.srt"), "\ufeff" + srt, "utf8");
   const lost = [["looks, colour, blur and other effects", (c: Clip) => (c.look && c.look !== "none") || ["brightness", "contrast", "saturation", "blur", "temperature", "tint", "hue", "vignette", "grain", "sharpen"].some((k) => (c as any)[k] !== undefined && (c as any)[k] !== (["brightness", "contrast", "saturation"].includes(k) ? 1 : 0)) || c.lift || c.gamma || c.gain],
     ["masks, crops, green screen and blend modes", (c: Clip) => c.mask || c.crop || c.chroma || (c.blend && c.blend !== "normal")], ["transitions", (c: Clip) => c.transition && c.transition !== "none"], ["adjustment layers", (c: Clip) => c.kind === "adjust"], ["moving position keyframes", (c: Clip) => c.keyframes?.x || c.keyframes?.y], ["fades", (c: Clip) => c.fadeIn || c.fadeOut]] as const;
+  const behind = p.clips.some((c) => c.behind && !c.disabled) ? ["words behind the person (they are in front there)"] : [];
   const gone = lost.filter(([, f]) => p.clips.some((c) => (c.kind === "video" || c.kind === "image" || c.kind === "audio" || c.kind === "adjust") && f(c))).map(([n]) => n);
   await writeFile(path.join(out, "READ ME.txt"), [
     "Premiere Pro: File > Import, choose timeline.xml.", "DaVinci Resolve: File > Import > Timeline, choose timeline.xml.", "Keep this folder where it is; the timeline points to the files in Media.", "",
     "Carried over: cuts, tracks, positions, scale, rotation, opacity, volume, speed and markers. Text and graphics are finished video files with transparency.",
-    gone.length ? "Not carried over, redo these there: " + gone.join("; ") + "." : "", credits(p) ? "\nSound credits\n" + credits(p) : "",
+    gone.length + behind.length ? "Not carried over, redo these there: " + [...gone, ...behind].join("; ") + "." : "", credits(p) ? "\nSound credits\n" + credits(p) : "",
   ].join("\r\n"), "utf8");
 }
 /** Keeps the composition as long as the original while only one clip is drawn. */

@@ -1,4 +1,4 @@
-import { BLENDS } from "./model.ts";
+import { AIMS, type Aim, BLENDS } from "./model.ts";
 import { LOOKS } from "./looks.ts";
 import {
   type Animatable, type Asset, type Clip, type Keyframe, type Project, type Track, type Word,
@@ -29,10 +29,10 @@ export type Op =
   | { type: "track"; id: string; patch: Partial<Track> }
   | { type: "addTrack"; kind: Track["kind"]; name?: string; id?: string }
   | { type: "deleteTrack"; id: string }
-  | { type: "project"; patch: Partial<Pick<Project, "name" | "fps" | "width" | "height">> }
+  | { type: "project"; patch: Partial<Pick<Project, "name" | "fps" | "width" | "height" | "templates">> }
   | { type: "word"; assetId: string; index: number; text: string }
   | { type: "deleteAsset"; id: string }
-  | { type: "assetRole"; id: string; role: "reference" | null };
+  | { type: "assetRole"; id: string; role: "reference" | null; aim?: Aim | null };
 
 export class EditError extends Error {}
 const fail = (m: string): never => { throw new EditError(m); };
@@ -144,7 +144,7 @@ function checkClip(p: Project, c: Clip) {
   c.volume = Math.min(2, Math.max(0, c.volume));
   c.opacity = Math.min(1, Math.max(0, c.opacity));
   c.srcIn = Math.max(0, c.srcIn);
-  for (const [k, max] of [["brightness", 3], ["contrast", 3], ["saturation", 3], ["blur", 200], ["lookStrength", 1], ["temperature", 1], ["tint", 1], ["hue", 360], ["vignette", 1], ["grain", 1], ["sharpen", 1]] as const) {
+  for (const [k, max] of [["brightness", 3], ["contrast", 3], ["saturation", 3], ["blur", 200], ["lookStrength", 1], ["temperature", 1], ["tint", 1], ["hue", 360], ["vignette", 1], ["grain", 1], ["sharpen", 1], ["outline", 60]] as const) {
     const v = c[k];
     if (v === undefined) continue;
     if (!Number.isFinite(v)) fail(`${k} must be a number`);
@@ -154,6 +154,7 @@ function checkClip(p: Project, c: Clip) {
     if (c[k]!.length !== 3 || c[k]!.some((v) => !Number.isFinite(v))) fail(`${k} needs three numbers`);
     c[k] = c[k]!.map((v) => Math.min(1, Math.max(-1, v))) as [number, number, number];
   }
+  if (c.behind !== undefined) { if (c.behind && c.kind !== "audio" && c.kind !== "adjust") c.behind = true; else delete c.behind; }
   if (c.crop) for (const k of ["l", "t", "r", "b"] as const) c.crop[k] = Math.min(0.95, Math.max(0, Number(c.crop[k]) || 0));
   if (c.blend !== undefined && !(BLENDS as readonly string[]).includes(c.blend)) fail(`No blend mode "${c.blend}"`);
   if (c.look !== undefined && !(c.look in LOOKS)) fail(`No look "${c.look}". Available: ${Object.keys(LOOKS).join(", ")}`);
@@ -199,7 +200,8 @@ export function makeClip(p: Project, c: Partial<Clip> & Pick<Clip, "kind" | "sta
 function applyOne(p: Project, op: Op): string[] {
   switch (op.type) {
     case "add": {
-      const c = makeClip(p, op.clip);
+      // a thumbnail is one picture: everything on it lasts the whole of it
+      const c = makeClip(p, p.still ? { ...op.clip, start: 0, duration: p.fps, ...(op.clip.kind === "text" && !op.clip.animation ? { animation: "none" as const } : {}) } : op.clip);
       if (p.clips.some((x) => x.id === c.id)) c.id = uid("c");
       unlocked(p, c);
       if (op.insert) {
@@ -417,6 +419,7 @@ function applyOne(p: Project, op: Op): string[] {
     case "project": {
       const { fps, width, height, name } = op.patch;
       if (name) p.name = name;
+      if (op.patch.templates) { const t = [...new Set(op.patch.templates.filter((x) => typeof x === "string" && /^[\w-]{1,64}$/.test(x)))].slice(0, 3); if (t.length) p.templates = t; else delete p.templates; }
       for (const [k, v] of [["width", width], ["height", height]] as const)
         if (v !== undefined) p[k] = Math.max(16, Math.min(7680, Math.round(int(v, k) / 2) * 2));
       if (fps !== undefined && fps !== p.fps) {
@@ -446,7 +449,8 @@ function applyOne(p: Project, op: Op): string[] {
     case "assetRole": {
       const a = p.assets.find((x) => x.id === op.id) ?? fail("No such media");
       if (op.role && p.clips.some((c) => c.assetId === op.id)) fail(`"${a.name}" is already used in the video. Take it off the timeline first.`);
-      if (op.role) a.role = op.role; else delete a.role;
+      if (op.role) a.role = op.role; else { delete a.role; delete a.aim; }
+      if (op.role && op.aim !== undefined) { if (op.aim && op.aim in AIMS) a.aim = op.aim; else delete a.aim; }
       return [];
     }
     case "deleteAsset": {

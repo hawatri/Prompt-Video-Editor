@@ -20,7 +20,7 @@ export async function listSaved(): Promise<Saved[]> {
   return out.sort((a, b) => b.savedAt - a.savedAt);
 }
 
-const files = (a: Asset) => [a.file, a.proxy, a.mini, a.id + ".strip.jpg", a.id + ".peaks", a.id + ".db"].filter((f): f is string => !!f);
+const files = (a: Asset) => [a.file, a.proxy, a.mini, a.id + ".strip.jpg", a.id + ".peaks", a.id + ".db", ...(a.people ?? []).map((x) => x.file)].filter((f): f is string => !!f);
 
 export async function saveItem(pid: string, ids: string[], name: string): Promise<Saved> {
   const p = await getProject(pid), clips = p.clips.filter((c) => ids.includes(c.id));

@@ -4,6 +4,10 @@
 
 export type Word = { t: string; s: number; e: number; b?: boolean }; // b: starts a new caption (from a subtitle file)
 
+/** What a reference is for, when there are several. */
+export const AIMS = { pace: "Pacing and cuts", look: "Colour and look", text: "Captions and titles", graphics: "Graphics", movement: "Transitions and movement", sound: "Music and sound" } as const;
+export type Aim = keyof typeof AIMS;
+
 export type Asset = {
   id: string;
   name: string;
@@ -24,8 +28,10 @@ export type Asset = {
   bpm?: number;
   credit?: { creator: string; license: string; url: string }; // for sounds from the open library
   role?: "reference"; // shows agents the style to aim for; never placed in the video
+  aim?: Aim; // what to take from this reference; missing means everything
   madeBy?: string; // e.g. "Reverse of talk.mp4"
   silences?: [number, number][]; // seconds
+  people?: { from: number; to: number; file: string }[]; // masks of the people in it, by source seconds; no file = nobody there
 };
 
 export type TrackKind = "visual" | "audio";
@@ -104,6 +110,9 @@ export type Clip = {
   groupId?: string;
   disabled?: boolean;
   tag?: string; // colour label on the timeline
+  behind?: boolean; // sits behind the people in the pictures under it, see person.ts
+  outline?: number; // px, a sticker-like edge around text and cut-outs
+  outlineColor?: string;
   look?: string; // see looks.ts
   lookStrength?: number; // 0..1
   keyframes?: Partial<Record<Animatable, Keyframe[]>>;
@@ -134,6 +143,8 @@ export type Project = {
   markers?: Marker[];
   inPoint?: number | null; // export range, frames
   outPoint?: number | null;
+  templates?: string[]; // editing styles chosen for this project, see server/templates.ts
+  still?: { of?: string }; // a thumbnail: one frame, made for the project `of`
   updatedAt: number;
 };
 

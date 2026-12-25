@@ -8,8 +8,10 @@ import { mkdir, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/pro
 import path from "node:path";
 import { makeCancelSignal } from "@remotion/renderer";
 import { captionLines } from "../shared/captions.ts";
-import { type Project, clipEnd, projectDuration } from "../shared/model.ts";
+import { type Project, clipEnd, projectDuration, transitionInto } from "../shared/model.ts";
+import { personLayers } from "../shared/person.ts";
 import { exec } from "./media.ts";
+import { peoplePending } from "./people.ts";
 import { LANES, renderPiece } from "./render.ts";
 import { dir, emit, getProject } from "./store.ts";
 
@@ -23,11 +25,13 @@ const look = (p: Project) => [VERSION, p.width, p.height, p.fps, p.tracks.map((t
 
 /** Everything that can affect the picture between two frames. */
 export function pieceKey(p: Project, from: number, to: number): string {
-  const pad = p.fps * 3; // a transition can keep the clip before it on screen
-  const clips = p.clips.filter((c) => c.kind !== "audio" && !c.disabled && c.start < to && clipEnd(c) + pad > from).map(({ volume: _v, name: _n, tag: _t, groupId: _g, fadeIn, fadeOut, ...c }) => ({ ...c, fadeIn, fadeOut }));
+  // a transition keeps the clip before it on screen a little longer
+  const tails = new Map(p.clips.flatMap((c) => { const t = c.disabled ? null : transitionInto(p, c); return t ? [[t.prev.id, t.frames] as const] : []; }));
+  const clips = p.clips.filter((c) => c.kind !== "audio" && !c.disabled && c.start < to && clipEnd(c) + (tails.get(c.id) ?? 0) > from).map(({ volume: _v, name: _n, tag: _t, groupId: _g, fadeIn, fadeOut, ...c }) => ({ ...c, fadeIn, fadeOut }));
   const media = p.assets.filter((a) => clips.some((c) => c.assetId === a.id)).map((a) => [a.id, a.file, a.proxy, a.mini]);
   const words = clips.filter((c) => c.kind === "captions").map((c) => captionLines(p, p.clips.find((x) => x.id === c.id)!).filter((l) => l.from < to && l.to > from));
-  return hash([look(p), from, to, clips, media, words]);
+  const people = personLayers(p).filter((x) => x.from < to && x.to > from).map((x) => [x.clip.id, x.above, x.from, x.to, x.mask, x.maskFrom]);
+  return hash([look(p), from, to, clips, media, words, ...(people.length ? [people] : [])]);
 }
 const soundKey = (p: Project) => hash([VERSION, p.fps, projectDuration(p), p.tracks.map((t) => [t.id, t.muted, t.hidden, t.solo, t.volume]),
   p.clips.filter((c) => c.kind === "audio" || c.kind === "video").filter((c) => !c.disabled).map((c) => [c.trackId, c.assetId, c.start, c.duration, c.srcIn, c.speed, c.volume, c.fadeIn, c.fadeOut, c.keyframes?.volume, c.transition, c.transitionFrames])]);
@@ -55,9 +59,10 @@ export const stopCache = (pid: string) => { const j = jobs.get(pid); if (j) { cl
 
 async function build(pid: string, job: Job) {
   const p = await getProject(pid);
-  if (!p.clips.length) return;
+  if (!p.clips.length || p.still) return;
   // Previews are made from the light copies; wait until those exist.
   if (p.assets.some((a) => a.kind === "video" && !a.mini && a.status !== "error" && p.clips.some((c) => c.assetId === a.id))) return schedule(pid, 3000);
+  if (peoplePending(p)) return schedule(pid, 3000); // drawing it twice would only slow the cut-out down
   const folder = dir(pid, "cache"), at = (f: string) => path.join(folder, f), total = projectDuration(p), piece = Math.round(p.fps * SECONDS);
   await mkdir(folder, { recursive: true });
   const { cancelSignal, cancel } = makeCancelSignal();
@@ -77,11 +82,23 @@ async function build(pid: string, job: Job) {
       await rename(at("tmp-" + sound), at(sound));
     })();
     audio?.catch(() => {}); // reported by the await below
-    const todo = parts.map((x, i) => ({ ...x, i })).filter((x) => !state.ready[x.i]);
+    // Taking the picture of a frame costs the same whatever is in it, so when only a few pieces are
+    // missing (after an edit) they are shared out over all lanes in shorter stretches.
+    const missing = parts.map((x, i) => ({ ...x, i })).filter((x) => !state.ready[x.i]), share = Math.max(1, Math.floor(LANES / Math.max(1, missing.length)));
+    const pieces = new Map(missing.map((x) => { const n = Math.min(share, Math.max(1, Math.floor((x.b - x.a) / 12))); return [x.i, { ...x, bits: Array.from({ length: n }, (_, k) => ({ a: x.a + Math.round(((x.b - x.a) * k) / n), b: x.a + Math.round(((x.b - x.a) * (k + 1)) / n), file: n > 1 ? `tmp-${k}-${x.file}` : `tmp-${x.file}` })), left: n }]; }));
+    const todo = [...pieces.values()].flatMap((x) => x.bits.map((bit) => ({ x, bit })));
     await Promise.all(Array.from({ length: LANES }, async () => {
-      for (let x = todo.shift(); x; x = todo.shift()) {
+      for (let job = todo.shift(); job; job = todo.shift()) {
+        const { x, bit } = job;
         check();
-        await renderPiece(p, at("tmp-" + x.file), [x.a, x.b - 1], cancelSignal, "picture");
+        await renderPiece(p, at(bit.file), [bit.a, bit.b - 1], cancelSignal, "picture");
+        if (--x.left) continue;
+        if (x.bits.length > 1) {
+          await writeFile(at(`tmp-${x.i}.txt`), x.bits.map((b) => `file '${b.file}'`).join("\n"));
+          await exec("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", at(`tmp-${x.i}.txt`), "-c", "copy", at("tmp-" + x.file)]);
+          for (const b of x.bits) await rm(at(b.file), { force: true });
+          await rm(at(`tmp-${x.i}.txt`), { force: true });
+        }
         await rename(at("tmp-" + x.file), at(x.file));
         state.ready[x.i] = true;
         send();

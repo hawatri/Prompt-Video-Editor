@@ -57,12 +57,13 @@ export async function createProject(name: string, o: Partial<Project> = {}) {
   return p;
 }
 
-export async function listProjects() {
-  const out: { id: string; name: string; updatedAt: number }[] = [];
+/** Videos, or with `stills` the thumbnails that belong to them. */
+export async function listProjects(stills = false) {
+  const out: { id: string; name: string; updatedAt: number; of?: string; width: number; height: number }[] = [];
   for (const f of await readdir(PROJECTS).catch(() => [] as string[])) {
     const id = idOf(f) ?? f;
     const p = open.get(id)?.project ?? (await readFile(path.join(PROJECTS, f, "project.json"), "utf8").then(JSON.parse, () => null));
-    if (p) out.push({ id: p.id, name: p.name, updatedAt: p.updatedAt });
+    if (p && !!p.still === stills) out.push({ id: p.id, name: p.name, updatedAt: p.updatedAt, of: p.still?.of, width: p.width, height: p.height });
   }
   return out.sort((a, b) => b.updatedAt - a.updatedAt);
 }

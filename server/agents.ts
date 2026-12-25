@@ -1,34 +1,32 @@
-// Each prompt starts a headless Claude Code process that edits the live timeline
+// Each prompt starts an AI program (see engines.ts) that edits the live timeline
 // through the tools in mcp.ts. Several can work at once; edits land one at a time.
-import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import path from "node:path";
-import { createInterface } from "node:readline";
-import { type Agents, CREW, FIRST_EDIT, MOST_AGENTS, autoBrief, leadBrief, pickCrew, specialistBrief } from "../shared/crew.ts";
+import { readFile, writeFile } from "node:fs/promises";
+import { type Agents, CREW, MEMES, FIRST_EDIT, MOST_AGENTS, autoBrief, leadBrief, pickCrew, specialistBrief } from "../shared/crew.ts";
 import { CURSOR_COLORS } from "../shared/cursor.ts";
 import { uid } from "../shared/model.ts";
 import { EditError } from "../shared/ops.ts";
-import { ROOT, dir, emit, getProject } from "./store.ts";
+import { dir, emit, getProject } from "./store.ts";
 import { compilePartial, partialArgs } from "./motion.ts";
-import { SYSTEM } from "./prompt.ts";
+import { type Happening, type Live, engines, helperModel, launch } from "./engines.ts";
+import { type EngineId, settings } from "./settings.ts";
+import { STILL, SYSTEM } from "./prompt.ts";
+import { templateNote } from "./templates.ts";
 
 export type RunEvent = { kind: "text"; text: string } | { kind: "tool"; id: string; label: string; status: "running" | "ok" | "error"; detail?: string };
 export type Run = {
-  id: string; projectId: string; parentId?: string; role: string; name: string; slot: number; prompt: string; model: string;
+  id: string; projectId: string; parentId?: string; role: string; name: string; slot: number; prompt: string; model: string; engine?: EngineId;
   status: "running" | "done" | "error" | "stopped"; error?: string; events: RunEvent[]; edits: number;
   crew?: boolean; // part of a crew: the lead, or (with parentId) one of its specialists
   mayHire?: boolean; // Auto: may bring in specialists
+  templates?: string[]; // styles in force for this request
   startedAt: number; endedAt?: number; sessionId?: string;
 };
-export const MODELS = ["opus", "sonnet", "haiku"];
 
 const MAX_RUNNING = 16;
 const runs = new Map<string, Run>();
-const procs = new Map<string, ChildProcess>();
+const procs = new Map<string, Live>();
 const tokens = new Map<string, string>(); // token -> run id
 const loaded = new Set<string>();
-const WORK = path.join(ROOT, ".cache", "agents");
 
 export const runForToken = (t: string) => runs.get(tokens.get(t) ?? "");
 
@@ -49,26 +47,6 @@ function changed(r: Run) {
 }
 const persist = async (pid: string) => writeFile(dir(pid, "runs.json"), JSON.stringify((await listRuns(pid)).slice(-60)));
 
-/** Specialists run on the faster model; the lead keeps the one that was chosen. */
-export const helperModel = (m: string) => (m === "opus" ? "sonnet" : m);
-
-let exe: string | undefined;
-function claudeExe(): string {
-  if (exe) return exe;
-  if (process.env.CLAUDE_BIN) return (exe = process.env.CLAUDE_BIN);
-  let found: string[] = [];
-  try {
-    found = execFileSync(process.platform === "win32" ? "where.exe" : "which", ["claude"], { encoding: "utf8" }).split(/\r?\n/).filter(Boolean);
-  } catch { /* handled below */ }
-  for (const f of found) {
-    // npm installs a .cmd shim on Windows; run the program behind it so no shell is involved
-    const real = path.join(path.dirname(f), "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe");
-    if (existsSync(real)) return (exe = real);
-    if (process.platform !== "win32" || f.toLowerCase().endsWith(".exe")) return (exe = f);
-  }
-  throw new EditError("Claude Code was not found. Install it, run `claude` once to sign in, then restart the editor.");
-}
-
 const toolLabel = (name: string, input: any): string => {
   switch (name.replace(/^mcp__editor__/, "")) {
     case "get_timeline": return "Reading the timeline";
@@ -81,11 +59,19 @@ const toolLabel = (name: string, input: any): string => {
     case "remove_pauses": return "Removing pauses";
     case "edit_timeline": return input.summary ?? "Editing";
     case "add_motion_graphic": return input.summary ?? "Building a graphic";
+    case "generate_image": return "Making a picture";
+    case "remove_background": return "Cutting out the subject";
+    case "get_story": return "Watching the video";
+    case "grab_frame": return input.at !== undefined ? `Taking the frame at ${input.at}s` : "Taking a frame";
+    case "search_stock": return input.query ? `Looking for B-roll: ${input.query}` : "Looking for B-roll";
+    case "add_stock": return "Adding B-roll";
     case "cut_ready": return "Cut is final, crew can start";
     case "wait_for_cut": return "Waiting for the final cut";
     case "collect_sound": return "Collecting a sound";
     case "test_grade": return `Testing ${input.look ?? "a grade"}`;
     case "study_reference": return "Studying the reference";
+    case "read_template": return input.template ? `Reading the ${String(input.template).replace(/[-_]/g, " ")} template` : "Reading the template";
+    case "add_kit_item": return input.item ? `Adding ${String(input.item).split("/").at(-1)!.replace(/\.\w+$/, "").replace(/[-_]/g, " ")}` : "Adding a template extra";
     case "search_sounds": return input.query ? `Searching sounds: ${input.query}` : "Searching sounds";
     case "add_sound": return "Adding a sound effect";
     case "process_media": return input.effect ? `Processing: ${input.effect}` : "Processing media";
@@ -99,7 +85,7 @@ const toolLabel = (name: string, input: any): string => {
   }
 };
 
-export async function startRun(o: { projectId: string; prompt: string; role?: string; parentId?: string; model?: string; context?: string; crew?: boolean; agents?: Agents; size?: number }): Promise<Run> {
+export async function startRun(o: { projectId: string; prompt: string; role?: string; parentId?: string; model?: string; context?: string; crew?: boolean; agents?: Agents; size?: number; engine?: EngineId; templates?: { ids: string[]; note: string } }): Promise<Run> {
   const project = await getProject(o.projectId);
   const before = await listRuns(o.projectId);
   // Auto: a full crew for the first edit; after that one lead, who calls in help when a request deserves it.
@@ -107,43 +93,31 @@ export async function startRun(o: { projectId: string; prompt: string; role?: st
   const size = o.parentId ? o.size ?? 1 : auto ? (first ? FIRST_EDIT : 1) : Math.max(1, Math.min(MOST_AGENTS, Math.round(Number(o.agents)) || 1));
   const crew = o.parentId ? !!o.crew : size > 1, team = crew && !o.parentId, helpers = team ? pickCrew(size, o.prompt) : [], working = before.filter((r) => r.status === "running").length;
   if (working + size * +!o.parentId > MAX_RUNNING) throw new EditError(`${working} agents are already working. Wait for them to finish, stop one, or choose fewer agents.`);
-  const model = MODELS.includes(o.model ?? "") ? o.model! : "opus";
+  const engine: EngineId = o.engine ?? (await settings()).engine ?? "claude", info = (await engines()).find((e) => e.id === engine)!;
+  if (!o.parentId && !info.ready) throw new EditError(`${info.name} is not ready: ${info.note}. You can choose another AI in Settings.`);
+  const model = o.model || (await settings()).models[engine] || info.def;
   // Name and colour of the live cursor: the first ones not in use right now.
   const busy = before.filter((r) => r.status === "running");
   const slot = CURSOR_COLORS.map((_, i) => i).find((n) => !busy.some((r) => r.slot === n)) ?? 0;
-  const base = o.role ?? (team ? "Lead editor" : "Editor");
-  let name = base;
-  for (let n = 2; busy.some((r) => r.name === name); n++) name = `${base} ${n}`;
-  const run: Run = { id: uid("r"), name, slot, projectId: o.projectId, parentId: o.parentId, role: base, ...(crew ? { crew: true } : {}), ...(auto && !crew ? { mayHire: true } : {}), prompt: o.prompt, model, status: "running", events: [], edits: 0, startedAt: Date.now() };
-  const bin = claudeExe();
-  await mkdir(WORK, { recursive: true });
+  const base = o.role ?? (team ? "Lead editor" : project.still ? "Thumbnail designer" : "Editor"), meme = MEMES[base]?.[0] ?? base;
+  let name = meme;
+  for (let n = 2; busy.some((r) => r.name === name); n++) name = `${meme} ${n}`;
+  const style = o.templates ?? (await templateNote(project, o.prompt));
+  const run: Run = { id: uid("r"), name, slot, projectId: o.projectId, parentId: o.parentId, role: base, ...(crew ? { crew: true } : {}), ...(auto && !crew ? { mayHire: true } : {}), prompt: o.prompt, model, engine, ...(style.ids.length ? { templates: style.ids } : {}), status: "running", events: [], edits: 0, startedAt: Date.now() };
   runs.set(run.id, run);
   const token = crypto.randomUUID();
   tokens.set(token, run.id);
-  const config = path.join(WORK, run.id + ".json"), system = path.join(WORK, "system.md");
-  await writeFile(config, JSON.stringify({ mcpServers: { editor: { type: "http", url: `http://127.0.0.1:${process.env.EDITOR_PORT}/mcp/${token}` } } }));
-  await writeFile(system, SYSTEM);
 
   // Continue the conversation, unless another prompt is still using it.
-  const mains = before.filter((r) => !r.parentId && r.sessionId);
+  const mains = before.filter((r) => !r.parentId && r.sessionId && (r.engine ?? "claude") === engine);
   const last = mains.at(-1);
   const resume = !o.parentId && last && last.status !== "running" && last.status !== "error" ? last.sessionId : undefined;
 
-  const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", model,
-    "--system-prompt-file", system, "--system-prompt-snapshot", "off", // continued chats follow the current guidance, not the one they began with
-    "--tools", "", "--allowedTools", "mcp__editor", "--mcp-config", config, "--strict-mcp-config",
-    "--setting-sources", "", "--disable-slash-commands", ...(resume ? ["--resume", resume] : [])];
-  const env: NodeJS.ProcessEnv = { ...process.env, MCP_TOOL_TIMEOUT: "1800000", MCP_TIMEOUT: "30000" };
-  delete env.CLAUDECODE;
-  delete env.CLAUDE_CODE_ENTRYPOINT;
-  const child = spawn(bin, args, { cwd: WORK, env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-  procs.set(run.id, child);
-  child.stdin.on("error", () => {});
-  child.stdin.end([
+  const prompt = [
     o.crew ? "" : o.parentId ? `You are the ${run.role} on a team.${CREW.find((c) => c.role === run.role) ? ` Your part is ${CREW.find((c) => c.role === run.role)!.area}` : ""} The lead's brief follows. Do only this part, then report in one or two sentences.` : "",
-    `Project "${project.name}", ${project.width}x${project.height} at ${project.fps}fps.`, o.context ?? "", "",
+    `Project "${project.name}", ${project.width}x${project.height} at ${project.fps}fps.`, o.context ?? "", ...(style.note ? [style.note] : []), "",
     team ? `${leadBrief(helpers.map((c) => c.role))}\n\nThe person asked for:\n${o.prompt}` : o.crew ? specialistBrief(run.role, o.prompt, size) : run.mayHire ? `${autoBrief}\n\nThe person asked for:\n${o.prompt}` : o.prompt,
-  ].filter((x, i) => x || i === 3).join("\n"));
+  ].filter((x, i, l) => x || (i > 1 && i === l.length - 2)).join("\n");
 
   let drawing: { json: string; at: number; js: string } | null = null;
   const draw = async (last: boolean) => {
@@ -157,54 +131,43 @@ export async function startRun(o: { projectId: string; prompt: string; role?: st
       srcIn: 0, speed: 1, volume: 1, fadeIn: 0, fadeOut: 0, x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, fit: "cover", compiled: drawing?.js || undefined }, tail: code.split("\n").slice(-7).join("\n"), lines: code.split("\n").length, replaces: typeof a.replace === "string" ? a.replace : undefined });
   };
   const drawn = () => { if (drawing) { drawing = null; emit(o.projectId, { type: "draft", runId: run.id, draft: null }); } };
-  let err = "", live: Extract<RunEvent, { kind: "text" }> | null = null, result: any;
-  child.stderr.on("data", (d) => (err = (err + d).slice(-2000)));
-  createInterface({ input: child.stdout }).on("line", (line) => {
-    let m: any;
-    try { m = JSON.parse(line); } catch { return; }
-    if (m.session_id) run.sessionId = m.session_id;
-    if (m.type === "stream_event") {
-      const e = m.event;
-      if (e.type === "content_block_start") drawing = e.content_block.type === "tool_use" && /add_motion_graphic$/.test(e.content_block.name) ? { json: "", at: 0, js: "" } : drawing;
-      if (e.type === "content_block_delta" && e.delta.type === "input_json_delta" && drawing) { drawing.json += e.delta.partial_json; void draw(false).catch(() => {}); return; }
-      if (e.type === "content_block_stop" && drawing?.json) void draw(true).catch(() => {});
-      if (e.type === "content_block_start" && e.content_block.type === "text") run.events.push((live = { kind: "text", text: "" }));
-      else if (e.type === "content_block_delta" && e.delta.type === "text_delta" && live) live.text += e.delta.text;
-      else if (e.type === "content_block_start" && e.content_block.type === "tool_use")
-        run.events.push({ kind: "tool", id: e.content_block.id, label: toolLabel(e.content_block.name, {}), status: "running" });
-      else return;
-    } else if (m.type === "assistant") {
-      for (const b of m.message.content) if (b.type === "tool_use") {
-        const label = toolLabel(b.name, b.input ?? {});
-        const ev = run.events.find((x) => x.kind === "tool" && x.id === b.id) as any;
-        if (ev) ev.label = label;
-        else run.events.push({ kind: "tool", id: b.id, label, status: "running" });
+  let live: Extract<RunEvent, { kind: "text" }> | null = null;
+  const tool = (id: string) => run.events.find((x) => x.kind === "tool" && x.id === id) as Extract<RunEvent, { kind: "tool" }> | undefined;
+  const on = (h: Happening) => {
+    if (h.type === "session") { run.sessionId = h.id; return; }
+    if (h.type === "text") {
+      if (h.fresh || !live) run.events.push((live = { kind: "text", text: "" }));
+      live.text += h.delta;
+    } else if (h.type === "tool") {
+      live = null;
+      const name = h.name.replace(/^mcp__editor__/, ""), label = toolLabel(name, h.input ?? {}), had = tool(h.id);
+      if (name === "add_motion_graphic") {
+        if (!drawing) drawing = { json: "", at: 0, js: "" };
+        // programs that hand over the finished code at once still get their graphic shown before it is placed
+        if (h.input && !drawing.json) { drawing.json = JSON.stringify(h.input); void draw(true).catch(() => {}); }
+        else if (h.input) void draw(true).catch(() => {});
       }
-    } else if (m.type === "user" && Array.isArray(m.message?.content)) {
-      for (const b of m.message.content) if (b.type === "tool_result") {
-        const ev = run.events.find((x) => x.kind === "tool" && x.id === b.tool_use_id) as any;
-        if (ev) {
-          if (/graphic|title|badge|build|anim/i.test(ev.label) || drawing) drawn();
-          ev.status = b.is_error ? "error" : "ok";
-          if (b.is_error) ev.detail = (typeof b.content === "string" ? b.content : b.content?.map((c: any) => c.text ?? "").join(" ") ?? "").slice(0, 400);
-        }
-      }
-    } else if (m.type === "result") result = m;
-    else return;
+      if (had) had.label = label; else run.events.push({ kind: "tool", id: h.id, label, status: "running" });
+    } else if (h.type === "json") {
+      if (!drawing || !/graphic|Drawing|Building/i.test(tool(h.id)?.label ?? "")) return;
+      drawing.json += h.delta;
+      void draw(false).catch(() => {});
+      return;
+    } else {
+      const ev = tool(h.id);
+      if (!ev) return;
+      drawn();
+      ev.status = h.error ? "error" : "ok";
+      if (h.error) ev.detail = h.error;
+    }
     changed(run);
-  });
-  const finish = (code: number | null, spawnError?: string) => {
+  };
+  const finish = (error?: string) => {
     if (!procs.delete(run.id)) return;
     tokens.delete(token);
     drawn();
     run.endedAt = Date.now();
-    if (run.status === "running") {
-      if (result && !result.is_error) run.status = "done";
-      else {
-        run.status = "error";
-        run.error = spawnError ?? (result?.result || err.trim() || `Claude exited with code ${code}`);
-      }
-    }
+    if (run.status === "running") { run.status = error === undefined ? "done" : "error"; if (error !== undefined) run.error = error.slice(0, 600) || `${info.name} stopped unexpectedly`; }
     run.events = run.events.filter((e) => e.kind === "tool" || e.text.trim());
     for (const e of run.events) if (e.kind === "tool" && e.status === "running") e.status = "error";
     cuts.get(run.id)?.done();
@@ -213,14 +176,19 @@ export async function startRun(o: { projectId: string; prompt: string; role?: st
     changed(run);
     void persist(run.projectId).catch(() => {});
   };
-  child.on("error", (e) => finish(null, e.message));
-  child.on("close", (code) => finish(code));
+  procs.set(run.id, { stop: () => {}, done: Promise.resolve() });
+  try {
+    const job = await launch(engine, { id: run.id, system: project.still ? SYSTEM + STILL : SYSTEM, prompt, url: `http://127.0.0.1:${process.env.EDITOR_PORT}/mcp/${token}`, model, resume, on });
+    procs.set(run.id, job);
+    job.done.then(() => finish(), (e: Error) => finish(e.message));
+    if (run.status !== "running") job.stop(); // stopped while it was starting
+  } catch (e) { finish((e as Error).message); if (!o.parentId) throw e; return run; }
   changed(run);
   if (team) {
     let done = () => {};
     const ready = new Promise<void>((ok) => (done = ok));
     cuts.set(run.id, { ready, done, note: "", final: false });
-    for (const c of helpers) await startRun({ projectId: o.projectId, prompt: o.prompt, role: c.role, parentId: run.id, crew: true, size, model: helperModel(model), context: o.context })
+    for (const c of helpers) await startRun({ projectId: o.projectId, prompt: o.prompt, role: c.role, parentId: run.id, crew: true, size, engine, model: helperModel(engine, model), context: o.context, templates: style })
       .catch((e) => console.error(`${c.role} could not start:`, e.message));
   }
   return run;
@@ -245,7 +213,7 @@ export function stopRun(id: string) {
   for (const k of family(id)) if (k !== id) stopRun(k); // also when the lead itself has already finished
   if (!r || !c || r.status !== "running") return;
   r.status = "stopped";
-  c.kill();
+  c.stop();
   changed(r);
 }
 export const stopAll = () => [...procs.keys()].forEach(stopRun);

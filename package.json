@@ -1,14 +1,22 @@
 {
-  "name": "claude-video-editor",
+  "name": "prompt-video-editor",
   "version": "0.1.0",
   "private": true,
+  "description": "Describe an edit and watch a crew of AI agents make it on a real timeline, on your own computer.",
+  "author": "Fardin Rahaman",
+  "license": "MIT",
+  "engines": { "node": ">=22" },
   "type": "module",
   "scripts": {
+    "setup": "node setup.mjs",
     "start": "tsx server/index.ts",
+    "dev": "tsx server/dev.ts",
     "test": "tsx --test shared/*.test.ts server/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.25.0",
     "@modelcontextprotocol/sdk": "1.32.3",
     "@remotion/bundler": "4.0.551",
     "@remotion/google-fonts": "4.0.551",

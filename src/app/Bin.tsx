@@ -1,53 +1,36 @@
-import { AudioLines, Blocks, Captions, Flag, Film, History, Library, Pause, Play, Plus, Search, Sparkles, Trash2, WandSparkles } from "lucide-react";
-import { Player, Thumbnail } from "@remotion/player";
-import { type FC, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { AudioLines, Blocks, Captions, Flag, Film, History, Library, MonitorPlay, Pause, Play, Plus, Search, Sparkles, Trash2, WandSparkles } from "lucide-react";
+import { type FC, type ReactNode, Suspense, lazy, useEffect, useRef, useState } from "react";
 import type { Sound } from "../../server/sfx.ts";
 import type { Saved } from "../../server/library.ts";
 import { ANIMATIONS, LAYOUTS } from "../../shared/auto.ts";
-import { ELEMENTS, type Element } from "../../shared/elements.ts";
+import { ELEMENTS } from "../../shared/elements.ts";
 import { LOOKS, lookFilter } from "../../shared/looks.ts";
-import { type Clip, TRANSITIONS } from "../../shared/model.ts";
-import { LookFilter } from "../remotion/Effects.tsx";
-import { MotionGraphic } from "../remotion/Motion.tsx";
+import { TRANSITIONS } from "../../shared/model.ts";
+import { LookFilter } from "../remotion/Look.tsx";
 import { addElement } from "./actions.ts";
 import { animate, process, run, transition } from "./commands.ts";
 import { AgentPanel } from "./AgentPanel.tsx";
 import { MediaPanel } from "./MediaPanel.tsx";
 import { api, attempt, edit, get, getFrame, notify, seek, set, timecode, useStore, working } from "./store.ts";
-import { TranscriptPanel } from "./TranscriptPanel.tsx";
+const TranscriptPanel = lazy(() => import("./TranscriptPanel.tsx").then((m) => ({ default: m.TranscriptPanel })));
 
-const TABS: [string, string, FC][] = [["media", "Media", Film], ["elements", "Titles", Blocks], ["effects", "Effects", WandSparkles], ["sounds", "Sounds", AudioLines], ["saved", "Saved", Library], ["words", "Transcript", Captions], ["markers", "Markers", Flag], ["history", "History", History]];
+const TABS: [string, string, FC][] = [["media", "Media", Film], ["broll", "B-roll", MonitorPlay], ["elements", "Titles", Blocks], ["effects", "Effects", WandSparkles], ["sounds", "Sounds", AudioLines], ["saved", "Saved", Library], ["words", "Transcript", Captions], ["markers", "Markers", Flag], ["history", "History", History]];
 
 /** In a narrow window the agent shares this column instead of having its own. */
 export function Bin({ agent }: { agent?: boolean }) {
-  const chosen = useStore((s) => s.bin), tab = chosen === "agent" && !agent ? "media" : chosen, tabs = agent ? [["agent", "Agent", Sparkles] as (typeof TABS)[number], ...TABS] : TABS;
-  const body: Record<string, ReactNode> = { media: <MediaPanel />, elements: <Elements />, effects: <Effects />, sounds: <Sounds />, saved: <SavedItems />, words: <TranscriptPanel />, markers: <Markers />, history: <HistoryList /> };
+  const chosen = useStore((s) => s.bin), still = useStore((s) => !!s.project!.still), mine = still ? TABS.filter(([id]) => ["media", "elements", "effects", "saved", "history"].includes(id)) : TABS, tabs = agent ? [["agent", "Agent", Sparkles] as (typeof TABS)[number], ...mine] : mine;
+  const tab = tabs.some(([id]) => id === chosen) ? chosen : "media";
+  const body: Record<string, ReactNode> = { media: <MediaPanel />, broll: <Suspense fallback={null}><Broll /></Suspense>, elements: <Elements />, effects: <Effects />, sounds: <Sounds />, saved: <SavedItems />, words: <Suspense fallback={null}><TranscriptPanel /></Suspense>, markers: <Markers />, history: <HistoryList /> };
   return <><nav className={agent ? "tabs three" : "tabs"} role="tablist">{tabs.map(([id, label, Icon]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => set({ bin: id })}><Icon />{label}</button>)}</nav>{agent ? <div className="agentbox" hidden={tab !== "agent"}><AgentPanel /></div> : null}{tab === "agent" ? null : <div className="panel" key={tab}>{body[tab]}</div>}</>;
 }
 
-const compiled = new Map<string, string>();
-let loading: Promise<void> | undefined;
-/** Built-in graphics, compiled once by the server. */
-export function useCompiled() {
-  const [, bump] = useState(0);
-  useEffect(() => { loading ??= api<Record<string, string>>("/elements").then((r) => { for (const [k, v] of Object.entries(r)) compiled.set(k, v); }).catch(() => { loading = undefined; }); void loading?.then(() => bump(1)); }, []);
-  return compiled;
-}
-const Preview = ({ clip }: { clip: Clip }) => <MotionGraphic clip={clip} quiet />;
-
-function Tile({ e }: { e: Element }) {
-  const [hover, setHover] = useState(false), js = useCompiled().get(e.name);
-  const duration = Math.round(e.seconds * 30);
-  const props = useMemo(() => ({ clip: { kind: "motion", name: e.name, compiled: js, text: e.text, color: e.color, accent: e.accent, duration } as unknown as Clip }), [e, js, duration]);
-  const size = { component: Preview, inputProps: props, durationInFrames: duration, fps: 30, compositionWidth: 1080, compositionHeight: 1080, style: { width: "100%", aspectRatio: "1" } } as const;
-  return <button className="tile" title={`${e.name}: click to add at the playhead`} draggable onDragStart={(d) => d.dataTransfer.setData("text/element", e.name)} onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)} onClick={() => addElement(e)}>
-    <div>{js ? hover ? <Player {...size} autoPlay loop controls={false} acknowledgeRemotionLicense numberOfSharedAudioTags={0} /> : <Thumbnail {...size} frameToDisplay={Math.round(duration * 0.45)} /> : null}</div>{e.name}</button>;
-}
+const Broll = lazy(() => import("./Broll.tsx"));
+const Tile = lazy(() => import("./Tile.tsx"));
 function Elements() {
   const [q, setQ] = useState("");
   const list = ELEMENTS.filter((e) => `${e.name} ${e.group}`.toLowerCase().includes(q.toLowerCase()));
   return <><Find value={q} onChange={setQ} label="Search titles and shapes" /><div className="row2 pad-x"><button onClick={() => run("text")}><Plus />Text</button><button onClick={() => run("captions")}><Plus />Captions</button><button onClick={() => run("adjust")}><Plus />Adjustment</button></div>
-    {(["Titles", "Callouts", "Shapes", "Backgrounds"] as const).map((g) => { const es = list.filter((e) => e.group === g); return es.length ? <section key={g} className="group"><h3>{g}</h3><div className="tiles">{es.map((e) => <Tile key={e.name} e={e} />)}</div></section> : null; })}</>;
+    {(["Titles", "Callouts", "Shapes", "Backgrounds"] as const).map((g) => { const es = list.filter((e) => e.group === g); return es.length ? <section key={g} className="group"><h3>{g}</h3><div className="tiles">{es.map((e) => <Suspense key={e.name} fallback={<button className="tile" onClick={() => addElement(e)}><div />{e.name}</button>}><Tile e={e} /></Suspense>)}</div></section> : null; })}</>;
 }
 const Find = ({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) => <label className="search"><Search /><input aria-label={label} placeholder={label} value={value} onChange={(e) => onChange(e.target.value)} /></label>;
 

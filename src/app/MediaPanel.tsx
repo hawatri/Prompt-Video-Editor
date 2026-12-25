@@ -1,6 +1,7 @@
 import { AudioLines, Film, Image, Plus, Star, Upload } from "lucide-react";
 import { useState } from "react";
 import type { Asset } from "../../shared/model.ts";
+import { AimPick } from "./Mention.tsx";
 import { addAsset } from "./actions.ts";
 import { api, attempt, chooseFiles, edit, useStore } from "./store.ts";
 
@@ -23,6 +24,7 @@ export function MediaPanel() {
           </div>
           <div><b title={a.name}>{a.role ? <em className="ref">Reference</em> : null}{a.name}</b>
             <small className={a.status === "error" ? "bad" : ""} title={a.error}>{[a.duration ? `${a.duration.toFixed(1)}s` : "", words(a)].filter(Boolean).join(" · ")}</small>
+            {a.role ? <AimPick a={a} /> : null}
             {a.hasAudio && a.status === "ready" && a.transcriptStatus !== "queued" && a.transcriptStatus !== "running" ? <select aria-label={`Transcribe ${a.name}`} value="" onChange={(e) => attempt(api(`/projects/${p.id}/transcribe/${a.id}`, { language: e.target.value === "auto" ? "" : e.target.value }))}>
               <option value="" disabled>{a.transcript ? "Transcribe again" : "Transcribe"}</option><option value="auto">Detect language</option><option value="en">English</option><option value="hi">Hindi</option><option value="es">Spanish</option></select> : null}
           </div>
@@ -30,7 +32,7 @@ export function MediaPanel() {
           <button className="icon" aria-label={`Add ${a.name} to the timeline`} title="Add to the timeline" onClick={() => addAsset(a)}><Plus /></button></span>
         </div>
       ))}
-      {!p.assets.length && !uploads.length ? <p className="dim">Files from the same drive are linked into the project folder, so they take no extra space. Nothing is uploaded anywhere, except the frames and transcripts an agent looks at, which go to Claude.</p> : null}
+      {!p.assets.length && !uploads.length ? <p className="dim">Files from the same drive are linked into the project folder, so they take no extra space. Nothing is uploaded anywhere, except the frames and transcripts an agent looks at, which go to the AI you chose in Settings.</p> : null}
     </div>
   );
 }

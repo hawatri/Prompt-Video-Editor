@@ -1,3 +1,4 @@
+import { taskOf } from "../../shared/crew.ts";
 import { useEffect, useRef, useState } from "react";
 import { CURSOR_COLORS, type Target, clipShowing } from "../../shared/cursor.ts";
 import { type Run, cursorFresh, cursorOf, get, staged, useStore } from "./store.ts";
@@ -99,7 +100,7 @@ function Cursor({ run, order }: { run: Run; order: number }) {
   return (
     <div ref={el} className={run.status === "running" ? "cursor" : "cursor leaving"} data-cursor={run.id} style={{ "--c": color } as React.CSSProperties}>
       <svg viewBox="0 0 22 22"><path d="M2 2l6.2 17 3-7.4L19 8.4z" fill={color} stroke="#17181a" strokeWidth="1.6" strokeLinejoin="round" /></svg>
-      <div><b>{run.name ?? run.role}</b><span>{label}{label === "Thinking" || label.startsWith("Waiting") ? <i className="dots" /> : null}</span></div>
+      <div><b>{run.name ?? run.role}{taskOf(run) ? <small> ({taskOf(run)})</small> : null}</b><span>{label}{label === "Thinking" || label.startsWith("Waiting") ? <i className="dots" /> : null}</span></div>
     </div>
   );
 }

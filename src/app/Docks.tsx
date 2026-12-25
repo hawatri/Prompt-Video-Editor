@@ -156,7 +156,7 @@ export function DeliverPanel() {
   const [format, setFormat] = useState("mp4"), [quality, setQuality] = useState("best"), [scale, setScale] = useState(1), [captions, setCaptions] = useState(true), [ranged, setRanged] = useState(true);
   const hasRange = p.inPoint != null || p.outPoint != null, video = FORMATS.find((x) => x[0] === format)![3] === "Video";
   const even = (n: number) => Math.round((n * scale) / 2) * 2;
-  return <div className="panel deliver"><h2>Export</h2>
+  return <div className="panel deliver">
     {["Video", "Audio and text", "Other editors"].map((g) => <section key={g}><h3>{g}</h3>{FORMATS.filter((x) => x[3] === g).map(([id, label, note]) => <label key={id} className={id === format ? "fmt on" : "fmt"}><input type="radio" name="fmt" checked={id === format} onChange={() => setFormat(id)} /><b>{label}</b><small>{note}</small></label>)}</section>)}
     <section><h3>Settings</h3>
       {video ? <><div className="field"><label><span>Size</span><select value={scale} onChange={(e) => setScale(+e.target.value)}>{[0.25, 0.5, 0.75, 1, 1.5, 2].map((s) => <option key={s} value={s}>{Math.round((p.width * s) / 2) * 2}×{Math.round((p.height * s) / 2) * 2}</option>)}</select></label></div>

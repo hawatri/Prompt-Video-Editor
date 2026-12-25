@@ -1,16 +1,17 @@
-import { FolderOpen, Trash2, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Film, FolderOpen, Image, Rows3, Settings as Gear, Share, SlidersHorizontal, Sparkles, Trash2, X } from "lucide-react";
+import { type DragEvent, type ReactNode, Suspense, lazy, useEffect, useRef, useState } from "react";
 import type { Project } from "../../shared/model.ts";
 import { AgentCursors } from "./AgentCursors.tsx";
 import { AgentPanel } from "./AgentPanel.tsx";
 import { Bin } from "./Bin.tsx";
-import { ContextMenu, Dialogs, Pages, Split, TopBar } from "./Chrome.tsx";
+import { ContextMenu, Dialogs, Pages, PaneBar, Rail, Split, TopBar } from "./Chrome.tsx";
 import { onKey, run } from "./commands.ts";
-import { ColourDock, DeliverPanel, MasterMeter, MixerDock } from "./Docks.tsx";
+import { PANES, type Pane, solo } from "./link.ts";
+import { Welcome } from "./Settings.tsx";
 import { Inspector } from "./Inspector.tsx";
 import { Preview } from "./Preview.tsx";
 import { TimelinePanel } from "./TimelinePanel.tsx";
-import { api, ask, attempt, connect, disconnect, importFiles, set, useStore } from "./store.ts";
+import { api, ask, attempt, connect, disconnect, get, importFiles, loadConfig, set, useStore } from "./store.ts";
 
 const FORMATS = [["9:16", 1080, 1920, "Reels, Shorts"], ["16:9", 1920, 1080, "YouTube"], ["1:1", 1080, 1080, "Square"], ["4:5", 1080, 1350, "Feed"]] as const;
 
@@ -39,7 +40,7 @@ function Start() {
         <button className="primary">Create</button>
       </form>
       <section>
-        <h2>Recent</h2>
+        <header><h2>Recent</h2><button className="icon" onClick={() => { void loadConfig(); set({ dialog: "settings" }); }}><Gear />Settings</button></header>
         {list === null ? <p className="dim">Loading…</p> : list.length ? <ul>{list.map((p) => (
           <li key={p.id}><a href={"#" + p.id}><FolderOpen /><span>{p.name}</span><time>{new Date(p.updatedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</time></a><button className="icon" aria-label={`Delete ${p.name}`} title="Delete project" onClick={async () => { const v = await ask(`Type DELETE to permanently delete “${p.name}” and its files`); if (v?.trim().toUpperCase() === "DELETE" && (await attempt(api(`/projects/${p.id}/delete`, {})))) setList((l) => l!.filter((x) => x.id !== p.id)); }}><Trash2 /></button></li>
         ))}</ul> : <p className="dim">Projects you create will show up here.</p>}
@@ -48,41 +49,95 @@ function Start() {
   );
 }
 
-function Editor() {
-  const l = useStore((s) => s.layout), w = useStore((s) => s.workspace);
-  const [over, setOver] = useState(false), [wide, setWide] = useState(innerWidth);
-  // Smaller windows share columns: first agent + media, then the inspector takes turns with them.
-  const narrow = wide < 1320, tiny = wide < 860, selected = useStore((s) => s.selection.length > 0);
-  const side = w === "deliver" || (l.showSide && (!tiny || selected)), bin = (l.showBin || narrow) && !(tiny && side);
-  useEffect(() => { const o = new ResizeObserver(() => setWide(document.documentElement.clientWidth)); o.observe(document.documentElement); return () => o.disconnect(); }, []);
-  useEffect(() => { if (narrow) set({ bin: "agent" }); }, [narrow]);
+const ColourDock = lazy(() => import("./Docks.tsx").then((m) => ({ default: m.ColourDock }))), MixerDock = lazy(() => import("./Docks.tsx").then((m) => ({ default: m.MixerDock })));
+const DeliverPanel = lazy(() => import("./Docks.tsx").then((m) => ({ default: m.DeliverPanel }))), MasterMeter = lazy(() => import("./Docks.tsx").then((m) => ({ default: m.MasterMeter })));
+const Thumbs = lazy(() => import("./Thumbs.tsx"));
+const width = () => document.documentElement.clientWidth;
+
+/** The right-hand column: what it shows depends on the page. */
+function Side() {
+  const w = useStore((s) => (s.project!.still ? "edit" : s.workspace));
+  return <Suspense fallback={null}>{w === "deliver" ? <DeliverPanel /> : w === "thumbs" ? <Thumbs /> : <Inspector />}</Suspense>;
+}
+
+/** Dropping files anywhere, cursors, menus: the same around every layout. */
+function Shell({ className, children }: { className: string; children: ReactNode }) {
+  const [over, setOver] = useState(false), ask = useStore((s) => !solo && s.welcome && !!s.config && !s.config.settings.asked), asked = useRef(false);
+  if (ask) asked.current = true;
+  useEffect(() => { if (!get().config) void loadConfig(); }, []);
   useEffect(() => { const f = () => setOver(false); addEventListener("dropped", f); return () => removeEventListener("dropped", f); }, []);
-  const files = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
-  const dock = w === "colour" ? 290 : w === "audio" ? 270 : 0;
+  const files = (e: DragEvent) => e.dataTransfer.types.includes("Files");
   return (
-    <div className={`editor ws-${w}`} onDragOver={(e) => { if (files(e)) { e.preventDefault(); setOver(true); } }}
+    <div className={className} onDragOver={(e) => { if (files(e)) { e.preventDefault(); setOver(true); } }}
       onDragLeave={(e) => { if (!e.relatedTarget) setOver(false); }}
       onDrop={(e) => { if (files(e)) { e.preventDefault(); setOver(false); set({ bin: "media" }); void importFiles([...e.dataTransfer.files]); } }}>
-      <TopBar />
-      <div className="body">
-        {l.showAgent && !narrow ? <><aside className="left" style={{ width: l.agent }}><div className="bar">Agent</div><AgentPanel /></aside><Split of="agent" dir={1} /></> : null}
-        <div className="work">
-          <div className="upper">
-            {bin ? <><aside className="bin" style={{ width: narrow ? Math.min(l.bin, tiny ? 230 : 270) : l.bin }}><Bin agent={narrow} /></aside><Split of="bin" dir={1} /></> : null}
-            <Preview onImport={() => run("import")} />
-            {side ? <><Split of="side" dir={-1} /><aside className="right" style={{ width: narrow ? Math.min(l.side, tiny ? 230 : 250) : l.side }}>{w === "deliver" ? <DeliverPanel /> : <Inspector />}</aside></> : null}
-          </div>
-          <Split of="time" dir={-1} />
-          <div className="lower" style={{ height: dock ? Math.min(l.time, 210) : l.time }}><TimelinePanel /><MasterMeter /></div>
-          {dock ? <div style={{ height: dock }} className="dockbox">{w === "colour" ? <ColourDock /> : <MixerDock />}</div> : null}
-        </div>
-      </div>
-      <Pages />
+      {children}
       <AgentCursors />
       <ContextMenu />
+      {asked.current ? <Welcome /> : null}
       {over ? <div className="drop">Drop to import</div> : null}
     </div>
   );
+}
+
+function Editor() {
+  const [wide, setWide] = useState(width), [high, setHigh] = useState(innerHeight);
+  useEffect(() => { const o = new ResizeObserver(() => { setWide(width()); if (!document.activeElement?.matches("input, textarea")) setHigh(innerHeight); }); o.observe(document.documentElement); return () => o.disconnect(); }, []);
+  return wide < 700 || (high < 480 && wide < 1000) ? <Phone /> : <Desk wide={wide} />;
+}
+
+function Desk({ wide }: { wide: number }) {
+  const l = useStore((s) => s.layout), still = useStore((s) => !!s.project!.still), w = useStore((s) => (s.project!.still ? "edit" : s.workspace)), out = useStore((s) => s.out);
+  // Smaller windows share columns: first agent + media, then the inspector takes turns with them.
+  const narrow = wide < 1320, tiny = wide < 860, selected = useStore((s) => s.selection.length > 0), page = w === "deliver" || w === "thumbs";
+  const side = !out.side && (page || (l.showSide && (!tiny || selected))), agent = l.showAgent && !out.agent, bin = !out.bin && l.showBin && !(tiny && side);
+  const shot = l.showPreview && !out.preview, time = !still && l.showTime && !out.time;
+  useEffect(() => { if (narrow && !get().out.agent) set({ bin: "agent" }); }, [narrow]);
+  const dock = w === "colour" ? 290 : w === "audio" ? 270 : 0, sideW = narrow ? Math.min(l.side, tiny ? 230 : 250) : l.side;
+  return <Shell className={`editor ws-${w}${shot ? "" : " noshot"}`}>
+    <TopBar />
+    <div className="body">
+      {narrow ? null : agent ? <><aside className="left" style={{ width: l.agent }}><PaneBar pane="agent" /><AgentPanel /></aside><Split of="agent" dir={1} /></> : <Rail pane="agent" />}
+      <div className="work">
+        <div className="upper">
+          {bin ? <><aside className="bin" style={{ width: narrow ? Math.min(l.bin, tiny ? 230 : 270) : l.bin }}><PaneBar pane="bin" title={narrow && !out.agent ? "Agent and media" : undefined} /><Bin agent={narrow && !out.agent} /></aside><Split of="bin" dir={1} /></> : tiny && side && !out.bin ? null : <Rail pane="bin" />}
+          {shot ? <Preview onImport={() => run("import")} /> : <Rail pane="preview" />}
+          {side ? <>{shot ? <Split of="side" dir={-1} /> : null}<aside className="right" style={{ width: page && w === "thumbs" ? Math.max(sideW, tiny ? 260 : 320) : sideW }}><PaneBar pane="side" title={w === "deliver" ? "Export" : w === "thumbs" ? "Thumbnails" : undefined} /><Side /></aside></> : tiny && !out.side && l.showSide ? null : <Rail pane="side" />}
+        </div>
+        {still ? null : time ? <><Split of="time" dir={-1} /><div className="lower" style={shot ? { height: dock ? Math.min(l.time, 210) : l.time } : undefined}><TimelinePanel />{out.preview ? null : <Suspense fallback={null}><MasterMeter /></Suspense>}</div></> : <Rail pane="time" row />}
+        {dock ? <div style={{ height: dock }} className="dockbox"><Suspense fallback={null}>{w === "colour" ? <ColourDock /> : <MixerDock />}</Suspense></div> : null}
+      </div>
+    </div>
+    <Pages />
+  </Shell>;
+}
+
+/** Phones: the picture stays on top, one tool at a time below it, thumb-reach tabs at the bottom. */
+function Phone() {
+  const w = useStore((s) => s.workspace), bin = useStore((s) => s.bin), still = useStore((s) => !!s.project!.still), working = useStore((s) => s.runs.some((r) => r.status === "running"));
+  const [tab, setTab] = useState("agent"), first = useRef(true);
+  const tabs = ([["agent", "Agent", Sparkles], ["bin", "Media", Film], ["time", "Timeline", Rows3], ["side", still ? "Layers" : "Adjust", SlidersHorizontal], ["thumbs", "Thumbs", Image], ["deliver", "Export", Share]] as const).filter(([id]) => !still || !["time", "thumbs", "deliver"].includes(id));
+  // commands that open a page or a list bring its tab forward
+  useEffect(() => { if (w === "thumbs" || w === "deliver") setTab(w); else setTab((t) => (t === "thumbs" || t === "deliver" ? "time" : t)); }, [w]);
+  useEffect(() => { if (first.current) { first.current = false; if (bin === "agent") set({ bin: "media" }); } else setTab("bin"); }, [bin]);
+  const go = (id: string) => { setTab(id); if (!still) set({ workspace: id === "thumbs" || id === "deliver" ? id : "edit" }); };
+  return <Shell className="editor phone">
+    <TopBar />
+    <Preview phone onImport={() => run("import")} />
+    <div className="sheet">{tab === "agent" ? <AgentPanel /> : tab === "bin" ? <aside className="bin"><Bin /></aside> : tab === "time" ? <TimelinePanel /> : <aside className="right"><Side /></aside>}</div>
+    <nav className="tabbar" role="tablist" aria-label="Tools">{tabs.map(([id, label, Icon]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => go(id)}><Icon />{label}{id === "agent" && working ? <i className="dot live" /> : null}</button>)}</nav>
+  </Shell>;
+}
+
+/** A window that holds just one panel. */
+function Solo({ pane }: { pane: Pane }) {
+  const name = useStore((s) => s.project!.name), [quiet, setQuiet] = useState(() => pane === "preview" && navigator.userActivation?.hasBeenActive === false);
+  useEffect(() => { document.title = `${PANES[pane]}: ${name}`; }, [name, pane]);
+  useEffect(() => { if (!quiet) return; const f = () => setQuiet(false); addEventListener("pointerdown", f); addEventListener("keydown", f); return () => { removeEventListener("pointerdown", f); removeEventListener("keydown", f); }; }, [quiet]);
+  return <Shell className={`editor solo solo-${pane}`}>
+    {pane === "preview" ? <Preview onImport={() => run("import")} /> : pane === "time" ? <TimelinePanel /> : <aside className={pane === "side" ? "right" : pane === "bin" ? "bin" : "left"}><PaneBar pane={pane} title={`${PANES[pane]}, ${name}`} />{pane === "agent" ? <AgentPanel /> : pane === "bin" ? <Bin /> : <Side />}</aside>}
+    {quiet ? <button className="wake">Click once to allow sound in this window</button> : null}
+  </Shell>;
 }
 
 export function App() {
@@ -97,7 +152,7 @@ export function App() {
   useEffect(() => { if (!id) return; connect(id); return disconnect; }, [id]);
   return <>
     <Dialogs />
-    {!id ? <Start /> : ready ? <Editor key={id} /> : <main className="start"><p className="dim">Opening…</p></main>}
+    {!id ? <Start /> : ready ? (solo ? <Solo pane={solo} /> : <Editor key={id} />) : <main className="start"><p className="dim">Opening…</p></main>}
     {notice ? <div role="status" className={notice.bad ? "notice bad" : "notice"}>{notice.text}<button className="icon" aria-label="Dismiss" onClick={() => set({ notice: null })}><X /></button></div> : null}
   </>;
 }

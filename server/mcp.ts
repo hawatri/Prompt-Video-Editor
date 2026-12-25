@@ -4,14 +4,20 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { timelineWords } from "../shared/captions.ts";
 import {
-  type Asset, type Clip, type Project, ANIMATABLE, BLENDS, CAPTION_STYLES, FONTS, NEUTRAL, TEXT_ANIMATIONS, TEXT_STYLES, TRANSITIONS,
+  type Asset, type Clip, type Project, AIMS, ANIMATABLE, BLENDS, CAPTION_STYLES, FONTS, NEUTRAL, TEXT_ANIMATIONS, TEXT_STYLES, TRANSITIONS,
   clipEnd, isMedia, projectDuration, sourceTime, uid,
 } from "../shared/model.ts";
 import { EFFECTS, LOOK_NAMES } from "../shared/looks.ts";
 import { type Op, EditError, applyOps } from "../shared/ops.ts";
+import { cutOut, grabFrame, makeImage, placePicture, shapeOf } from "./pictures.ts";
+import { addStock, searchStock } from "./stock.ts";
+import { helperModel } from "./engines.ts";
 import { CREW } from "../shared/crew.ts";
-import { studyStyle } from "./reference.ts";
-import { type Run, cutIsFinal, cutReady, helperModel, startRun, waitForChildren, waitForCut } from "./agents.ts";
+import { behindState } from "../shared/person.ts";
+import { peopleDone, peopleState, personReady } from "./people.ts";
+import { compareStyles, studyStyle } from "./reference.ts";
+import { kitItem, readTemplate, templateNote, templates } from "./templates.ts";
+import { type Run, cutIsFinal, cutReady, startRun, waitForChildren, waitForCut } from "./agents.ts";
 import { ANIMATIONS, LAYOUTS, animation, beatFrames, duck } from "../shared/auto.ts";
 import { ELEMENTS } from "../shared/elements.ts";
 import { PROCESSES, freeze, process as processMedia, splitScenes } from "./jobs.ts";
@@ -36,9 +42,9 @@ const asset = (p: Project, id: string): Asset => {
 
 export function describe(p: Project): string {
   const s = (f: number) => n(f / p.fps).toFixed(3);
-  const out = [`"${p.name}" ${p.width}x${p.height} @ ${p.fps}fps (1 frame = ${n(1 / p.fps, 4)}s), length ${p.clips.length ? s(projectDuration(p)) : 0}s`, "", "MEDIA"];
+  const out = [`${p.still ? "STILL PICTURE " : ""}"${p.name}" ${p.width}x${p.height} @ ${p.fps}fps (1 frame = ${n(1 / p.fps, 4)}s), length ${p.clips.length ? s(projectDuration(p)) : 0}s`, "", "MEDIA"];
   for (const a of [...p.assets].sort((x, y) => +!!x.role - +!!y.role))
-    out.push((a.role ? "REFERENCE, style guide only: " : "") + (`${a.id} ${a.kind} "${a.name}" ${a.kind === "image" ? "" : n(a.duration, 2) + "s "}${a.width ? `${a.width}x${a.height} ` : ""}${a.bpm ? a.bpm + "bpm " : ""}` +
+    out.push((a.role ? `REFERENCE, style guide only${a.aim ? `, for its ${AIMS[a.aim].toLowerCase()}` : ""}: ` : "") + (`${a.id} ${a.kind} "${a.name}" ${a.kind === "image" ? "" : n(a.duration, 2) + "s "}${a.width ? `${a.width}x${a.height} ` : ""}${a.bpm ? a.bpm + "bpm " : ""}` +
       `[${a.status}${a.kind === "video" && !a.hasAudio ? ", no sound" : ""}${a.transcriptStatus ? ", transcript " + a.transcriptStatus : ""}]`));
   if (!p.assets.length) out.push("(none imported)");
   out.push("", "TRACKS, top layer first");
@@ -54,6 +60,7 @@ export function describe(p: Project): string {
       if (c.scale !== 1) bits.push(`scale ${c.scale}`);
       if (c.opacity !== 1) bits.push(`opacity ${c.opacity}`);
       if (c.look && c.look !== "none") bits.push(`look ${c.look} ${c.lookStrength ?? 1}`);
+      if (c.behind) bits.push({ none: "behind person, but no picture is under it", waiting: "behind person (cut-out being made)", empty: "behind person, but nobody was found there", ready: "behind person" }[behindState(p, c)]);
       if (c.groupId) bits.push(`group ${c.groupId}`);
       if (c.disabled) bits.push("DISABLED");
       for (const k of ["crop", "mask", "chroma", "lift", "gamma", "gain"] as const) if (c[k]) bits.push(`${k} ${JSON.stringify(c[k])}`);
@@ -82,6 +89,8 @@ const grade = {
 };
 const look = {
   ...grade,
+  behind_person: z.boolean().optional().describe("text, captions, graphics, images: true puts this clip behind the people in the footage under it, so a head or shoulder covers part of it. Works on any clip with a person"),
+  outline: z.number().min(0).max(60).optional().describe("px, a solid edge around text or a cut-out"), outline_color: z.string().optional(),
   blend: z.enum(BLENDS).optional(), flip_x: z.boolean().optional(), flip_y: z.boolean().optional(), disabled: z.boolean().optional(),
   crop: z.object({ l: z.number(), t: z.number(), r: z.number(), b: z.number() }).optional().describe("fractions of the frame cut from each side"),
   mask: z.object({ shape: z.enum(["ellipse", "rectangle"]), x: z.number(), y: z.number(), w: z.number(), h: z.number(), feather: z.number(), round: z.number(), invert: z.boolean() }).nullable().optional().describe("fractions of the frame; x,y from centre; feather and round 0..1; null removes it"),
@@ -104,7 +113,7 @@ const toPatch = (l: Look, fps: number): Partial<Clip> => {
     name: l.name, x: l.x, y: l.y, scale: l.scale, rotation: l.rotation, opacity: l.opacity, volume: l.volume, fadeIn: f(l.fade_in), fadeOut: f(l.fade_out),
     fit: l.fit, transition: l.transition, transitionFrames: f(l.transition_duration) ?? (l.transition && l.transition !== "none" ? Math.round(fps * 0.4) : undefined),
     text: l.text, color: l.color, accent: l.accent, font: l.font, fontSize: l.font_size, textStyle: l.text_style, animation: l.animation,
-    blend: l.blend, flipX: l.flip_x, flipY: l.flip_y, disabled: l.disabled, crop: l.crop, mask: (l.mask === null ? undefined : l.mask) as Clip["mask"], chroma: (l.chroma === null ? undefined : l.chroma) as Clip["chroma"],
+    behind: l.behind_person, outline: l.outline, outlineColor: l.outline_color, blend: l.blend, flipX: l.flip_x, flipY: l.flip_y, disabled: l.disabled, crop: l.crop, mask: (l.mask === null ? undefined : l.mask) as Clip["mask"], chroma: (l.chroma === null ? undefined : l.chroma) as Clip["chroma"],
     temperature: l.temperature, tint: l.tint, hue: l.hue, vignette: l.vignette, grain: l.grain, sharpen: l.sharpen, lift: l.lift as Clip["lift"], gamma: l.gamma as Clip["gamma"], gain: l.gain as Clip["gain"],
     look: l.look, lookStrength: l.look_strength, brightness: l.brightness, contrast: l.contrast, saturation: l.saturation, blur: l.blur,
     wordsPerLine: l.words_per_line, uppercase: l.uppercase,
@@ -221,7 +230,9 @@ export function pauses(p: Project, trackId: string, min: number, keep: number): 
 
 /** Add a library sound so that it is heard exactly at `at` seconds. */
 export async function placeSound(pid: string, sound: string, at: number, o: { volume?: number; duration?: number; track?: string }, save: (ops: Op[], label: string) => Promise<unknown>) {
-  const a = await addSound(pid, sound);
+  return placeAudio(pid, await addSound(pid, sound), at, o, save);
+}
+async function placeAudio(pid: string, a: Asset, at: number, o: { volume?: number; duration?: number; track?: string }, save: (ops: Op[], label: string) => Promise<unknown>) {
   for (let i = 0; i < 60 && (await getProject(pid)).assets.find((x) => x.id === a.id)?.status === "processing"; i++) await new Promise((r) => setTimeout(r, 150));
   const p = await getProject(pid), l = await levels(pid, a.id), max = l ? l.peak.reduce((m, x) => Math.max(m, x), 0) : 0;
   const onset = l ? Math.max(0, l.peak.findIndex((x) => x > max * 0.12)) * 0.01 : 0;
@@ -229,13 +240,24 @@ export async function placeSound(pid: string, sound: string, at: number, o: { vo
   const free = o.track ?? p.tracks.find((t) => t.kind === "audio" && t.sync && !t.locked && !p.clips.some((c) => c.trackId === t.id && c.start < start + duration && clipEnd(c) > start))?.id;
   const ops: Op[] = free ? [] : [{ type: "addTrack", kind: "audio", name: "Effects", id: "A" + (Math.max(0, ...p.tracks.filter((t) => t.kind === "audio").map((t) => +t.id.slice(1))) + 1) }];
   ops.push({ type: "add", clip: { id, kind: "audio", assetId: a.id, start, duration, srcIn: onset, volume: o.volume ?? 0.6, trackId: free ?? (ops[0] as { id: string }).id, fadeOut: Math.min(3, duration - 1) } });
-  await save(ops, `Add sound “${a.name.replace(/\.mp3$/, "").slice(0, 40)}”`);
+  await save(ops, `Add sound “${a.name.replace(/\.(mp3|wav)$/, "").slice(0, 40)}”`);
   return id;
 }
 
-export function createTools(run: Run) {
-  const pid = run.projectId;
+/** Agents look at finished frames, so let a cut-out finish first (within what a tool call may take). */
+const settle = async (pid: string, run: Run) => {
+  await peopleDone(pid, 100_000, () => run.status !== "running");
+  const p = await getProject(pid), wait = p.clips.filter((c) => c.behind && !c.disabled && behindState(p, c) === "waiting");
+  if (!wait.length) return "";
+  const why = Object.values(peopleState(pid)).find((x) => x.error)?.error;
+  return !personReady() ? "Words cannot go behind the person yet: the cut-out model is not installed. The person can install it with the Behind the person switch in the Inspector. Until then these clips are drawn in front." : why ? `The cut-out failed, so these clips are drawn in front: ${why}` : `The cut-out is still being made (${Math.round(Math.max(0, ...Object.values(peopleState(pid)).map((x) => x.progress)) * 100)}%). Until then ${wait.map((c) => c.id).join(", ")} is drawn in front. Look again in a while.`;
+};
+
+export async function createTools(run: Run) {
+  const pid = run.projectId, thumb = (await getProject(pid)).still;
   const server = new McpServer({ name: "editor", version: "1.0.0" });
+  const made = new Map<string, { disable: () => void }>(), register = server.registerTool.bind(server) as (...a: unknown[]) => { disable: () => void };
+  server.registerTool = ((name: string, ...rest: unknown[]) => { const t = register(name, ...rest); made.set(name, t); return t; }) as typeof server.registerTool;
   const guard = <A>(fn: (a: A) => Promise<{ content: Content[] }>) => async (a: A) => {
     if (run.status !== "running") return { isError: true, ...text("This run was stopped.") };
     try { return await fn(a); } catch (e) {
@@ -311,18 +333,47 @@ export function createTools(run: Run) {
     }));
 
   server.registerTool("study_reference", { description: "Measure a style reference and see frames from it: shot lengths, cuts on the beat, speech pace, colour. Imitate its rhythm, energy, look, framing, caption and graphic style. Do not place this file itself; other media the person imported, songs included, is theirs to use.",
-    inputSchema: { media: z.string().optional().describe("needed only when there are several references") }, ...ro },
+    inputSchema: { media: z.string().optional().describe("one reference; leave out to study all of them together") }, ...ro },
     guard(async ({ media }) => {
       const p = await getProject(pid), refs = media ? [asset(p, media)] : p.assets.filter((a) => a.role);
       if (!refs.length) return text("There is no reference in this project.");
-      const content: Content[] = [];
-      for (const a of refs.slice(0, 3)) {
+      const content: Content[] = [], each = Math.max(3, Math.min(9, Math.floor(20 / refs.length)));
+      if (refs.length > 1) content.push({ type: "text", text: `${refs.length} references. ${refs.some((a) => a.aim) ? "The person said what each is for: take only that from it. Those without a note count for everything nobody else covers." : "The person did not say what each is for: follow what they have in common, and where they differ take the rhythm of the first."}\n${compareStyles(await Promise.all(refs.slice(0, 8).map(async (a) => ({ a, s: await studyStyle(pid, a) }))))}` });
+      for (const a of refs.slice(0, 8)) {
         point([0.1, 0.35, 0.6, 0.85].map((k) => ({ target: { kind: "source", media: a.id, t: a.duration * k }, label: "Studying the reference" })));
-        const s = await studyStyle(pid, a), imgs = await Promise.all(s.frames.map((t) => sourceFrame(pid, a, t)));
-        content.push({ type: "text", text: s.text }, ...imgs.flatMap((b, i): Content[] => [{ type: "text", text: `${s.frames[i]}s` }, { type: "image", data: b.toString("base64"), mimeType: "image/jpeg" }]));
+        const s = await studyStyle(pid, a), frames = s.frames.length <= each ? s.frames : Array.from({ length: each }, (_, i) => s.frames[Math.floor((i * s.frames.length) / each)]), imgs = await Promise.all(frames.map((t) => sourceFrame(pid, a, t)));
+        content.push({ type: "text", text: (a.aim ? `Use this one for: ${AIMS[a.aim].toLowerCase()}\n` : "") + s.text }, ...imgs.flatMap((b, i): Content[] => [{ type: "text", text: `${frames[i]}s` }, { type: "image", data: b.toString("base64"), mimeType: "image/jpeg" }]));
       }
       return { content };
     }));
+
+  const styles = await templates();
+  if (styles.length) {
+    server.registerTool("read_template", { description: "Read an editing template (a style guide) that the person picked, mentioned with @ or /, or described. Without `template` it lists all of them. With `file` it returns one of the template's further documents or examples.",
+      inputSchema: { template: z.string().optional(), file: z.string().optional() }, ...ro },
+      guard(async ({ template, file }) => {
+        point([{ target: { kind: "chat" }, label: "Reading the template" }]);
+        return text(template ? await readTemplate(template.replace(/^[@/]/, ""), file) : styles.map((t) => `${t.id}: ${t.about}`).join("\n"));
+      }));
+    server.registerTool("add_kit_item", { description: "Place an extra that comes with the templates: a music bed (bed-calm, bed-steady, bed-upbeat, bed-warm-pulse), a sound, a film burn (a flash of light over a cut; `at` is its brightest moment, so give the time of the cut) or one of a template's own pictures (template/file). Free to use. Use them when a template or the request calls for them.",
+      inputSchema: { item: z.string(), at: sec.default(0), duration: sec.optional(), volume: z.number().min(0).max(2).optional(), track: z.string().optional() } },
+      guard(async ({ item, at, duration, volume, track }) => {
+        mayEdit();
+        const { asset: a, kind, peak } = await kitItem(pid, item);
+        if (a.status === "error") throw new EditError("That item could not be prepared");
+        if (kind === "picture") { const id = await placePicture(pid, a, at, duration ?? 3, "agent", run.id, track); run.edits++; return text(`Placed as ${id} (media ${a.id}).`); }
+        if (kind === "sound") return text(`Placed as ${await placeAudio(pid, a, at, { volume: volume ?? 0.45, duration, track }, (ops, label) => did(ops, label))}.`);
+        const p = await getProject(pid), id = uid("c"), start = Math.max(0, Math.round((at - peak) * p.fps)), len = Math.max(1, Math.round(Math.min(duration ?? Infinity, a.duration) * p.fps));
+        if (kind === "music") {
+          const end = Math.max(p.fps, projectDuration(p) - start), dur = duration ? len : Math.min(len, end);
+          await did([{ type: "add", clip: { id, kind: "audio", assetId: a.id, start, duration: dur, trackId: track ?? "A2", volume: volume ?? 0.12, fadeOut: Math.min(p.fps, dur - 1), name: a.name.replace(/\.\w+$/, "") } }], `Music: ${item}`);
+          return text(`Placed as ${id}, ${n(dur / p.fps, 1)}s long${!duration && dur < end ? `. It is shorter than the video, which ends at ${n(projectDuration(p) / p.fps, 1)}s: place it again after itself, or end the music there on purpose` : ""}.`);
+        }
+        const had = p.tracks.find((t) => t.name === "Film burns" && t.kind === "visual"), burns = track ?? had?.id ?? `V${Math.max(0, ...p.tracks.filter((t) => t.kind === "visual").map((t) => +t.id.slice(1) || 0)) + 1}`;
+        await did([...(track || had ? [] : [{ type: "addTrack", kind: "visual", name: "Film burns", id: burns } as Op]), { type: "add", clip: { id, kind: "video", assetId: a.id, start, duration: len, trackId: burns, volume: 0, blend: "screen", name: "Film burn" } }], "Film burn");
+        return text(`Placed as ${id} on ${burns}, brightest at ${n(at, 2)}s.`);
+      }));
+  }
 
   server.registerTool("get_audio", { description: "Measured pauses and musical beats of a media file (source seconds), or of a clip (timeline seconds, ready to cut on).",
     inputSchema: { media: z.string().optional(), clip: z.string().optional() }, ...ro },
@@ -353,11 +404,11 @@ export function createTools(run: Run) {
   server.registerTool("view_timeline", { description: "Look at finished frames of the current edit, exactly as they will export. Use it to check framing, text and graphics.",
     inputSchema: { times: z.array(z.number()).min(1).max(8).describe("timeline seconds") }, ...ro },
     guard(async ({ times }) => {
-      const p = await getProject(pid);
-      const content: Content[] = [];
+      const note = await settle(pid, run), p = await getProject(pid);
+      const content: Content[] = note ? [{ type: "text", text: note }] : [];
       for (const t of times) {
         point([{ target: { kind: "frame", frame: Math.round(t * p.fps) }, label: `Checking ${t}s` }]);
-        const b = await renderFrame(p, t * p.fps);
+        const b = await renderFrame(p, thumb ? p.fps * 0.6 : t * p.fps);
         content.push({ type: "text", text: `${t}s` }, { type: "image", data: b.toString("base64"), mimeType: "image/jpeg" });
       }
       return { content };
@@ -406,7 +457,7 @@ export function createTools(run: Run) {
     }));
 
   server.registerTool("edit_timeline", { description: "Apply a batch of edits as one step (all succeed or none do). They run in order; each sees the result of the ones before, so after a ripple edit later times have already shifted. Work back to front when making several ripple edits.",
-    inputSchema: { summary: z.string().max(80).describe("what this does, shown to the person, e.g. 'Punch in on the hook'"), edits: z.array(EditOp).min(1).max(200) } },
+    inputSchema: { summary: z.string().max(200).describe("what this does, shown to the person, e.g. 'Punch in on the hook'"), edits: z.array(EditOp).min(1).max(200) } },
     guard(async ({ summary, edits }) => {
       const { ids } = await did(toOps(await getProject(pid), edits), summary);
       return text(`Done. Clips touched: ${[...new Set(ids)].join(", ") || "-"}\n\n` + describe(await getProject(pid)));
@@ -414,21 +465,21 @@ export function createTools(run: Run) {
 
   server.registerTool("add_motion_graphic", { description: `Write a custom animated overlay in Remotion (React) and place it. Returns a rendered frame to check; broken code is refused with the error.
 The code must define \`Graphic\`, a function component. No imports. In scope: React, AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig, interpolate, spring, Easing, random. It receives props { duration (frames), fps, width, height, text, color, accent } (the last three come from the clip, so the person can change them). useCurrentFrame() starts at 0 when the clip starts. Transparent background; size everything for the project resolution; use inline styles or SVG; fonts: ${FONTS.join(", ")}. All motion must come from the frame number (no CSS animation, timers or Math.random). Clamp interpolate. Animate out in the last frames.`,
-    inputSchema: { summary: z.string().max(80), name: z.string().max(40), at: sec, duration: sec, track: z.string().optional(), replace: z.string().optional().describe("id of an existing motion graphic to rewrite in place"), code: z.string().describe("write this last; it is drawn live as you write, so put the JSX structure in reading order") } },
-    guard(async ({ summary, name, code, at, duration, track, replace }) => {
+    inputSchema: { summary: z.string().max(200), name: z.string().max(40), at: sec, duration: sec, track: z.string().optional(), replace: z.string().optional().describe("id of an existing motion graphic to rewrite in place"), behind_person: z.boolean().optional().describe("draw it behind the people in the footage under it"), code: z.string().describe("write this last; it is drawn live as you write, so put the JSX structure in reading order") } },
+    guard(async ({ summary, name, code, at, duration, track, replace, behind_person }) => {
       const opening = at < 0.5; // the opening title sits at the start whatever the cut turns out to be
       mayEdit(opening);
       const p = await getProject(pid);
       const compiled = compileMotion(code), start = Math.round(at * p.fps), dur = Math.max(1, Math.round(duration * p.fps));
       const id = replace ?? uid("c");
       const op: Op = replace
-        ? { type: "update", id, patch: { name, code, compiled, start, duration: dur, ...(track ? { trackId: track } : {}) } }
-        : { type: "add", clip: { id, kind: "motion", name, code, compiled, start, duration: dur, trackId: track } };
+        ? { type: "update", id, patch: { name, code, compiled, start, duration: dur, ...(track ? { trackId: track } : {}), ...(behind_person === undefined ? {} : { behind: behind_person }) } }
+        : { type: "add", clip: { id, kind: "motion", name, code, compiled, start, duration: dur, trackId: track, behind: behind_person } };
       if (replace && p.clips.find((c) => c.id === replace)?.kind !== "motion") throw new EditError(`${replace} is not a motion graphic`);
       point([{ target: { kind: "frame", frame: start, track: track ?? p.clips.find((c) => c.id === replace)?.trackId ?? "V3" }, label: "Building a graphic" }]);
-      const jpg = await renderFrame(applyOps(p, [op]).project, start + dur * 0.5).catch((e) => { throw new EditError("It failed to render, so it was not added: " + String(e.message).slice(0, 800)); });
+      const jpg = await renderFrame(applyOps(p, [op]).project, thumb ? p.fps * 0.6 : start + dur * 0.5).catch((e) => { throw new EditError("It failed to render, so it was not added: " + String(e.message).slice(0, 800)); });
       await did([op], summary, opening);
-      return { content: [{ type: "text", text: `Placed as ${id}. Middle frame:` }, { type: "image", data: jpg.toString("base64"), mimeType: "image/jpeg" }] };
+      return { content: [{ type: "text", text: `Placed as ${id}.${behind_person ? " It goes behind the person as soon as the cut-out is made; check it with view_timeline." : ""} Middle frame:` }, { type: "image", data: jpg.toString("base64"), mimeType: "image/jpeg" }] };
     }));
 
   server.registerTool("search_sounds", { description: "Search sound effects cleared for commercial use: real recordings from free libraries, plus a few built-in basics (whoosh, pop, click, shutter, impact, riser, ding, glitch) that always work. The libraries allow few searches a day: search once per kind of sound, and if only basics come back, use those instead of searching again. Use short plain queries: 'whoosh', 'camera shutter', 'pop', 'riser'.",
@@ -493,6 +544,65 @@ The code must define \`Graphic\`, a function component. No imports. In scope: Re
       return text(`Placed as ${id}.`);
     }));
 
+  server.registerTool("generate_image", { description: "Make a picture with AI and place it: B-roll that cannot be filmed or found, or a thumbnail background. Takes up to a minute. Describe subject, setting, light, lens and mood; ask for no text in the picture. Never depict real, named people.",
+    inputSchema: { prompt: z.string(), at: sec.default(0), duration: sec.default(3), track: z.string().optional() } },
+    guard(async ({ prompt, at, duration, track }) => {
+      const p = await getProject(pid);
+      point([{ target: p.still ? { kind: "preview" } : { kind: "frame", frame: Math.round(at * p.fps), track: "V2" }, label: "Making a picture" }]);
+      const a = await makeImage(pid, prompt, shapeOf(p));
+      mayEdit();
+      const id = await placePicture(pid, a, at, duration, "agent", run.id, track);
+      run.edits++;
+      return { content: [{ type: "text", text: `Placed as ${id} (media ${a.id}).` }, { type: "image", data: (await sourceFrame(pid, a, 0)).toString("base64"), mimeType: "image/jpeg" }] };
+    }));
+  server.registerTool("remove_background", { description: "Cut the subject out of a picture clip, leaving the rest transparent. The first use on a computer downloads a model and can take a few minutes.",
+    inputSchema: { clip: z.string() } },
+    guard(async ({ clip }) => {
+      mayEdit();
+      const p = await getProject(pid), c = p.clips.find((x) => x.id === clip);
+      if (c?.kind !== "image") throw new EditError("That is not a picture clip");
+      point([{ target: p.still ? { kind: "preview" } : { kind: "clip", id: clip }, label: "Cutting out the subject" }]);
+      const a = await cutOut(pid, c.assetId!);
+      await did([{ type: "update", id: clip, patch: { assetId: a.id, fit: "contain" } }], "Remove background");
+      return { content: [{ type: "text", text: `Done. The cut-out is ${a.width}x${a.height}, trimmed to the subject; set its scale and position.` }, { type: "image", data: (await renderFrame(await getProject(pid), thumb ? p.fps * 0.6 : c.start, 640)).toString("base64"), mimeType: "image/jpeg" }] };
+    }));
+  if (thumb) {
+    server.registerTool("get_story", { description: "What the video this thumbnail belongs to shows and says: length, transcript with times, and nine frames.", ...ro },
+      guard(async () => {
+        if (!thumb.of) return text("This thumbnail does not belong to a video.");
+        const v = await getProject(thumb.of), len = projectDuration(v) / v.fps, times = Array.from({ length: 9 }, (_, i) => n(((i + 0.5) * len) / 9, 1));
+        point([{ target: { kind: "chat" }, label: "Watching the video" }]);
+        const imgs = v.clips.length ? await Promise.all(times.map((t) => renderFrame(v, t * v.fps, 480))) : [];
+        return { content: [{ type: "text", text: `"${v.name}", ${n(len, 1)}s, ${v.width}x${v.height}\nSaid: ${timelineWords(v).map((w) => `${w.t}[${n(w.from / v.fps, 1)}]`).join(" ").slice(0, 6000) || "(no speech)"}\nSource media: ${v.assets.filter((a) => a.kind !== "audio" && !a.role).map((a) => `${a.id} "${a.name}" ${n(a.duration, 1)}s`).join(", ")}` }, ...imgs.flatMap((b, i): Content[] => [{ type: "text", text: `${times[i]}s` }, { type: "image", data: b.toString("base64"), mimeType: "image/jpeg" }])] };
+      }));
+    server.registerTool("grab_frame", { description: "Bring a clean, full-size frame of the video into this thumbnail as a picture clip. Look at a few moments a fraction of a second apart to get open eyes and no motion blur.",
+      inputSchema: { at: sec, media: z.string().optional().describe("a source clip instead of the finished video"), track: z.enum(["V1", "V2"]).default("V2") } },
+      guard(async ({ at, media, track }) => {
+        point([{ target: { kind: "preview" }, label: `Taking the frame at ${at}s` }]);
+        const a = await grabFrame(pid, at, media), id = await placePicture(pid, a, 0, 1, "agent", run.id, track);
+        run.edits++;
+        return { content: [{ type: "text", text: `Placed as ${id} on ${track}.` }, { type: "image", data: (await sourceFrame(pid, a, 0)).toString("base64"), mimeType: "image/jpeg" }] };
+      }));
+  } else {
+    server.registerTool("search_stock", { description: "Find free stock footage or photos for B-roll, cleared for commercial use. Search for what the camera would see ('hands typing laptop'), not for ideas ('productivity').",
+      inputSchema: { query: z.string(), kind: z.enum(["video", "photo"]).default("video") }, ...ro },
+      guard(async ({ query, kind }) => {
+        const list = (await searchStock(pid, query, kind)).slice(0, 8);
+        if (!list.length) return text("Nothing found. Try plainer words, or use generate_image, a motion graphic or the person's own footage.");
+        const shots = await Promise.all(list.map((s) => fetch(s.thumb, { headers: { "User-Agent": "local-video-editor/1.0" }, signal: AbortSignal.timeout(8000) }).then(async (r) => (r.ok && /^image\/(jpeg|png|webp)/.test(r.headers.get("content-type") ?? "") ? { data: Buffer.from(await r.arrayBuffer()).toString("base64"), mimeType: r.headers.get("content-type")!.split(";")[0] } : null), () => null)));
+        return { content: list.flatMap((s, i): Content[] => [{ type: "text", text: `${s.id} "${s.title}" ${s.seconds ? n(s.seconds, 0) + "s " : ""}${s.width}x${s.height}, ${s.source}, ${s.license}` }, ...(shots[i] ? [{ type: "image" as const, ...shots[i]! }] : [])]) };
+      }));
+    server.registerTool("add_stock", { description: "Download a found clip or photo and lay it over the main picture as silent B-roll on V2.",
+      inputSchema: { item: z.string(), at: sec, duration: sec.default(3), from: sec.default(0).describe("where in the stock clip to start") } },
+      guard(async ({ item, at, duration, from }) => {
+        mayEdit();
+        const p = await getProject(pid);
+        point([{ target: { kind: "frame", frame: Math.round(at * p.fps), track: "V2" }, label: "Adding B-roll" }]);
+        const id = await addStock(pid, item, at, duration, "agent", run.id, from);
+        run.edits++;
+        return text(`Placed as ${id}.`);
+      }));
+  }
   if (run.crew && !run.parentId) server.registerTool("cut_ready", { description: "Tell the crew the picture cut is final. They start placing their work against it at once, so change no timing afterwards.",
     inputSchema: { notes: z.string().describe("what each specialist should do, or that they should add nothing") } },
     guard(async ({ notes }) => { point([{ target: { kind: "chat" }, label: "Handing over the cut" }]); cutReady(run.id, notes); return text("The crew is on it. Call wait_for_agents now."); }));
@@ -507,7 +617,7 @@ The code must define \`Graphic\`, a function component. No imports. In scope: Re
       inputSchema: { role: z.enum(CREW.map((c) => c.role) as [string, ...string[]]), brief: z.string() } },
       guard(async ({ role, brief }) => {
         point([{ target: { kind: "chat" }, label: `Briefing the ${role.toLowerCase()}` }]);
-        const c = await startRun({ projectId: pid, prompt: brief, role, parentId: run.id, model: helperModel(run.model) });
+        const c = await startRun({ projectId: pid, prompt: brief, role, parentId: run.id, engine: run.engine, model: helperModel(run.engine ?? "claude", run.model), templates: await templateNote(await getProject(pid), run.prompt) });
         return text(`${role} started (${c.id}). Call wait_for_agents before you finish.`);
       }));
     if (run.crew || run.mayHire) server.registerTool("wait_for_agents", { description: "Wait for the specialists you started and read their reports. Call again if some are still working.", ...ro },
@@ -516,5 +626,7 @@ The code must define \`Graphic\`, a function component. No imports. In scope: Re
         return text(await waitForChildren(run.id, 100_000));
       }));
   }
+  // A thumbnail needs none of the tools for time and sound.
+  if (thumb) for (const t of ["get_transcript", "transcribe", "get_audio", "study_reference", "build_cut", "remove_pauses", "search_sounds", "collect_sound", "add_sound", "process_media", "auto_edit"]) made.get(t)?.disable();
   return server;
 }

@@ -1,19 +1,22 @@
 import { ArrowUp, Check, CircleAlert, Film, LoaderCircle, Plus, Square, X } from "lucide-react";
 import { type DragEvent, memo, useEffect, useMemo, useRef, useState } from "react";
-import { FIRST_EDIT, MOST_AGENTS, pickCrew } from "../../shared/crew.ts";
+import { FIRST_EDIT, MEMES, MOST_AGENTS, pickCrew, taskOf } from "../../shared/crew.ts";
 import { CURSOR_COLORS } from "../../shared/cursor.ts";
-import { type Asset, clipEnd } from "../../shared/model.ts";
+import { AIMS, type Asset, clipEnd } from "../../shared/model.ts";
+import { AimPick, Asked, MentionBox, TemplateButton } from "./Mention.tsx";
+import { ModelPick } from "./Settings.tsx";
 import { type Run, api, attempt, chooseFiles, edit, get, getFrame, importFiles, notify, set, timecode, useFrame, useStore } from "./store.ts";
 
 const IDEAS = ["Make a rough cut: keep the best takes and remove the pauses", "Add captions with the spoken word highlighted", "Tighten the pacing, it feels slow", "Cut the shots to the beat of the music", "Design an animated title for the first 2 seconds"];
-const STYLED = ["Edit my clips in the style of the reference", "Match the reference's pacing and captions, 30 seconds long"];
+const STILL = ["Design a finished thumbnail from the strongest moment", "Cut out the person and put them in front of a bold background", "Make the text bigger and shorter", "Give me stronger contrast and one clear focus"];
+const STYLED = ["Edit my clips in the style of the references", "Match the pacing and captions of the references, 30 seconds long"];
 
 function context(): string {
   const { project: p, selection } = get();
   const f = getFrame(), s = (n: number) => (n / p!.fps).toFixed(3) + "s";
   const sel = p!.clips.filter((c) => selection.includes(c.id)), refs = p!.assets.filter((a) => a.role);
   return `Playhead: ${s(f)}. ` + (sel.length ? `Selected clips: ${sel.map((c) => `${c.id} "${c.name}" on ${c.trackId} ${s(c.start)}-${s(clipEnd(c))}`).join("; ")}.` : "No clip selected.") +
-    (refs.length ? ` Style reference: ${refs.map((a) => `${a.id} "${a.name}"`).join(", ")}.` : "");
+    (refs.length ? ` Style reference${refs.length > 1 ? "s" : ""}: ${refs.map((a) => `${a.id} "${a.name}"${a.aim ? ` (for its ${AIMS[a.aim].toLowerCase()})` : ""}`).join(", ")}.` : "");
 }
 
 function Chip() {
@@ -34,7 +37,7 @@ const Log = ({ run }: { run: Run }) => <>{run.events.map((e, i) => e.kind === "t
 ))}{run.error ? <p className="bad">{run.error}</p> : null}</>;
 
 /** One line per specialist; click to see everything it did. */
-const Member = memo(({ run }: { run: Run }) => <details className="member"><summary><Dot run={run} /><b>{run.name ?? run.role}</b><span>{doing(run)}</span></summary><div><Log run={run} /></div></details>);
+const Member = memo(({ run }: { run: Run }) => <details className="member"><summary><Dot run={run} /><b>{run.name ?? run.role}{taskOf(run) ? <small> ({taskOf(run)})</small> : null}</b><span>{doing(run)}</span></summary><div><Log run={run} /></div></details>);
 
 const Card = memo(({ run, kids }: { run: Run; kids: Run[] }) => {
   const undoRun = useStore((s) => s.undoRun), pid = useStore((s) => s.project!.id);
@@ -42,7 +45,7 @@ const Card = memo(({ run, kids }: { run: Run; kids: Run[] }) => {
   const canUndo = !busy && !!undoRun && team.some((r) => r.id === undoRun);
   return (
     <article data-run={run.id} className="run">
-      <p className="ask">{run.prompt}</p>
+      <p className="ask"><Asked text={run.prompt} /></p>
       {kids.length ? <div className="crew">{kids.map((k) => <div key={k.id} data-run={k.id}><Member run={k} /></div>)}</div> : null}
       <Log run={run} />
       {run.status === "stopped" ? <p className="dim">Stopped</p> : null}
@@ -74,27 +77,32 @@ function Sources({ big }: { big: boolean }) {
     const pick = () => void chooseFiles(role);
     const spare = role ? mine.filter((a) => a.kind !== "audio" && !p.clips.some((c) => c.assetId === a.id)) : [];
     return <section className={`slot${list.length || up.length ? " filled" : ""}`} onDragOver={(e) => { e.preventDefault(); e.currentTarget.classList.add("over"); }} onDragLeave={(e) => e.currentTarget.classList.remove("over")} onDrop={drop}>
-      <header><b>{big ? `${step}. ` : ""}{title}</b><button className="icon" aria-label={`Add ${title.toLowerCase()}`} title="Choose files, or drop them here" onClick={pick}><Plus /></button></header>
+      <header><b>{big ? `${step}. ` : ""}{title}</b><button className="icon" aria-label={role ? "Add reference videos" : `Add ${title.toLowerCase()}`} title="Choose files, or drop them here" onClick={pick}><Plus /></button></header>
       {list.length || up.length ? <div className="minis">{list.slice(0, 12).map((a) => <Thumb key={a.id} a={a} pid={p.id} onRemove={role ? () => void edit([{ type: "assetRole", id: a.id, role: null }], "Use as clip") : undefined} />)}{list.length > 12 ? <small>+{list.length - 12}</small> : null}{up.map((u) => <span key={u.name} className="mini"><progress value={u.progress} /></span>)}</div>
         : <button className="add" onClick={pick}>{note}</button>}
       {role && spare.length ? <select aria-label="Use an imported clip as the reference" value="" onChange={(e) => void edit([{ type: "assetRole", id: e.target.value, role: "reference" }], "Use as reference")}><option value="" disabled>Use an imported clip</option>{spare.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select> : null}
+      {role && big && list.length > 1 ? <div className="aims">{list.map((a) => <div key={a.id}><span title={a.name}>{a.name}</span><AimPick a={a} /></div>)}</div> : null}
+      {role && big ? <TemplateButton /> : null}
     </section>;
   };
   return <div className={big ? "sources big" : "sources"}>
-    {slot("reference", 1, "Reference", "Optional. Drop a video whose style you like", refs)}
+    {slot("reference", 1, "Style", "Optional. Drop one or more videos whose style you like", refs)}
     {slot(undefined, 2, "Your clips", "Drop your footage, music and images", mine)}
   </div>;
 }
 
 export function AgentPanel() {
   const runs = useStore((s) => s.runs), p = useStore((s) => s.project!), uploading = useStore((s) => s.uploads.length > 0);
-  const [text, setText] = useState(""), [model, setModel] = useState(localStorage.getItem("model") ?? "opus"), [agents, setAgents] = useState(localStorage.getItem("agents") ?? "auto"), [busy, setBusy] = useState<string | null>(null);
+  const [text, setText] = useState(""), [agents, setAgents] = useState(localStorage.getItem("agents") ?? "auto"), [busy, setBusy] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null), stick = useRef(true);
   const cards = useMemo(() => runs.filter((r) => !r.parentId).map((r) => ({ run: r, kids: runs.filter((k) => k.parentId === r.id) })), [runs]);
   useEffect(() => { if (runs.length && stick.current && list.current) list.current.scrollTop = list.current.scrollHeight; }, [runs]);
-  const hasRef = p.assets.some((a) => a.role), ideas = [...(hasRef ? STYLED : []), ...IDEAS].slice(0, 5);
-  const first = !p.clips.some((c) => c.kind === "video" || c.kind === "image"), size = agents === "auto" ? (first ? FIRST_EDIT : 1) : Number(agents);
-  const names = pickCrew(size, text).map((c) => c.role.toLowerCase()).join(", ");
+  const hasRef = p.assets.some((a) => a.role), ideas = p.still ? STILL : [...(hasRef ? STYLED : []), ...IDEAS].slice(0, 5);
+  const first = !p.clips.some((c) => c.kind === "video" || c.kind === "image"), size = p.still ? 1 : agents === "auto" ? (first ? FIRST_EDIT : 1) : Number(agents);
+  const names = pickCrew(size, text).map((c) => `${MEMES[c.role][0]} (${MEMES[c.role][1]})`).join(", ");
+  const compose = useStore((s) => s.compose), box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { if (compose) { setText(compose); set({ compose: "" }); box.current?.focus(); } }, [compose]);
+  const still = !!p.still;
   const send = async () => {
     if (!text.trim() || busy) return;
     stick.current = true;
@@ -104,27 +112,25 @@ export function AgentPanel() {
     }
     if (!get().project!.assets.some((a) => !a.role) && !get().project!.clips.length && hasRef) { setBusy(null); return notify("Add your own clips too. The reference only shows the style."); }
     setBusy("Starting the agents");
-    const r = await attempt(api<Run>(`/projects/${p.id}/prompt`, { prompt: text.trim(), model, agents, context: context() }));
+    const r = await attempt(api<Run>(`/projects/${p.id}/prompt`, { prompt: text.trim(), agents, context: context() }));
     setBusy(null);
     if (r) { setText(""); if (!get().runs.some((x) => x.id === r.id)) set({ runs: [...get().runs, r] }); }
   };
   return <>
     <div className="runs" ref={list} onScroll={(e) => { const t = e.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 40; }}>
-      {cards.length ? cards.map((c) => <Card key={c.run.id} {...c} />) : <><Sources big /><div className="ideas">
-        <b>3. Say what you want</b>
+      {cards.length ? cards.map((c) => <Card key={c.run.id} {...c} />) : <>{still ? null : <Sources big />}<div className="ideas">
+        <b>{still ? "Say what you want" : "3. Say what you want"}</b>
         {ideas.map((i) => <button key={i} onClick={() => setText(i)}>{i}</button>)}
       </div></>}
     </div>
     <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-      {cards.length ? <Sources big={false} /> : null}
-      <Chip />
-      <textarea aria-label="Tell the agents what to edit" placeholder={hasRef ? "What should the video be? The agents will follow the reference's style" : "Tell the agents what to edit"} rows={3} value={text} onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
-      {busy ? <span className="dim">{busy}…</span> : <span className="dim" title={names}>{size === 1 ? (agents === "auto" ? "One editor, who brings in others if needed" : "One editor does everything") : `Lead editor, ${names}`}</span>}
-      <div><select aria-label="How many agents" title={`Auto: a crew of ${FIRST_EDIT} for the first edit, then as many as each change needs. Or choose the number yourself. More agents use more of your Claude plan.`} value={agents} onChange={(e) => { setAgents(e.target.value); localStorage.setItem("agents", e.target.value); }}>
-        <option value="auto">Auto</option>{Array.from({ length: MOST_AGENTS }, (_, i) => <option key={i} value={i + 1}>{i + 1} agent{i ? "s" : ""}</option>)}</select>
-        <select aria-label="Model" value={model} onChange={(e) => { setModel(e.target.value); localStorage.setItem("model", e.target.value); }}>
-          <option value="opus">Opus, best</option><option value="sonnet">Sonnet, faster</option><option value="haiku">Haiku, tweaks</option></select>
+      {cards.length && !still ? <Sources big={false} /> : null}
+      <div className="chiprow"><Chip />{still || !cards.length ? null : <TemplateButton small />}</div>
+      <MentionBox box={box} aria-label="Tell the agents what to edit" placeholder={still ? "Tell the designer what to change" : "What should the agents do? Type @ to use a template or name a file"} value={text} onText={setText} onSend={() => void send()} />
+      {busy ? <span className="dim">{busy}…</span> : <span className="dim" title={names}>{size === 1 ? (agents === "auto" ? "Chill Guy, who brings in others if needed" : "Chill Guy does everything") : `Gigachad (lead editor), ${names}`}</span>}
+      <div>{still ? null : <select aria-label="How many agents" title={`Auto: a crew of ${FIRST_EDIT} for the first edit, then as many as each change needs. Or choose the number yourself. More agents use more of your plan or credit.`} value={agents} onChange={(e) => { setAgents(e.target.value); localStorage.setItem("agents", e.target.value); }}>
+        <option value="auto">Auto</option>{Array.from({ length: MOST_AGENTS }, (_, i) => <option key={i} value={i + 1}>{i + 1} agent{i ? "s" : ""}</option>)}</select>}
+        <ModelPick />
         <button className="primary" disabled={!text.trim() || !!busy} aria-label="Send">{uploading && busy ? <LoaderCircle className="spin" /> : <ArrowUp />}</button></div>
     </form>
   </>;

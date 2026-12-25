@@ -6,7 +6,8 @@ import { gradeOf } from "../../shared/looks.ts";
 import { type Clip, TRANSITIONS, clipEnd, isMedia, projectDuration, uid } from "../../shared/model.ts";
 import type { Op } from "../../shared/ops.ts";
 import * as act from "./actions.ts";
-import { type Workspace, api, ask, chooseFiles, edit, get, getFrame, importFiles, notify, player, redo, seek, set, setLayout, undo, working } from "./store.ts";
+import { PANES, type Pane } from "./link.ts";
+import { type Workspace, stillFrame, bringBack, detach, api, ask, chooseFiles, edit, get, getFrame, importFiles, notify, player, redo, seek, set, setLayout, undo, working } from "./store.ts";
 
 export type Command = { id: string; label: string; menu: string; key?: string; run: () => unknown; when?: () => boolean; sep?: boolean };
 const P = () => get().project!;
@@ -88,12 +89,14 @@ const forward = () => { stopBack(); const { rate, playing } = get(); set({ rate:
 
 export const COMMANDS: Command[] = [
   { id: "import", label: "Import media…", menu: "File", key: "Ctrl+I", run: () => { set({ bin: "media" }); return chooseFiles(); } },
+  { id: "templates", label: "Choose a template…", menu: "File", run: () => set({ dialog: "templates" }) },
   { id: "importSrt", label: "Import subtitles (SRT) for selected clip…", menu: "File", when: () => sel().some(isMedia), run: async () => { const c = sel().find(isMedia)!; const [f] = await pick(".srt"); if (!f) return; const words = fromSrt(await f.text()); return words.length ? edit([{ type: "words", assetId: c.assetId!, words }], "Import subtitles") : notify("No subtitles found in that file", true); } },
   { id: "saveItem", label: "Save selection to library…", menu: "File", key: "Ctrl+S", when: some, run: async () => { const name = await ask("Save to library as", sel()[0]?.text?.split("\n")[0] || sel()[0]?.name); if (name) { const ok = await working("Saving…", api(base() + "/library", { clips: get().selection, name })); if (ok) { set({ library: get().library + 1, bin: "saved" }); notify(`Saved “${name}”. It is available in every project.`); } } } },
   { id: "deliver", label: "Export…", menu: "File", key: "Ctrl+E", run: page("deliver") },
-  { id: "snapshot", label: "Save current frame as PNG", menu: "File", run: () => { const a = document.createElement("a"); a.href = `/api${base()}/frame/${getFrame()}`; a.download = ""; a.click(); notify("Rendering the frame at full size…"); } },
+  { id: "snapshot", label: "Save current frame as PNG", menu: "File", run: () => { const a = document.createElement("a"); a.href = `/api${base()}/frame/${P().still ? stillFrame(P()) : getFrame()}`; a.download = ""; a.click(); notify("Rendering the frame at full size…"); } },
   { id: "script", label: "Save transcript as text", menu: "File", run: async () => { const { timelineWords } = await import("../../shared/captions.ts"); save(`${P().name}.txt`, timelineWords(P()).map((w) => w.t).join(" ")); } },
-  { id: "folder", label: "Open project folder", menu: "File", sep: true, run: () => api(base() + "/folder", {}) },
+  { id: "folder", label: "Open project folder", menu: "File", run: () => api(base() + "/folder", {}) },
+  { id: "settings", label: "Settings, AI and keys…", menu: "File", sep: true, run: () => set({ dialog: "settings" }) },
   { id: "storage", label: "Storage…", menu: "File", run: () => set({ dialog: "storage" }) },
   { id: "home", label: "All projects", menu: "File", sep: true, run: () => { location.hash = ""; } },
 
@@ -123,6 +126,7 @@ export const COMMANDS: Command[] = [
   { id: "group", label: "Group", menu: "Clip", key: "Ctrl+G", sep: true, when: () => get().selection.length > 1, run: () => edit([{ type: "group", ids: get().selection }], "Group") },
   { id: "ungroup", label: "Ungroup", menu: "Clip", key: "Ctrl+Shift+G", when: () => sel().some((c) => c.groupId), run: () => edit([{ type: "ungroup", ids: get().selection }], "Ungroup") },
   { id: "enable", label: "Turn clip on or off", menu: "Clip", key: "D", when: some, run: () => patchAll({ disabled: !sel()[0].disabled }, sel()[0].disabled ? "Turn on" : "Turn off") },
+  { id: "behind", label: "Behind the person, or back in front", menu: "Clip", key: "Shift+B", when: () => sel().some((c) => visual(c) && c.kind !== "adjust"), run: () => { const cs = sel().filter((c) => visual(c) && c.kind !== "adjust"); return act.setBehind(cs.map((c) => c.id), !cs[0].behind); } },
   { id: "rename", label: "Rename…", menu: "Clip", when: () => sel().length === 1, run: async () => { const n = await ask("Clip name", sel()[0].name); if (n) return patchAll({ name: n }, "Rename"); } },
   { id: "freeze", label: "Freeze frame at playhead", menu: "Clip", key: "Shift+F", sep: true, run: () => { const f = getFrame(), c = P().clips.filter((x) => x.kind === "video" && x.start <= f && clipEnd(x) > f).sort((a) => (get().selection.includes(a.id) ? -1 : 1))[0]; return c ? working("Freezing the frame…", api(base() + "/freeze", { clip: c.id, frame: f })) : notify("Put the playhead on a video clip"); } },
   { id: "reverse", label: "Reverse", menu: "Clip", when: () => sel().some(isMedia), run: () => process("reverse", "Reversing") },
@@ -152,6 +156,7 @@ export const COMMANDS: Command[] = [
   { id: "snap", label: "Snapping on or off", menu: "Timeline", key: "N", run: () => set({ snap: !get().snap }) },
 
   { id: "text", label: "Text", menu: "Insert", key: "T", run: act.addText },
+  { id: "behindTitle", label: "Title behind the person", menu: "Insert", run: act.addBehind },
   { id: "captions", label: "Captions from speech", menu: "Insert", key: "C", run: act.addCaptions },
   { id: "adjust", label: "Adjustment layer", menu: "Insert", run: async () => { const p = P(); set({ selection: await edit([{ type: "add", clip: { id: uid("c"), kind: "adjust", name: "Adjustment", start: getFrame(), duration: p.fps * 3 } }], "Adjustment layer") }); } },
   { id: "elements", label: "Titles, callouts and shapes…", menu: "Insert", run: () => set({ bin: "elements" }) },
@@ -168,10 +173,14 @@ export const COMMANDS: Command[] = [
   { id: "tr_none", label: "Remove transition", menu: "Transition", sep: true, when: () => sel().some((c) => c.transition), run: () => patchAll({ transition: "none" }, "Remove transition") },
   ...ANIMATIONS.map((a): Command => ({ id: "an_" + a, label: a[0].toUpperCase() + a.slice(1), menu: "Animate", when: () => sel().some(visual), run: () => animate(a) })),
 
-  ...(["edit", "colour", "audio", "deliver"] as const).map((w, i): Command => ({ id: "ws_" + w, label: `${w[0].toUpperCase() + w.slice(1)} page`, menu: "View", key: `Shift+${i + 1}`, run: page(w) })),
+  ...(["edit", "colour", "audio", "thumbs", "deliver"] as const).map((w, i): Command => ({ id: "ws_" + w, label: `${w === "thumbs" ? "Thumbnails" : w[0].toUpperCase() + w.slice(1)} page`, menu: "View", key: `Shift+${i + 1}`, run: page(w) })),
   { id: "vAgent", label: "Agent panel", menu: "View", sep: true, run: () => setLayout({ showAgent: !get().layout.showAgent }) },
   { id: "vBin", label: "Media panel", menu: "View", run: () => setLayout({ showBin: !get().layout.showBin }) },
   { id: "vSide", label: "Inspector", menu: "View", run: () => setLayout({ showSide: !get().layout.showSide }) },
+  { id: "vTime", label: "Timeline panel", menu: "View", run: () => setLayout({ showTime: !get().layout.showTime }) },
+  { id: "vPreview", label: "Preview panel", menu: "View", run: () => setLayout({ showPreview: !get().layout.showPreview }) },
+  ...(Object.keys(PANES) as Pane[]).map((k, i): Command => ({ id: "out_" + k, label: `${PANES[k]} in its own window`, menu: "View", sep: !i, run: () => (get().out[k] ? bringBack(k) : detach(k)) })),
+  { id: "allPanes", label: "Reset the panels", menu: "View", run: () => { for (const k of Object.keys(PANES) as Pane[]) if (get().out[k]) bringBack(k); setLayout({ agent: 300, bin: 290, side: 290, time: 330, showAgent: true, showBin: true, showSide: true, showTime: true, showPreview: true }); } },
   { id: "follow", label: "Follow agents in the preview", menu: "View", run: () => { set({ follow: !get().follow }); notify(get().follow ? "The preview follows agents as they draw" : "The preview stays where you put it"); } },
   { id: "tall", label: "Taller tracks", menu: "View", run: () => set({ tall: !get().tall }) },
   { id: "guides", label: "Safe areas and thirds", menu: "View", key: "G", run: () => set({ guides: !get().guides }) },

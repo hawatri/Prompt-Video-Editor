@@ -1,3 +1,4 @@
+import { PaneButtons } from "./Chrome.tsx";
 import { ArrowLeftToLine, ArrowRightToLine, BookmarkPlus, Flag, Group, Mic, MousePointer2, Slice, Snowflake, Ungroup, AudioLines, Captions, Eye, EyeOff, Link2, Link2Off, Lock, Magnet, Redo2, Scissors, Trash2, Type, Undo2, Unlock, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
 import { type PointerEvent as RPointerEvent, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type Asset, type Clip, type Project, type Track, clipEnd, isMedia, projectDuration, sourceTime, trackKindFor } from "../../shared/model.ts";
@@ -9,7 +10,7 @@ import { addElement } from "./actions.ts";
 import { run } from "./commands.ts";
 import { api, ask, working, edit, get, getFrame, preview, redo, seek, set, shown, staged, timecode, undo, useFrame, useStore } from "./store.ts";
 
-const HEAD = 176;
+let HEAD = 176; // width of the track names; narrow on phones, as in styles.css
 const heightOf = (t: Track) => (t.kind === "audio" || t.id === "V1" ? 52 : 30) * (get().tall ? 1.6 : 1);
 const layout = (p: Project) => [...p.tracks.filter((t) => t.kind === "visual").reverse(), ...p.tracks.filter((t) => t.kind === "audio")];
 
@@ -121,6 +122,7 @@ const Btn = ({ on, label, k, children, ...r }: { on?: boolean; label: string; k?
   <button type="button" className={`icon${on ? " on" : ""}`} aria-pressed={on} aria-label={label} title={k ? `${label} (${k})` : label} {...r}>{children}</button>;
 
 export function TimelinePanel() {
+  HEAD = document.documentElement.clientWidth < 700 ? 74 : 176;
   const p = useStore(staged), replaying = useStore((s) => !!s.replay && !s.draft), selection = useStore((s) => s.selection), scale = useStore((s) => s.pxPerSec);
   const { ripple, snap, undo: canUndo, redo: canRedo } = { ripple: useStore((s) => s.ripple), snap: useStore((s) => s.snap), undo: useStore((s) => s.undo), redo: useStore((s) => s.redo) };
   const flash = useStore((s) => s.flash), flashColor = useStore((s) => CURSOR_COLORS[s.runs.find((r) => r.id === s.flash.runId)?.slot ?? 0]), playing = useStore((s) => s.playing);
@@ -331,6 +333,7 @@ export function TimelinePanel() {
         <Btn label="Zoom out" k="-" onClick={() => set({ pxPerSec: Math.max(4, scale / 1.4) })}><ZoomOut /></Btn>
         <button type="button" className="icon" onClick={() => run("fit")} title="Fit the whole timeline (Shift+Z)"><span>Fit</span></button>
         <Btn label="Zoom in" k="+" onClick={() => set({ pxPerSec: Math.min(1200, scale * 1.4) })}><ZoomIn /></Btn>
+        <span className="end-btns"><PaneButtons pane="time" /></span>
       </div>
       <div className="scroller" ref={scroller} onScroll={measure}
         onDragOver={(e) => { if (e.dataTransfer.types.some((t) => t.startsWith("text/") && t !== "text/plain")) e.preventDefault(); }}

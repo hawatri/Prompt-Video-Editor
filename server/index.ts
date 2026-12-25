@@ -1,22 +1,30 @@
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
+import { cpus, totalmem } from "node:os";
 import path from "node:path";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import express, { type NextFunction, type Request, type Response } from "express";
-import { createServer as createVite } from "vite";
 import { WebSocketServer } from "ws";
 import { ELEMENTS } from "../shared/elements.ts";
+import { projectDuration } from "../shared/model.ts";
 import { EditError } from "../shared/ops.ts";
-import { MODELS, family, listRuns, runForToken, startRun, stopAll, stopRun } from "./agents.ts";
+import { serveApp } from "./web.ts";
+import { engines, modelsForKey } from "./engines.ts";
+import { STILLS, type StillFormat, createStill, cutOut, cutoutReady, grabFrame, imageMakers, makeImage, placePicture, shapeOf, stillsOf } from "./pictures.ts";
+import { publicSettings, saveSettings } from "./settings.ts";
+import { cutPeople, getPersonModel, peopleState, personReady, retryPeople } from "./people.ts";
+import { addStock, searchStock } from "./stock.ts";
+import { templates, templatesFolder } from "./templates.ts";
+import { family, listRuns, runForToken, startRun, stopAll, stopRun } from "./agents.ts";
 import { cacheState, schedule, stopCache } from "./cache.ts";
-import { clean, deleteProject, pickFiles, show, storage, writeGraphics } from "./files.ts";
+import { clean, deleteProject, openPage, pickFiles, show, storage, writeGraphics } from "./files.ts";
 import { importStream, mediaPath, transcribe, upgradeCopies } from "./media.ts";
 import { freeze, process as processMedia, snapshot as snapshotFrame, splitScenes } from "./jobs.ts";
 import { deleteSaved, insertSaved, libraryRoot, listSaved, renameSaved, saveItem } from "./library.ts";
 import { basicFile, searchSounds } from "./sfx.ts";
 import { createTools, placeSound } from "./mcp.ts";
 import { compileMotion } from "./motion.ts";
-import { FORMATS, cancelExport, closeRenderer, getBundle, listExports, startExport } from "./render.ts";
+import { FORMATS, cancelExport, renderFrame, toJpg, closeRenderer, getBundle, listExports, startExport } from "./render.ts";
 import { ROOT, commit, createProject, dir, flush, getProject, history, jump, listProjects, onMessage, onSaved, snapshot, undo, undoRun } from "./store.ts";
 
 process.setMaxListeners(60); // each running export adds its own exit handler
@@ -51,7 +59,7 @@ const h = (fn: (req: Request<any>, res: Response) => Promise<unknown>) => (req: 
 app.post("/mcp/:token", express.json({ limit: "10mb" }), h(async (req, res) => {
   const run = runForToken(req.params.token);
   if (!run) return void res.status(404).json({ error: "Unknown run" });
-  const server = createTools(run);
+  const server = await createTools(run);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   res.on("close", () => { void transport.close(); void server.close(); });
   await server.connect(transport);
@@ -82,7 +90,7 @@ app.post("/api/projects/:id/transcribe/:asset", h(async (req) => {
 app.post("/api/projects/:id/prompt", h((req) => {
   const prompt = String(req.body.prompt ?? "").trim();
   if (!prompt) throw new EditError("Write what you want changed");
-  return startRun({ projectId: req.params.id, prompt, model: req.body.model, agents: Number(req.body.agents) || "auto", context: String(req.body.context ?? "") });
+  return startRun({ projectId: req.params.id, prompt, model: req.body.model || undefined, agents: Number(req.body.agents) || "auto", context: String(req.body.context ?? "") });
 }));
 app.post("/api/runs/:run/stop", h(async (req) => stopRun(req.params.run)));
 app.post("/api/projects/:id/runs/:run/undo", h((req) => undoRun(req.params.id, family(req.params.run))));
@@ -99,7 +107,14 @@ app.post("/api/projects/:id/reveal", h(async (req) => {
 app.post("/api/projects/:id/process", h((req) => processMedia(req.params.id, req.body.clips ?? [], String(req.body.effect), "you")));
 app.post("/api/projects/:id/freeze", h((req) => freeze(req.params.id, String(req.body.clip), Number(req.body.frame), 1.5, "you")));
 app.post("/api/projects/:id/scenes", h(async (req) => ({ cuts: await splitScenes(req.params.id, String(req.body.clip), "you") })));
-app.get("/api/projects/:id/frame/:frame", (req, res, next) => { snapshotFrame(req.params.id, Number(req.params.frame) || 0).then((b) => res.type("png").attachment(`frame ${req.params.frame}.png`).send(b), next); });
+app.get("/api/projects/:id/frame/:frame", (req, res, next) => {
+  const jpg = req.query.format === "jpg", small = Math.min(1280, Number(req.query.w) || 0);
+  (small ? getProject(req.params.id).then((p) => renderFrame(p, Number(req.params.frame) || 0, small)) : snapshotFrame(req.params.id, Number(req.params.frame) || 0)).then(async (b) => {
+    if (small) return void res.type("jpg").setHeader("Cache-Control", "no-cache").send(b);
+    const name = (await getProject(req.params.id)).still ? (await getProject(req.params.id)).name.replace(/[^\p{L}\p{N} _-]/gu, "") : `frame ${req.params.frame}`;
+    res.type(jpg ? "jpg" : "png").attachment(`${name}.${jpg ? "jpg" : "png"}`).send(jpg ? await toJpg(b) : b);
+  }).catch(next);
+});
 app.get("/api/elements", h(async () => Object.fromEntries(ELEMENTS.map((e) => [e.name, compileMotion(e.code)]))));
 app.get("/api/sounds", h((req) => searchSounds(String(req.query.q ?? ""), Number(req.query.longest) || 30, Number(req.query.page) || 1)));
 app.get("/api/sounds/:sound/listen", (req, res, next) => { basicFile(req.params.sound).then((f) => res.sendFile(f), next); });
@@ -122,7 +137,36 @@ app.post("/api/projects/:id/delete", h(async (req) => {
   for (const ws of rooms.get(req.params.id) ?? []) ws.close(4004, "Deleted");
   await deleteProject(req.params.id);
 }));
-app.get("/api/models", h(async () => MODELS));
+app.get("/api/settings", h(async (req) => ({ settings: await publicSettings(), engines: await engines(req.query.fresh === "1"), makers: await imageMakers(), cutout: cutoutReady(), person: personReady(), power: { cores: cpus().length, memory: Math.round(totalmem() / 2 ** 30) } })));
+app.post("/api/settings", h(async (req) => { const r = await saveSettings(req.body); if (req.body.keys || req.body.engine || req.body.provider || req.body.customBase) void engines(true); return r; }));
+app.post("/api/person/model", h(async () => { await getPersonModel(); for (const id of rooms.keys()) void getProject(id).then(cutPeople).catch(() => {}); }));
+app.post("/api/projects/:id/people", h((req) => retryPeople(req.params.id)));
+app.get("/api/templates", h(() => templates()));
+app.post("/api/templates/folder", h(async () => show(await templatesFolder())));
+app.get("/api/models", h(() => modelsForKey()));
+app.get("/api/projects/:id/stock", h((req) => searchStock(req.params.id, String(req.query.q ?? ""), req.query.kind === "photo" ? "photo" : "video", Number(req.query.page) || 1)));
+app.post("/api/projects/:id/stock", h(async (req) => ({ id: await addStock(req.params.id, String(req.body.item), Number(req.body.at) || 0, Number(req.body.seconds) || undefined, "you") })));
+app.post("/api/projects/:id/image", h(async (req) => { const p = await getProject(req.params.id), a = await makeImage(p.id, String(req.body.prompt ?? "").slice(0, 2000), shapeOf(p), req.body.by); return { id: await placePicture(p.id, a, Number(req.body.at) || 0, 3, "you", undefined, p.still ? "V1" : "V2") }; }));
+app.post("/api/projects/:id/cutout", h(async (req) => {
+  const p = await getProject(req.params.id), c = p.clips.find((x) => x.id === req.body.clip);
+  if (c?.kind !== "image") throw new EditError("Select a picture first");
+  const a = await cutOut(p.id, c.assetId!);
+  await commit(p.id, [{ type: "update", id: c.id, patch: { assetId: a.id, fit: "contain", name: a.name.replace(/\.\w+$/, "") } }], "Remove background", "you");
+}));
+app.get("/api/projects/:id/size", h(async (req) => { const p = await getProject(req.params.id); return { length: projectDuration(p), fps: p.fps, updatedAt: p.updatedAt }; }));
+app.get("/api/projects/:id/thumbnails", h(async (req) => Promise.all((await stillsOf(req.params.id)).map(async (s) => ({ ...s, busy: (await listRuns(s.id)).some((r) => r.status === "running") })))));
+app.post("/api/projects/:id/thumbnails", h(async (req) => {
+  const b = req.body, format = (b.format in STILLS ? b.format : "youtube") as StillFormat, brief = String(b.brief ?? "").trim().slice(0, 2000), count = b.ai ? Math.max(1, Math.min(4, Number(b.count) || 1)) : 1;
+  const angles = ["the strongest moment of the video, one clear face or object", "curiosity: show the question or the contrast, not the answer", "bold type first, picture second", "the result or payoff, shown big"];
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const p = await createStill(req.params.id, format, undefined, b.ai ? undefined : Number(b.at) || 0);
+    out.push({ id: p.id });
+    if (b.ai) await startRun({ projectId: p.id, agents: 1, model: b.model || undefined, prompt: `Design a finished thumbnail for this video.${brief ? ` What the person wants: ${brief}` : ""}${count > 1 ? ` This is option ${i + 1} of ${count}; make it clearly different from the others by building it around ${angles[i]}.` : ""}` });
+  }
+  return out;
+}));
+app.post("/api/projects/:id/grab", h(async (req) => { const a = await grabFrame(req.params.id, Number(req.body.at) || 0, req.body.media); return { id: await placePicture(req.params.id, a, 0, 1, "you", undefined, req.body.track === "V1" ? "V1" : "V2") }; }));
 
 const send = { acceptRanges: true, dotfiles: "deny" as const, maxAge: "1h" };
 app.get("/media/:id/:file", (req, res, next) => {
@@ -137,8 +181,7 @@ app.get("/cache/:id/:file", (req, res, next) => {
 });
 app.use(["/cache", "/library", "/media", "/exports", "/api"], (_q, res) => void res.status(404).json({ error: "Not found" }));
 
-const vite = await createVite({ root: ROOT, configFile: path.join(ROOT, "vite.config.ts"), appType: "spa", server: { middlewareMode: true, hmr: { server: http } } });
-app.use(vite.middlewares);
+await serveApp(app, http);
 app.use((e: Error, _q: Request, res: Response, next: NextFunction) => {
   if (res.headersSent) return next(e);
   if (!(e instanceof EditError)) console.error(e);
@@ -147,9 +190,9 @@ app.use((e: Error, _q: Request, res: Response, next: NextFunction) => {
 
 const wss = new WebSocketServer({ noServer: true });
 const rooms = new Map<string, Set<import("ws").WebSocket>>();
-onSaved((p) => void writeGraphics(p).catch(() => {}));
+onSaved((p) => { void writeGraphics(p).catch(() => {}); void cutPeople(p); });
 onMessage((id, msg) => {
-  if (msg.type === "project" && rooms.get(id)?.size) schedule(id, msg.change ? 1500 : 3000);
+  if (msg.type === "project" && rooms.get(id)?.size) schedule(id, msg.change ? 900 : 3000);
   const room = rooms.get(id);
   if (!room?.size) return;
   const s = JSON.stringify(msg);
@@ -167,6 +210,8 @@ http.on("upgrade", (req, socket, head) => {
       rooms.get(id)!.add(ws);
       ws.on("close", () => { rooms.get(id)?.delete(ws); if (!rooms.get(id)?.size) stopCache(id); });
       void upgradeCopies(id);
+      void getProject(id).then(cutPeople);
+      ws.send(JSON.stringify({ type: "people", people: peopleState(id) }));
       schedule(id, 800);
       ws.send(JSON.stringify(snap));
       ws.send(JSON.stringify({ type: "runs", runs }));
@@ -181,7 +226,8 @@ http.on("error", (e: NodeJS.ErrnoException) => {
   process.exit(1);
 });
 http.listen(PORT, "127.0.0.1", () => {
-  console.log(`\n  Editor ready: http://localhost:${PORT}\n`);
+  console.log(`\n  PromptVideoEditor is ready: http://localhost:${PORT}\n  Keep this window open while you edit. Ctrl+C stops it.\n`);
+  if (process.env.EDITOR_OPEN) openPage(`http://localhost:${PORT}`);
   getBundle().then(() => console.log("  Renderer ready"), (e) => console.error("Renderer failed to build:", e.message));
 });
 

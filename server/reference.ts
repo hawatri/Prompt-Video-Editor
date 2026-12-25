@@ -1,5 +1,5 @@
 // What makes a reference video feel the way it does, measured: cut rhythm, sound, speech and colour.
-import type { Asset } from "../shared/model.ts";
+import { AIMS, type Asset } from "../shared/model.ts";
 import { exec, mediaPath } from "./media.ts";
 
 /** Times (source seconds) where the shot changes. */
@@ -8,7 +8,9 @@ export async function shotChanges(pid: string, a: Asset): Promise<number[]> {
   return [...out.matchAll(/lavfi\.scd\.time=([\d.]+)/g)].map((m) => +m[1]);
 }
 
-export type Style = { cuts: number[]; text: string; frames: number[] };
+export type Style = { cuts: number[]; text: string; frames: number[]; shot?: number; words?: number };
+/** One line per reference, so several can be weighed against each other. */
+export const compareStyles = (l: { a: Asset; s: Style }[]) => l.map(({ a, s }, i) => `${i + 1}. ${a.id} "${a.name}"${a.aim ? ` for its ${AIMS[a.aim].toLowerCase()}` : ""}: ${[s.shot ? `median shot ${s.shot}s` : "", s.words ? `${s.words} words a minute` : "", a.bpm ? `${a.bpm} bpm` : ""].filter(Boolean).join(", ") || a.kind}`).join("\n");
 const cache = new Map<string, Promise<Style>>();
 
 export function studyStyle(pid: string, a: Asset): Promise<Style> {
@@ -48,5 +50,6 @@ async function measure(pid: string, a: Asset): Promise<Style> {
   const mids = edges.slice(1).map((e, i) => (e + edges[i]) / 2), take = Math.min(9, mids.length);
   let frames = Array.from({ length: take }, (_, i) => n(mids[Math.floor((i * mids.length) / take)]));
   if (video && frames.length < 6) frames = Array.from({ length: 6 }, (_, i) => n(((i + 0.5) * a.duration) / 6));
-  return { cuts, text: out.join("\n"), frames: picture ? (video ? frames : [0]) : [] };
+  const sorted = [...shots].sort((x, y) => x - y);
+  return { cuts, ...(video ? { shot: n(sorted[sorted.length >> 1]) } : {}), ...(words ? { words: n((words / a.duration) * 60, 0) } : {}), text: out.join("\n"), frames: picture ? (video ? frames : [0]) : [] };
 }

@@ -4,14 +4,16 @@ import { AbsoluteFill, Img, Sequence, interpolate, random, useCurrentFrame, useV
 import { type ReactNode } from "react";
 import { maskImage } from "../../shared/looks.ts";
 import { type Asset, type Clip, type Project, clipEnd, copyFor, fadeAt, projectDuration, trackSilent, transitionInto, valueAt } from "../../shared/model.ts";
+import { personLayers } from "../../shared/person.ts";
 import "./fonts.ts";
 import { Effects } from "./Effects.tsx";
 import { MotionGraphic } from "./Motion.tsx";
+import { Person, type PersonProps } from "./Person.tsx";
 import { Captions, TextClip } from "./Text.tsx";
 
 export type TimelineProps = { project: Project; mediaBase: string; quality: "proxy" | "source"; drafts?: Clip[]; transparent?: boolean };
 
-type ViewProps = { leave?: string; gain: number; draft?: boolean; clip: Clip; asset?: Asset; src?: string; muted: boolean; tail: number; enter: number; project?: Project };
+type ViewProps = { leave?: string; gain: number; draft?: boolean; clip: Clip; asset?: Asset; src?: string; muted: boolean; tail: number; enter: number; project?: Project; person?: PersonProps };
 
 const enterStyle = (type: string | undefined, k: number, f: number): CSSProperties => {
   const o = 1 - k, pc = (n: number) => `${n * 100}%`;
@@ -37,7 +39,7 @@ const leaveStyle = (type: string | undefined, k: number): CSSProperties =>
     : type === "flash" ? { filter: `brightness(${1 + 5 * Math.min(1, k * 2.8)})` } : type === "blur" ? { filter: `blur(${k * 40}px)` } : {};
 
 // Memoised per clip: editing one clip leaves the others' decoders alone.
-const ClipView = memo(({ clip: c, asset, src, muted, tail, enter, project, leave, gain, draft }: ViewProps) => {
+const ClipView = memo(({ clip: c, asset, src, muted, tail, enter, project, leave, gain, draft, person }: ViewProps) => {
   const f = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
   const volume = (at: number) => {
@@ -60,9 +62,9 @@ const ClipView = memo(({ clip: c, asset, src, muted, tail, enter, project, leave
         transform: `translate(${valueAt(c, "x", f)}px, ${valueAt(c, "y", f)}px) scale(${valueAt(c, "scale", f)}) rotate(${valueAt(c, "rotation", f)}deg)${c.flipX ? " scaleX(-1)" : ""}${c.flipY ? " scaleY(-1)" : ""}`,
         clipPath: crop, ...mask,
       }}>
-        <Effects clip={c} frame={f}>
-        {c.kind === "video" && src ? <Video src={src} {...media} muted={silent} objectFit={c.fit} style={fill} /> : null}
-        {c.kind === "image" && src ? <Img src={src} style={{ ...fill, objectFit: c.fit }} /> : null}
+        <Effects clip={c} frame={f} cut={!!person}>
+        {person && src ? <Person clip={c} src={src} style={fill} {...person} /> : c.kind === "video" && src ? <Video src={src} {...media} muted={silent} objectFit={c.fit} style={fill} /> : null}
+        {c.kind === "image" && src && !person ? <Img src={src} style={{ ...fill, objectFit: c.fit }} /> : null}
         {c.kind === "text" ? <TextClip clip={c} /> : null}
         {c.kind === "motion" ? <MotionGraphic clip={c} quiet={draft} /> : null}
         {c.kind === "captions" && project ? <Captions clip={c} project={project} /> : null}
@@ -70,19 +72,21 @@ const ClipView = memo(({ clip: c, asset, src, muted, tail, enter, project, leave
       </AbsoluteFill>
     </AbsoluteFill>
   );
-}, (a, b) => a.src === b.src && a.leave === b.leave && a.gain === b.gain && a.muted === b.muted && a.tail === b.tail && a.enter === b.enter && a.project === b.project &&
+}, (a, b) => a.src === b.src && a.leave === b.leave && a.gain === b.gain && a.muted === b.muted && a.tail === b.tail && a.enter === b.enter && a.project === b.project && JSON.stringify(a.person) === JSON.stringify(b.person) &&
   (a.clip === b.clip || JSON.stringify({ ...a.clip, start: 0 }) === JSON.stringify({ ...b.clip, start: 0 })));
 
 /** An adjustment clip grades everything on the layers below it. */
-const Adjust = ({ clips, children }: { clips: Clip[]; children: ReactNode }) => {
+const Adjust = ({ clips, children, cut }: { clips: Clip[]; children: ReactNode; cut?: boolean }) => {
   const f = useCurrentFrame(), c = clips.find((x) => f >= x.start && f < clipEnd(x));
-  return <Effects clip={c ?? NOTHING} frame={c ? f - c.start : 0} mix={c ? valueAt(c, "opacity", f - c.start) * fadeAt(c, f - c.start) : 1}>{children}</Effects>;
+  return <Effects clip={c ?? NOTHING} frame={c ? f - c.start : 0} mix={c ? valueAt(c, "opacity", f - c.start) * fadeAt(c, f - c.start) : 1} cut={cut}>{children}</Effects>;
 };
 const NOTHING = { kind: "adjust" } as Clip;
 
 export const Timeline = ({ project: p, mediaBase, quality, drafts, transparent }: TimelineProps) => {
   const total = projectDuration(p);
   let below: ReactNode = null;
+  const people = personLayers(p), url = (file: string) => `${mediaBase}/media/${p.id}/${file}`;
+  const adjusts = (from: string, to: string) => { const at = (id: string) => p.tracks.findIndex((t) => t.id === id); return p.tracks.slice(at(from) + 1, at(to) + 1).filter((t) => !t.hidden).map((t) => p.clips.filter((c) => c.trackId === t.id && c.kind === "adjust" && !c.disabled)).filter((l) => l.length); };
   for (const t of p.tracks) {
     if (t.hidden) continue;
     const on = p.clips.filter((c) => c.trackId === t.id && !c.disabled).sort((a, b) => a.start - b.start);
@@ -94,7 +98,7 @@ export const Timeline = ({ project: p, mediaBase, quality, drafts, transparent }
       const file = asset && copyFor(asset, c, p, quality);
       return (
         <Sequence key={c.id} from={c.start} durationInFrames={Math.max(1, Math.min(c.duration + tail, total - c.start))} premountFor={Math.round(p.fps * 0.8)} name={c.name} style={c.blend && c.blend !== "normal" ? { mixBlendMode: c.blend as "screen" } : undefined}>
-          <ClipView clip={c} asset={asset} src={file ? `${mediaBase}/media/${p.id}/${file}` : undefined} muted={trackSilent(p, t)} gain={t.volume ?? 1} tail={tail} enter={into[i]?.frames ?? 0}
+          <ClipView clip={c} asset={asset} src={file ? url(file) : undefined} muted={trackSilent(p, t)} gain={t.volume ?? 1} tail={tail} enter={into[i]?.frames ?? 0}
             leave={next ? clips[i + 1].transition : undefined} project={c.kind === "captions" ? p : undefined} />
         </Sequence>
       );
@@ -102,10 +106,18 @@ export const Timeline = ({ project: p, mediaBase, quality, drafts, transparent }
     const drawn = (drafts ?? []).filter((d) => d.trackId === t.id && d.start < total).map((d) => (
       <Sequence key={d.id} from={d.start} durationInFrames={Math.max(1, Math.min(d.duration, total - d.start))} layout="none" name={d.name}><ClipView clip={d} muted gain={0} tail={0} enter={0} draft /></Sequence>
     ));
+    // the people from the pictures below, back in front of the words that go behind them
+    const front = people.filter((x) => x.above === t.id).map((x) => {
+      const c = x.clip, asset = p.assets.find((a) => a.id === c.assetId)!, over = adjusts(c.trackId, t.id), same = p.clips.filter((y) => y.trackId === c.trackId && !y.disabled).sort((a, b) => a.start - b.start), next = same.find((y) => y.start === clipEnd(c));
+      const enter = transitionInto(p, c)?.frames ?? 0, out = next && transitionInto(p, next), tail = out?.prev.id === c.id ? out.frames : 0;
+      const view = <Sequence from={c.start - x.from} layout="none"><ClipView clip={c} asset={asset} src={url(copyFor(asset, c, p, quality))} muted gain={0} tail={tail} enter={enter} leave={tail ? next!.transition : undefined} person={x.mask ? { mask: url(x.mask), maskFrom: x.maskFrom } : undefined} /></Sequence>;
+      const graded = over.reduce<ReactNode>((inner, l, i) => <Adjust key={i} cut clips={l.map((y) => ({ ...y, start: y.start - x.from }))}>{inner}</Adjust>, view);
+      return <Sequence key={`${c.id}-${t.id}-${x.from}`} from={x.from} durationInFrames={Math.max(1, x.to - x.from)} premountFor={Math.round(p.fps * 0.8)} name={`${c.name}, person`}>{graded}</Sequence>;
+    });
     const under: ReactNode = below;
     below = adjust.length
-      ? <><Adjust key={t.id + "-adjust"} clips={adjust}>{under}</Adjust>{layer}{drawn}</>
-      : <>{under}<Fragment key={t.id}>{layer}{drawn}</Fragment></>;
+      ? <><Adjust key={t.id + "-adjust"} clips={adjust}>{under}</Adjust>{layer}{drawn}{front}</>
+      : <>{under}<Fragment key={t.id}>{layer}{drawn}{front}</Fragment></>;
   }
   return <AbsoluteFill style={{ backgroundColor: transparent ? undefined : "#000", overflow: "hidden", isolation: "isolate" }}>{below}</AbsoluteFill>;
 };

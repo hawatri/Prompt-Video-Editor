@@ -6,6 +6,7 @@ import path from "node:path";
 import type { Asset } from "../shared/model.ts";
 import { EditError } from "../shared/ops.ts";
 import { exec, importFile } from "./media.ts";
+import { keyFor } from "./settings.ts";
 import { PROJECTS, getProject, patchAsset } from "./store.ts";
 
 export type Sound = { id: string; title: string; creator: string; license: string; seconds: number; url: string; page: string; source: string };
@@ -47,10 +48,12 @@ const get = async (url: string, headers = {}) => {
 };
 const cut = (s: unknown, len: number) => String(s ?? "").replace(/<[^>]*>/g, "").trim().slice(0, len);
 const LIBRARIES: Record<string, (q: string, page: number) => Promise<Sound[]>> = {
-  ...(process.env.FREESOUND_API_KEY ? { freesound: async (q: string, page: number) => {
-    const j = await get(`https://freesound.org/apiv2/search/text/?${new URLSearchParams({ query: q, page: String(page), page_size: "24", fields: "id,name,username,license,duration,previews,url", filter: 'license:("Creative Commons 0" OR "Attribution") duration:[0 TO 60]' })}`, { Authorization: `Token ${process.env.FREESOUND_API_KEY}` });
+  freesound: async (q, page) => {
+    const key = await keyFor("freesound");
+    if (!key) return [];
+    const j = await get(`https://freesound.org/apiv2/search/text/?${new URLSearchParams({ query: q, page: String(page), page_size: "24", fields: "id,name,username,license,duration,previews,url", filter: 'license:("Creative Commons 0" OR "Attribution") duration:[0 TO 60]' })}`, { Authorization: `Token ${key}` });
     return j.results.map((x: any): Sound => ({ id: "fs_" + x.id, title: cut(x.name, 120), creator: cut(x.username, 80), license: /zero|publicdomain/.test(x.license) ? FREE : "CC BY, credit needed", seconds: x.duration, url: x.previews["preview-hq-mp3"], page: x.url, source: "Freesound" }));
-  } } : {}),
+  },
   openverse: async (q, page) => (await get(`https://api.openverse.org/v1/audio/?${new URLSearchParams({ q, page: String(page), page_size: "20", license: "cc0,pdm,by", source: "freesound" })}`)).results
     .map((x: any): Sound => ({ id: x.id, title: cut(x.title, 120) || "Untitled", creator: cut(x.creator, 80) || "Unknown", seconds: (x.duration ?? 0) / 1000, url: x.url, page: x.foreign_landing_url ?? "", license: x.license === "by" ? `CC BY ${x.license_version ?? ""}, credit needed` : FREE, source: "Freesound" })),
   commons: async (q, page) => {

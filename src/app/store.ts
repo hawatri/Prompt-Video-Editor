@@ -1,16 +1,20 @@
 import { useSyncExternalStore } from "react";
 import { type Asset, type Clip, type Project, projectDuration } from "../../shared/model.ts";
 import { type Op, applyOps } from "../../shared/ops.ts";
+import { type Pane, hear, popOut, say, solo } from "./link.ts";
 import { type Step, stepFor } from "../../shared/cursor.ts";
 import type { Run } from "../../server/agents.ts";
 import type { CacheState } from "../../server/cache.ts";
 import type { Export } from "../../server/render.ts";
 
-export type { Run, Export };
+import type { PeopleState } from "../../server/people.ts";
+import type { Template } from "../../server/templates.ts";
+export type { Run, Export, Template };
 export type Draft = { draft: Clip | null; tail: string; lines: number; replaces?: string };
-export type Workspace = "edit" | "colour" | "audio" | "deliver";
-export type Layout = { agent: number; bin: number; side: number; time: number; showAgent: boolean; showBin: boolean; showSide: boolean };
+export type Workspace = "edit" | "colour" | "audio" | "thumbs" | "deliver";
+export type Layout = { agent: number; bin: number; side: number; time: number; showAgent: boolean; showBin: boolean; showSide: boolean; showTime: boolean; showPreview: boolean };
 const saved = <T extends object>(key: string, d: T): T => { try { return { ...d, ...JSON.parse(localStorage.getItem(key) ?? "{}") }; } catch { return d; } };
+export type Config = { settings: Awaited<ReturnType<typeof import("../../server/settings.ts").publicSettings>>; engines: import("../../server/engines.ts").EngineInfo[]; makers: { id: string; name: string }[]; cutout: boolean; person: boolean; power: { cores: number; memory: number } };
 type State = {
   project: Project | null;
   draft: Project | null; // what a drag in progress would produce
@@ -28,20 +32,37 @@ type State = {
   tool: "select" | "blade" | "trim"; workspace: Workspace; bin: string; layout: Layout;
   guides: boolean; loop: boolean; rate: number; follow: boolean; tall: boolean; library: number;
   menu: { x: number; y: number; clip: string | null } | null;
-  dialog: "palette" | "keys" | "storage" | null;
+  compose: string; // a request put into the agent box for the person to send
+  welcome: boolean; dialog: "palette" | "keys" | "storage" | "settings" | "templates" | null;
+  templates: Template[]; // editing styles that can be picked or mentioned
+  out: Partial<Record<Pane, boolean>>; // panes that are in windows of their own
+  config: Config | null;
   ask: { title: string; value: string; done: (v: string | null) => void } | null;
   busy: string | null; recording: boolean;
+  people: PeopleState; // cut-outs of people being made for words behind them
   cache: CacheState | null; // the smooth preview being built on the server
 };
 let state: State = {
   project: null, draft: null, replay: null, undo: null, redo: null, undoRun: null, runs: [], exports: [], selection: [], playing: false, ripple: true, snap: true,
   pxPerSec: 80, flash: { ids: [], key: 0 }, notice: null, connected: false, uploads: [],
-  drafts: {}, tool: "select", workspace: "edit", bin: "media", layout: saved("layout", { agent: 300, bin: 290, side: 290, time: 330, showAgent: true, showBin: true, showSide: true }),
-  guides: false, loop: false, rate: 1, follow: true, tall: false, library: 0, menu: null, dialog: null, ask: null, busy: null, recording: false, cache: null,
+  drafts: {}, tool: "select", workspace: "edit", bin: "media", layout: saved("layout", { agent: 300, bin: 290, side: 290, time: 330, showAgent: true, showBin: true, showSide: true, showTime: true, showPreview: true }),
+  guides: false, loop: false, rate: 1, follow: true, tall: false, library: 0, menu: null, dialog: null, ask: null, busy: null, recording: false, cache: null, people: {}, out: {}, config: null, compose: "", welcome: true, templates: [],
 };
 const subs = new Set<() => void>();
 export const get = () => state;
-export const set = (patch: Partial<State>) => { state = { ...state, ...patch }; subs.forEach((f) => f()); };
+// What all windows of a project share.
+const SHARED = ["selection", "tool", "ripple", "snap", "playing", "loop", "rate", "guides", "follow", "workspace"] as const;
+let echo = false;
+export const set = (patch: Partial<State>) => {
+  const old = state;
+  state = { ...state, ...patch };
+  if (!echo && patch.draft === null && old.draft) say({ t: "ops", ops: null });
+  if (!echo) {
+    const news = SHARED.filter((k) => k in patch && patch[k] !== old[k]);
+    if (news.length) say({ t: "state", patch: Object.fromEntries(news.map((k) => [k, patch[k]])) });
+  }
+  subs.forEach((f) => f());
+};
 const subscribe = (f: () => void) => { subs.add(f); return () => void subs.delete(f); };
 export const useStore = <T,>(pick: (s: State) => T): T => useSyncExternalStore(subscribe, () => pick(state));
 export const shown = (s: State) => s.draft ?? s.project!;
@@ -54,8 +75,10 @@ export const getFrame = () => frame;
 export const useFrame = () => useSyncExternalStore((f) => { frameSubs.add(f); return () => void frameSubs.delete(f); }, getFrame);
 /** What the rest of the app drives. Preview.tsx decides whether the live player or the smooth video answers. */
 export type Transport = { play: () => void; pause: () => void; isPlaying: () => boolean; toggle: () => void; seekTo: (f: number) => void; requestFullscreen: () => void };
-export const player: { current: Transport | null } = { current: null };
-export const noteFrame = (f: number) => { if (f !== frame) { frame = f; frameSubs.forEach((s) => s()); } };
+let stage: Transport | null = null; // the preview, when it is in this window
+const far: Transport = { play: () => say({ t: "cmd", c: "play" }), pause: () => say({ t: "cmd", c: "pause" }), toggle: () => say({ t: "cmd", c: "toggle" }), isPlaying: () => state.playing, seekTo: (f) => say({ t: "cmd", c: "seekTo", a: f }), requestFullscreen: () => say({ t: "cmd", c: "requestFullscreen" }) };
+export const player = { get current(): Transport | null { return stage ?? far; }, set current(t: Transport | null) { stage = t; } };
+export const noteFrame = (f: number, far = false) => { if (f !== frame) { frame = f; if (stage && !far) say({ t: "frame", f }); frameSubs.forEach((s) => s()); } };
 export function seek(f: number) {
   const p = shown(state);
   const to = Math.max(0, Math.min(projectDuration(p) - 1, Math.round(f)));
@@ -82,13 +105,18 @@ export const ask = (title: string, value = "") => new Promise<string | null>((do
 export async function working<T>(label: string, p: Promise<T>) { set({ busy: label }); try { return await attempt(p); } finally { set({ busy: null }); } }
 export const attempt = <T,>(p: Promise<T>) => p.catch((e: Error) => { notify(e.message, true); return undefined; });
 const pid = () => state.project!.id;
+export const loadTemplates = () => api<Template[]>("/templates").then((templates) => set({ templates }), () => {});
+export const setTemplates = (templates: string[]) => edit([{ type: "project", patch: { templates } }], templates.length ? "Choose template" : "Remove template");
 
 /** Preview edits locally without saving them (during a drag). */
-export function preview(ops: Op[]) {
+let telling = 0;
+export function preview(ops: Op[], far = false) {
+  if (!far) { cancelAnimationFrame(telling); telling = requestAnimationFrame(() => say({ t: "ops", ops })); }
   try { set({ draft: applyOps(state.project!, ops).project, replay: null }); } catch { /* not possible here; keep the last valid state */ }
 }
 let sending = Promise.resolve<unknown>(undefined);
 export function edit(ops: Op[], label: string): Promise<string[]> {
+  cancelAnimationFrame(telling);
   try { set({ draft: applyOps(state.project!, ops).project, replay: null }); } catch (e) {
     set({ draft: null });
     notify((e as Error).message, true);
@@ -178,7 +206,7 @@ function onDraft(run: string, m: Draft) {
     if (was?.draft && idle()) { // show the finished graphic once, in motion
       const from = was.draft.start, end = from + was.draft.duration;
       setTimeout(() => {
-        if (!idle() || Object.keys(state.drafts).length) return;
+        if (!stage || !idle() || Object.keys(state.drafts).length) return;
         seek(from);
         player.current?.play();
         const t = setInterval(() => { if (frame >= end - 1 || !state.playing) { clearInterval(t); if (frame >= end - 1) { player.current?.pause(); seek(from + Math.round((end - from) * 0.6)); } } }, 60);
@@ -199,7 +227,7 @@ function onDraft(run: string, m: Draft) {
 let ws: WebSocket | null = null;
 export function connect(id: string) {
   ws?.close();
-  const mine = (ws = new WebSocket(`ws://${location.host}/ws?project=${id}`));
+  const mine = (ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?project=${id}`));
   mine.onmessage = (e) => {
     if (ws !== mine) return;
     const m = JSON.parse(e.data);
@@ -215,8 +243,10 @@ export function connect(id: string) {
       });
       if (show) { batches.push({ run: ch.runId, before, ops: ch.ops, ids: ch.ids }); void playBatches(); }
       if (frame >= projectDuration(m.project)) seek(projectDuration(m.project) - 1);
+      if (!before) say(solo ? { t: "here", pane: solo } : { t: "ask" });
     } else if (m.type === "draft") onDraft(m.runId, m);
     else if (m.type === "cache") set({ cache: m.cache });
+    else if (m.type === "people") { const bad = Object.values((m.people ?? {}) as PeopleState).find((x) => x.error); if (bad && !Object.values(state.people).some((x) => x.error)) notify(bad.error!, true); set({ people: m.people ?? {} }); }
     else if (m.type === "library") set({ library: state.library + 1 });
     else if (m.type === "cursor") walk(m.runId, m.steps);
     else if (m.type === "runs") set({ runs: m.runs });
@@ -237,7 +267,7 @@ export function disconnect() {
   ws = null;
   old?.close();
   noteFrame(0);
-  set({ project: null, draft: null, replay: null, drafts: {}, cache: null, menu: null, runs: [], exports: [], selection: [], playing: false });
+  set({ project: null, draft: null, replay: null, drafts: {}, cache: null, menu: null, out: {}, runs: [], exports: [], selection: [], playing: false });
 }
 
 /** Import with the system's own file window (links files instead of copying them); falls back to the browser's. */
@@ -282,3 +312,41 @@ export const timecode = (f: number, fps: number, ms = false) => {
 
 /** The rendered preview, when it matches the project exactly as it is now. */
 export const smoothFile = (s: State) => (s.project && s.cache?.file && s.cache.updatedAt === s.project.updatedAt && !s.draft && !Object.keys(s.drafts).length ? `/cache/${s.project.id}/${s.cache.file}` : null);
+
+/* ---- other windows of this project ---- */
+hear((m) => {
+  if (m.t === "state") {
+    echo = true;
+    try { set(m.patch as Partial<State>); } finally { echo = false; }
+  } else if (m.t === "frame") noteFrame(m.f, true);
+  else if (m.t === "cmd" && !stage) { if (m.c === "seekTo" && typeof m.a === "number") noteFrame(m.a, true); }
+  else if (m.t === "cmd" && stage) {
+    if (m.c === "seekTo" && typeof m.a === "number") { noteFrame(m.a, true); stage.seekTo(m.a); }
+    else if (m.c === "play" || m.c === "pause" || m.c === "toggle" || m.c === "requestFullscreen") stage[m.c]();
+  } else if (m.t === "ops" && state.project) { if (m.ops) preview(m.ops, true); else { echo = true; try { set({ draft: null }); } finally { echo = false; } } }
+  else if (m.t === "here" && !solo) {
+    set({ out: { ...state.out, [m.pane]: true } });
+    // bring the new window to where this one is
+    say({ t: "state", patch: Object.fromEntries(SHARED.filter((k) => k !== "playing").map((k) => [k, state[k]])) });
+    say({ t: "cmd", c: "seekTo", a: frame });
+  }
+  else if (m.t === "bye" && !solo) set({ out: { ...state.out, [m.pane]: false } });
+});
+
+/* ---- settings ---- */
+export async function loadConfig(fresh = false) { const c = await attempt(api<Config>(`/settings${fresh ? "?fresh=1" : ""}`)); if (c) set({ config: c }); return c; }
+export async function saveConfig(patch: Record<string, unknown>) { const r = await attempt(api("/settings", patch)); if (r) await loadConfig(); return !!r; }
+/** Spare weak devices the live player: they only ever play finished video. */
+export const isLight = (s: State) => {
+  const l = s.config?.settings.light ?? "auto";
+  return l === "on" || (l === "auto" && ((navigator.hardwareConcurrency || 8) <= 4 || ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 4 || matchMedia("(pointer: coarse) and (max-width: 900px)").matches));
+};
+/** The frame of a thumbnail that is looked at and saved: late enough for every entrance to be over. */
+export const stillFrame = (p: Project) => Math.round(p.fps * 0.6);
+
+export const PANE_KEY = { agent: "showAgent", bin: "showBin", preview: "showPreview", side: "showSide", time: "showTime" } as const;
+export function detach(pane: Pane, tab = false) {
+  if (!popOut(pane, tab)) return notify("The browser blocked the new window. Allow pop-ups for this page, then try again.", true);
+  set({ out: { ...state.out, [pane]: true } });
+}
+export const bringBack = (pane: Pane) => { say({ t: "home", pane }); set({ out: { ...state.out, [pane]: false } }); };

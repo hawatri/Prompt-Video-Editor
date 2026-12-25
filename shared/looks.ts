@@ -46,7 +46,7 @@ export const gradeOf = (c: Clip): Partial<Clip> => Object.fromEntries(GRADES.map
 /** The CSS part: basic adjustments at a clip-relative frame. */
 export function cssEffects(c: Clip, f: number): string {
   const [br, co, sa, bl, hu] = (["brightness", "contrast", "saturation", "blur", "hue"] as const).map((e) => +valueAt(c, e, f).toFixed(4));
-  return [br !== 1 && `brightness(${br})`, co !== 1 && `contrast(${co})`, sa !== 1 && `saturate(${sa})`, hu !== 0 && `hue-rotate(${hu}deg)`, bl > 0 && `blur(${bl}px)`].filter(Boolean).join(" ");
+  return [br !== 1 && `brightness(${br})`, co !== 1 && `contrast(${co})`, sa !== 1 && `saturate(${sa})`, hu !== 0 && `hue-rotate(${hu}deg)`, bl > 0 && `blur(${bl}px)`, outline(c)].filter(Boolean).join(" ");
 }
 
 /** Temperature and tint as channel gains. */
@@ -81,4 +81,13 @@ export function maskImage(m: NonNullable<Clip["mask"]>, w: number, h: number): s
   // luminance mask: white shows, black hides
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><filter id="b" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="${blur}"/></filter><rect x="-9999" y="-9999" width="29999" height="29999" fill="${m.invert ? "#fff" : "#000"}"/><g filter="url(#b)">${shape.replace("F", m.invert ? "#000" : "#fff")}</g></svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+
+/** Shadows in a ring make an even edge around any shape, letters included. */
+function outline(c: Clip): string {
+  const n = c.outline ?? 0, color = /^#[0-9a-f]{3,8}$/i.test(c.outlineColor ?? "") ? c.outlineColor! : "#ffffff";
+  if (!(n > 0)) return "";
+  // two half-size rings, the second drawn around the first, stay round with few steps
+  const ring = Array.from({ length: 8 }, (_, i) => `drop-shadow(${(Math.cos((i * Math.PI) / 4) * n * 0.27).toFixed(2)}px ${(Math.sin((i * Math.PI) / 4) * n * 0.27).toFixed(2)}px 0 ${color})`);
+  return ring.join(" ");
 }

@@ -8,6 +8,7 @@ import { pipeline } from "node:stream/promises";
 import { type Asset, uid } from "../shared/model.ts";
 import { EditError } from "../shared/ops.ts";
 import { type Levels, alignWords, analyseWav } from "./analysis.ts";
+import { PYTHON } from "./python.ts";
 import { ROOT, dir, getProject, patchAsset } from "./store.ts";
 
 /** Heavy work runs at lower priority, so the browser and everything else stay responsive. */
@@ -171,7 +172,7 @@ async function prepare(pid: string, a: Asset) {
 let ears: { child: ReturnType<typeof spawn>; idle?: NodeJS.Timeout } | null = null;
 function listen(wav: string, language: string): Promise<{ language: string; words: { t: string; s: number; e: number }[] }> {
   if (!ears) {
-    const child = spawn("python", [path.join(ROOT, "server", "transcribe.py"), process.env.WHISPER_MODEL ?? "small"], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
+    const child = spawn(PYTHON, [path.join(ROOT, "server", "transcribe.py"), process.env.WHISPER_MODEL ?? "small"], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
     calm(child.pid);
     const me = (ears = { child });
     child.on("close", () => { if (ears === me) ears = null; });
@@ -193,7 +194,7 @@ function listen(wav: string, language: string): Promise<{ language: string; word
       if (m) { const j = JSON.parse(Buffer.from(m[1], "latin1").toString("utf8")); end(() => (j.error ? reject(new Error(j.error)) : resolve(j))); }
     };
     const bad = (d: Buffer) => { err = (err + d).slice(-1500); };
-    const gone = () => end(() => reject(new Error("The speech model stopped: " + (err.trim().split("\n").at(-1) ?? "is Python with openai-whisper installed?"))));
+    const gone = () => end(() => reject(new Error("The speech model stopped: " + (err.trim().split("\n").at(-1) ?? "is speech recognition installed? Run: npm run setup"))));
     child.stdout!.on("data", data); child.stderr!.on("data", bad); child.on("close", gone); child.on("error", gone);
     child.stdin!.write(JSON.stringify({ wav, language: language || null }) + "\n");
   });

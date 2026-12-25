@@ -1,7 +1,8 @@
 import { type Asset, type Clip, type Project, clipEnd, isMedia, projectDuration, uid } from "../../shared/model.ts";
 import type { Element } from "../../shared/elements.ts";
 import type { Op } from "../../shared/ops.ts";
-import { edit, get, getFrame, notify, player, seek, set } from "./store.ts";
+import { behindState } from "../../shared/person.ts";
+import { api, edit, get, getFrame, loadConfig, notify, player, seek, set, working } from "./store.ts";
 
 const project = () => get().project!;
 const selected = () => project().clips.filter((c) => get().selection.includes(c.id));
@@ -62,6 +63,29 @@ export async function addText() {
   const ids = await edit([{ type: "add", clip: { id: uid("c"), kind: "text", text: "Your text", start: getFrame(), duration: p.fps * 2 } }], "Add text");
   set({ selection: ids });
   if (ids[0]) seek(getFrame() + Math.round(p.fps * 0.7));
+}
+/** Put clips behind the people in the footage under them, or back in front. */
+export async function setBehind(ids: string[], behind: boolean) {
+  if (behind && !(await personModel())) return;
+  await edit([{ type: "updateMany", ids, patch: { behind } }], behind ? "Behind the person" : "In front of the person");
+  if (behind && project().clips.filter((c) => ids.includes(c.id)).every((c) => behindState(project(), c) === "none")) notify("There is no video or picture under this clip yet");
+}
+/** The cut-out model is fetched once, and only after a clear yes. */
+async function personModel() {
+  if (!get().config) await loadConfig();
+  if (get().config?.person) return true;
+  if (!confirm("Cutting out people needs a model that is not on this computer yet.\n\nFile: rvm_mobilenetv3_fp32.onnx, 15 MB\nFrom: github.com/PeterL1n/RobustVideoMatting (GPL-3.0 licence)\n\nIt runs on this computer; your video is not uploaded. Download it?")) return false;
+  if (!(await working("Downloading the cut-out model…", api("/person/model", {})))) return false;
+  await loadConfig();
+  return true;
+}
+/** A big title that already sits behind the person at the playhead. */
+export async function addBehind() {
+  if (!(await personModel())) return;
+  const p = project();
+  const ids = await edit([{ type: "add", clip: { id: uid("c"), kind: "text", text: "TITLE", font: "Anton", textStyle: "bold", animation: "rise", fontSize: Math.round(p.width * (p.width > p.height ? 0.2 : 0.34)), y: Math.round(-p.height * (p.width > p.height ? 0.15 : 0.23)), behind: true, start: getFrame(), duration: p.still ? p.fps : p.fps * 3 } }], "Title behind the person");
+  if (ids.length) set({ selection: ids });
+  if (!p.still) seek(getFrame() + Math.round(p.fps * 0.7));
 }
 /** Built-in graphics are ordinary code; the server compiles them on the way in. */
 export async function addElement(e: Element, at?: number, trackId?: string) {

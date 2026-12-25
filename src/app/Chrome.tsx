@@ -1,8 +1,9 @@
 // The window around the panels: menus, right-click menu, command search, prompts, splitters.
-import { ChevronLeft, CloudOff, LoaderCircle, Search } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronLeft, CloudOff, Minus, PictureInPicture2, Redo2, Undo2, LoaderCircle, Search } from "lucide-react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { COMMANDS, type Command, run } from "./commands.ts";
-import { type Layout, type Workspace, api, attempt, edit, get, set, setLayout, useStore } from "./store.ts";
+import { PANES, type Pane, solo } from "./link.ts";
+import { type Layout, PANE_KEY, type Workspace, api, attempt, bringBack, detach, edit, get, redo, set, setLayout, undo, useStore } from "./store.ts";
 
 const MENUS = ["File", "Edit", "Clip", "Timeline", "Insert", "Transition", "Animate", "Layout", "Audio", "Play", "View", "Help"];
 
@@ -11,6 +12,7 @@ const Items = ({ list, onPick }: { list: Command[]; onPick: () => void }) => <>{
 
 export function TopBar() {
   const p = useStore((s) => s.project!), connected = useStore((s) => s.connected), busy = useStore((s) => s.busy), ex = useStore((s) => s.exports.find((x) => x.status === "running"));
+  const cutting = useStore((s) => Object.values(s.people).find((x) => !x.error));
   const [open, setOpen] = useState<string | null>(null), [name, setName] = useState(p.name);
   const bar = useRef<HTMLElement>(null);
   useEffect(() => setName(p.name), [p.name]);
@@ -22,26 +24,42 @@ export function TopBar() {
   }, [open]);
   return (
     <header className="top">
-      <a href="#" className="icon" aria-label="All projects" title="All projects"><ChevronLeft /></a>
-      <nav ref={bar} role="menubar">{MENUS.map((m) => (
+      {p.still ? <a href={`#${p.still.of ?? ""}`} className="icon" title="Back to the video"><ChevronLeft />Video</a> : <a href="#" className="icon" aria-label="All projects" title="All projects"><ChevronLeft /></a>}
+      <span className="quick"><button className="icon" aria-label="Undo" onClick={undo}><Undo2 /></button><button className="icon" aria-label="Redo" onClick={redo}><Redo2 /></button></span>
+      <nav ref={bar} role="menubar">{MENUS.filter((m) => !p.still || !["Timeline", "Transition", "Animate", "Audio", "Play"].includes(m)).map((m) => (
         <div key={m}><button role="menuitem" aria-haspopup="menu" aria-expanded={open === m} onClick={() => setOpen(open === m ? null : m)} onPointerEnter={() => open && setOpen(m)}>{m}</button>
           {open === m ? <div className="menu" role="menu"><Items list={COMMANDS.filter((c) => c.menu === m || (m === "Edit" && c.menu === "Tools"))} onPick={() => setOpen(null)} /></div> : null}</div>
       ))}</nav>
       <input className="title" aria-label="Project name" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
         onBlur={() => (name.trim() && name !== p.name ? void edit([{ type: "project", patch: { name: name.trim() } }], "Rename") : setName(p.name))} />
-      <span className="state">{busy ? <><LoaderCircle className="spin" />{busy}</> : ex ? <><LoaderCircle className="spin" />{ex.stage} {Math.round(ex.progress * 100)}%</> : connected ? null : <><CloudOff />Reconnecting…</>}</span>
-      <button className="find" onClick={() => set({ dialog: "palette" })}><Search />Search commands<kbd>Ctrl+K</kbd></button>
+      <span className="state">{busy ? <><LoaderCircle className="spin" />{busy}</> : ex ? <><LoaderCircle className="spin" />{ex.stage} {Math.round(ex.progress * 100)}%</> : cutting ? <span title={`Cutting out the person in ${cutting.name}. The words move behind them when it is done`}><LoaderCircle className="spin" />Cutting out the person {Math.round(cutting.progress * 100)}%</span> : connected ? null : <><CloudOff />Reconnecting…</>}</span>
+      <button className="find" aria-label="Search commands" onClick={() => set({ dialog: "palette" })}><Search /><span>Search commands</span><kbd>Ctrl+K</kbd></button>
     </header>
   );
 }
 
-const PAGES: [Workspace, string][] = [["edit", "Edit"], ["colour", "Colour"], ["audio", "Audio"], ["deliver", "Deliver"]];
+const SettingsDialog = lazy(() => import("./Settings.tsx")), TemplatesDialog = lazy(() => import("./Templates.tsx"));
+
+/** Every panel can shrink to a thin strip or move to a window of its own. */
+export function PaneButtons({ pane }: { pane: Pane }) {
+  if (solo) return <button className="icon" title="Close this window and put the panel back" aria-label="Put the panel back" onClick={() => window.close()}><PictureInPicture2 /></button>;
+  return <span className="panebtns"><button className="icon" title="Open in its own window (Shift-click: in a tab)" aria-label={`Open ${PANES[pane]} in its own window`} onClick={(e) => detach(pane, e.shiftKey)}><PictureInPicture2 /></button>
+    <button className="icon" title="Collapse" aria-label={`Collapse ${PANES[pane]}`} onClick={() => setLayout({ [PANE_KEY[pane]]: false })}><Minus /></button></span>;
+}
+export const PaneBar = ({ pane, title }: { pane: Pane; title?: string }) => <div className="bar"><span>{title ?? PANES[pane]}</span><PaneButtons pane={pane} /></div>;
+/** What is left of a panel while it is collapsed or in another window. */
+export function Rail({ pane, row }: { pane: Pane; row?: boolean }) {
+  const out = useStore((s) => !!s.out[pane]);
+  return <button className={`rail${row ? " row" : ""}${out ? " away" : ""}`} title={out ? "In its own window. Click to bring it back" : `Show ${PANES[pane]}`} onClick={() => (out ? bringBack(pane) : setLayout({ [PANE_KEY[pane]]: true }))}>{out ? <PictureInPicture2 /> : <ChevronDown />}<span>{PANES[pane]}{out ? ", in its own window" : ""}</span></button>;
+}
+
+const PAGES: [Workspace, string][] = [["edit", "Edit"], ["colour", "Colour"], ["audio", "Audio"], ["thumbs", "Thumbnails"], ["deliver", "Deliver"]];
 export function Pages() {
   const w = useStore((s) => s.workspace), p = useStore((s) => s.project!), runs = useStore((s) => s.runs.filter((r) => r.status === "running").length);
   return <footer className="pages">
-    <span>{p.width}×{p.height}, {p.fps} fps</span>
-    <nav role="tablist" aria-label="Pages">{PAGES.map(([id, label]) => <button key={id} role="tab" aria-selected={w === id} onClick={() => run("ws_" + id)}>{label}</button>)}</nav>
-    <span>{runs ? `${runs} agent${runs > 1 ? "s" : ""} working` : `${p.clips.length} clips on ${p.tracks.length} tracks`}</span>
+    <span>{p.width}×{p.height}{p.still ? "" : `, ${p.fps} fps`}</span>
+    {p.still ? <nav><a className="btn" href={`#${p.still.of ?? ""}`}>Back to the video</a></nav> : <nav role="tablist" aria-label="Pages">{PAGES.map(([id, label]) => <button key={id} role="tab" aria-selected={w === id} onClick={() => run("ws_" + id)}>{label}</button>)}</nav>}
+    <span>{runs ? `${runs} agent${runs > 1 ? "s" : ""} working` : p.still ? `${p.clips.length} layers` : `${p.clips.length} clips on ${p.tracks.length} tracks`}</span>
   </footer>;
 }
 
@@ -54,7 +72,7 @@ export function ContextMenu() {
     return () => removeEventListener("pointerdown", f);
   }, [m]);
   if (!m) return null;
-  const ids = m.clip ? ["cut", "copy", "duplicate", "split", "rippleDelete", "|", "group", "ungroup", "enable", "rename", "saveItem", "|", "copyGrade", "pasteGrade", "copyAttr", "pasteAttr", "|", "freeze", "reverse", "stabilize", "smooth", "scenes", "|", "detach", "duck", "mute", "snd_voice"]
+  const ids = m.clip ? ["cut", "copy", "duplicate", "split", "rippleDelete", "|", "group", "ungroup", "enable", "behind", "rename", "saveItem", "|", "copyGrade", "pasteGrade", "copyAttr", "pasteAttr", "|", "freeze", "reverse", "stabilize", "smooth", "scenes", "|", "detach", "duck", "mute", "snd_voice"]
     : ["paste", "text", "captions", "adjust", "|", "marker", "in", "out", "clearRange", "cutRange", "|", "gaps", "addV", "addA", "fit"];
   const list: Command[] = [];
   let sep = false;
@@ -89,7 +107,7 @@ export function Dialogs() {
         if (e.key === "Enter" && found[at]) { close(); run(found[at].id); }
       }} />
       <div className="results">{found.map((c, i) => <button key={c.id} ref={(el) => { if (i === at) el?.scrollIntoView({ block: "nearest" }); }} className={i === at ? "on" : ""} disabled={c.when ? !c.when() : false} onClick={() => { close(); run(c.id); }}><small>{c.menu}</small><span>{c.label}</span>{c.key ? <kbd>{c.key}</kbd> : null}</button>)}{found.length ? null : <p className="dim">No command matches.</p>}</div>
-    </div> : dialog === "storage" ? <Storage /> : <div className="dialog wide" role="dialog" aria-label="Keyboard shortcuts"><h2>Keyboard shortcuts</h2><div className="keys">
+    </div> : dialog === "storage" ? <Storage /> : dialog === "templates" ? <Suspense fallback={null}><TemplatesDialog /></Suspense> : dialog === "settings" ? <Suspense fallback={null}><SettingsDialog /></Suspense> : <div className="dialog wide" role="dialog" aria-label="Keyboard shortcuts"><h2>Keyboard shortcuts</h2><div className="keys">
       {[...COMMANDS.filter((c) => c.key).map((c) => [c.key!, c.label]), ["← →", "One frame (Shift: ten)"], ["↑ ↓", "Previous or next cut"], ["Alt+← →", "Slip content 1 ms (Shift: 10)"], ["Alt+drag edge", "Move the cut only"], ["Alt+drag clip", "Slip content"], ["Shift+drag edge", "Trim the other ripple way"], ["Drag empty space", "Box select"], ["Ctrl+wheel", "Zoom timeline"]].map(([k, l]) => <div key={k + l}><kbd>{k}</kbd>{l}</div>)}
     </div></div>}
   </div>;

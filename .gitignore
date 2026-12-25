@@ -10,6 +10,11 @@ library/
 # local to this computer
 CLAUDE.md
 .claude/
+settings.json*
 .env*
 .DS_Store
 Thumbs.db
+
+# made by the setup
+.venv/
+__pycache__/

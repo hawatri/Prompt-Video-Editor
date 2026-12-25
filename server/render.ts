@@ -2,19 +2,20 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { cpus } from "node:os";
 import path from "node:path";
-import { bundle } from "@remotion/bundler";
 import { makeCancelSignal, openBrowser, renderMedia, renderStill } from "@remotion/renderer";
 import type { VideoConfig } from "remotion";
 import { type Project, projectDuration, range, uid } from "../shared/model.ts";
 import { pauseCache } from "./cache.ts";
 import { exec } from "./media.ts";
 import { handOff } from "./handoff.ts";
+import { peopleDone, peoplePending } from "./people.ts";
 import { toEdl, toSrt } from "../shared/interchange.ts";
-import { ROOT, dir, emit } from "./store.ts";
+import { ROOT, dir, emit, getProject } from "./store.ts";
+import { kept } from "./web.ts";
 
 const base = () => `http://127.0.0.1:${process.env.EDITOR_PORT}`;
 let bundled: Promise<string> | undefined;
-export const getBundle = () => (bundled ??= bundle({ entryPoint: path.join(ROOT, "src", "remotion", "index.ts"), publicDir: null, rootDir: ROOT })
+export const getBundle = () => (bundled ??= kept("renderer", ["src/remotion", "shared"], async (outDir) => { const { bundle } = await import("@remotion/bundler"); await bundle({ entryPoint: path.join(ROOT, "src", "remotion", "index.ts"), publicDir: null, rootDir: ROOT, outDir }); })
   .catch((e) => { bundled = undefined; throw e; }));
 
 let browser: ReturnType<typeof openBrowser> | undefined;
@@ -22,7 +23,7 @@ let browser: ReturnType<typeof openBrowser> | undefined;
 // This asks the NVIDIA driver for the real card. It does nothing on computers without one.
 if (process.platform === "win32" && process.env.EDITOR_GPU !== "default") process.env.SHIM_MCCOMPAT ??= "0x800000001";
 // Draw with the graphics card: several times faster than the software default. EDITOR_GL=swangle turns it off.
-const chromiumOptions = { gl: (process.env.EDITOR_GL ?? "angle") as "angle" };
+const chromiumOptions = { gl: (process.env.EDITOR_GL ?? (process.platform === "linux" ? "swangle" : "angle")) as "angle" };
 const getBrowser = () => (browser ??= openBrowser("chrome", { chromiumOptions }).catch((e) => { browser = undefined; throw e; }));
 
 const setup = (project: Project, quality: "proxy" | "source" = "source") => {
@@ -43,7 +44,7 @@ const line: (() => void)[] = [];
 const MANY = Math.max(2, Math.min(4, Math.floor(cpus().length / 6)));
 export function renderFrame(project: Project, frame: number, longEdge = 720, format: "jpeg" | "png" = "jpeg"): Promise<Buffer> {
   const at = Math.max(0, Math.min(projectDuration(project) - 1, Math.round(frame)));
-  const key = createHash("sha1").update(JSON.stringify([at, longEdge, format, { ...project, updatedAt: 0, markers: 0, name: "", assets: project.assets.map((a) => [a.id, a.proxy, a.transcript?.words]) }])).digest("hex");
+  const key = createHash("sha1").update(JSON.stringify([at, longEdge, format, { ...project, updatedAt: 0, markers: 0, name: "", assets: project.assets.map((a) => [a.id, a.proxy, a.transcript?.words, a.people]) }])).digest("hex");
   const had = seen.get(key);
   if (had) return had;
   const job = (async () => {
@@ -173,6 +174,7 @@ export async function startExport(project: Project, o: ExportOptions): Promise<E
   const resume = pauseCache(); // the export gets the whole machine
   void (async () => {
     await mkdir(dir(project.id, "exports"), { recursive: true });
+    if (o.format in FORMATS && peoplePending(project)) { tick(0, "Cutting out the person"); await peopleDone(project.id, 3_600_000, () => stopped); if (stopped) throw new Error("Cancelled"); const now = await getProject(project.id); project = { ...project, assets: project.assets.map((a) => ({ ...a, people: now.assets.find((x) => x.id === a.id)?.people })) }; }
     if (o.format === "srt") await writeFile(out, "\ufeff" + toSrt(project), "utf8");
     else if (o.format === "edl") await writeFile(out, toEdl(project));
     else if (handoff) await handOff(project, out, tick, cancelSignal, () => stopped);
@@ -186,4 +188,18 @@ export async function startExport(project: Project, o: ExportOptions): Promise<E
 
 export async function closeRenderer() {
   if (browser) await (await browser.catch(() => null))?.close({ silent: true });
+}
+
+/** A high-quality JPEG under 2 MB, YouTube's limit for thumbnails. */
+export async function toJpg(png: Buffer): Promise<Buffer> {
+  const { mkdtemp: tmp, readFile } = await import("node:fs/promises"), { tmpdir } = await import("node:os"), d = await tmp(path.join(tmpdir(), "cve-jpg-"));
+  try {
+    await writeFile(path.join(d, "a.png"), png);
+    for (const q of ["2", "4", "7", "12"]) {
+      await exec("ffmpeg", ["-v", "error", "-y", "-i", path.join(d, "a.png"), "-frames:v", "1", "-pix_fmt", "yuvj444p", "-q:v", q, path.join(d, "a.jpg")]);
+      const b = await readFile(path.join(d, "a.jpg"));
+      if (b.length < 2e6 || q === "12") return b;
+    }
+    throw new Error("unreachable");
+  } finally { await rm(d, { recursive: true, force: true }); }
 }

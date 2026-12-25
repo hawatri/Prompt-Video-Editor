@@ -6,13 +6,19 @@ import path from "node:path";
 import type { Project } from "../shared/model.ts";
 import { EditError } from "../shared/ops.ts";
 import { exec, importPath } from "./media.ts";
-import { dir, forget, getProject } from "./store.ts";
+import { dir, forget, getProject, listProjects } from "./store.ts";
 
 /** Show a folder or file in Explorer / Finder. */
 export function show(target: string, select = false) {
   if (!existsSync(target)) throw new EditError("That is no longer there");
   const [cmd, args] = process.platform === "win32" ? ["explorer.exe", select ? ["/select,", target] : [target]] : process.platform === "darwin" ? ["open", select ? ["-R", target] : [target]] : ["xdg-open", [select ? path.dirname(target) : target]];
   spawn(cmd as string, args as string[], { detached: true, stdio: "ignore" }).unref();
+}
+
+/** Open the editor in the usual browser. */
+export function openPage(url: string) {
+  const [cmd, args] = process.platform === "win32" ? ["explorer.exe", [url]] : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
+  spawn(cmd as string, args as string[], { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
 }
 
 async function size(folder: string, test: (f: string) => boolean = () => true): Promise<number> {
@@ -24,7 +30,7 @@ async function size(folder: string, test: (f: string) => boolean = () => true): 
   }
   return n;
 }
-const light = (f: string) => /^m_[a-z0-9]+\.(view\.mp4|mini\.mp4|proxy\.mp4|strip\.jpg|peaks|db|listen\.wav)$/.test(f);
+const light = (f: string) => /^m_[a-z0-9]+\.(view\.mp4|mini\.mp4|proxy\.mp4|strip\.jpg|peaks|db|listen\.wav|person\.png|person-\d+-\d+\.mp4)$/.test(f);
 
 export async function storage(pid: string) {
   const p = await getProject(pid), media = dir(pid, "media"), used = new Set(p.assets.map((a) => a.id));
@@ -40,7 +46,7 @@ export async function clean(pid: string) {
   for (const f of await readdir(media).catch(() => [] as string[])) if (!used.has(f.split(".")[0])) await unlink(path.join(media, f)).catch(() => {});
 }
 export async function deleteProject(pid: string) {
-  await getProject(pid);
+  if (!(await getProject(pid)).still) for (const s of await listProjects(true)) if (s.of === pid) await deleteProject(s.id);
   const folder = dir(pid);
   await forget(pid);
   await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
