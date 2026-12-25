@@ -2,6 +2,7 @@
 // through the tools in mcp.ts. Several can work at once; edits land one at a time.
 import { readFile, writeFile } from "node:fs/promises";
 import { type Agents, CREW, MEMES, FIRST_EDIT, MOST_AGENTS, autoBrief, leadBrief, pickCrew, specialistBrief } from "../shared/crew.ts";
+import { type ShortsWish, wantsShorts } from "../shared/shorts.ts";
 import { CURSOR_COLORS } from "../shared/cursor.ts";
 import { uid } from "../shared/model.ts";
 import { EditError } from "../shared/ops.ts";
@@ -19,6 +20,7 @@ export type Run = {
   crew?: boolean; // part of a crew: the lead, or (with parentId) one of its specialists
   mayHire?: boolean; // Auto: may bring in specialists
   templates?: string[]; // styles in force for this request
+  shorts?: ShortsWish; // this run looks for shorts, with the choices of the person
   startedAt: number; endedAt?: number; sessionId?: string;
 };
 
@@ -60,6 +62,8 @@ const toolLabel = (name: string, input: any): string => {
     case "view_timeline": return input.times ? `Checking ${input.times.length} finished frames` : "Checking finished frames";
     case "check_edit": return "Checking the edit for mistakes";
     case "follow_person": return "Keeping the person in frame";
+    case "read_talk": return "Reading what is said";
+    case "make_shorts": return input.shorts?.length ? `Cutting ${input.shorts.length} short${input.shorts.length > 1 ? "s" : ""}` : "Cutting shorts";
     case "build_cut": return input.segments ? `Cutting ${input.segments.length} segments` : "Planning the cut";
     case "remove_pauses": return "Removing pauses";
     case "edit_timeline": return input.summary ?? "Editing";
@@ -90,11 +94,11 @@ const toolLabel = (name: string, input: any): string => {
   }
 };
 
-export async function startRun(o: { projectId: string; prompt: string; role?: string; parentId?: string; model?: string; context?: string; crew?: boolean; agents?: Agents; size?: number; engine?: EngineId; templates?: { ids: string[]; note: string } }): Promise<Run> {
+export async function startRun(o: { projectId: string; prompt: string; role?: string; parentId?: string; model?: string; context?: string; crew?: boolean; agents?: Agents; size?: number; engine?: EngineId; templates?: { ids: string[]; note: string }; shorts?: ShortsWish }): Promise<Run> {
   const project = await getProject(o.projectId);
   const before = await listRuns(o.projectId);
   // Auto: a full crew for the first edit; after that one lead, who calls in help when a request deserves it.
-  const auto = !o.parentId && (o.agents ?? "auto") === "auto", first = !project.clips.some((c) => c.kind === "video" || c.kind === "image") && project.assets.some((a) => !a.role);
+  const auto = !o.parentId && (o.agents ?? "auto") === "auto", first = !wantsShorts(o.prompt) && !project.clips.some((c) => c.kind === "video" || c.kind === "image") && project.assets.some((a) => !a.role);
   const size = o.parentId ? o.size ?? 1 : auto ? (first ? FIRST_EDIT : 1) : Math.max(1, Math.min(MOST_AGENTS, Math.round(Number(o.agents)) || 1));
   const crew = o.parentId ? !!o.crew : size > 1, team = crew && !o.parentId, helpers = team ? pickCrew(size, o.prompt) : [], working = before.filter((r) => r.status === "running").length;
   if (working + size * +!o.parentId > MAX_RUNNING) throw new EditError(`${working} agents are already working. Wait for them to finish, stop one, or choose fewer agents.`);
@@ -108,7 +112,7 @@ export async function startRun(o: { projectId: string; prompt: string; role?: st
   let name = meme;
   for (let n = 2; busy.some((r) => r.name === name); n++) name = `${meme} ${n}`;
   const style = o.templates ?? (await templateNote(project, o.prompt));
-  const run: Run = { id: uid("r"), name, slot, projectId: o.projectId, parentId: o.parentId, role: base, ...(crew ? { crew: true } : {}), ...(auto && !crew ? { mayHire: true } : {}), prompt: o.prompt, model, engine, ...(style.ids.length ? { templates: style.ids } : {}), status: "running", events: [], edits: 0, startedAt: Date.now() };
+  const run: Run = { id: uid("r"), name, slot, projectId: o.projectId, parentId: o.parentId, role: base, ...(crew ? { crew: true } : {}), ...(auto && !crew ? { mayHire: true } : {}), prompt: o.prompt, model, engine, ...(style.ids.length ? { templates: style.ids } : {}), ...(o.shorts ? { shorts: o.shorts } : {}), status: "running", events: [], edits: 0, startedAt: Date.now() };
   runs.set(run.id, run);
   const token = crypto.randomUUID();
   tokens.set(token, run.id);

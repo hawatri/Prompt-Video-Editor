@@ -25,6 +25,7 @@ export function TopBar() {
   return (
     <header className="top">
       {p.still ? <a href={`#${p.still.of ?? ""}`} className="icon" title="Back to the video"><ChevronLeft />Video</a> : <a href="#" className="icon" aria-label="All projects" title="All projects"><ChevronLeft /></a>}
+      {p.from ? <button className="icon from" title={p.from.kind === "short" ? `A short from “${p.from.name}”. Shows all of them` : `Another opening for “${p.from.name}”. Compare them and keep one`} onClick={() => set({ dialog: p.from!.kind === "short" ? "shorts" : "openings" })}>{p.from.kind === "short" ? "All shorts" : "Compare"}</button> : null}
       <span className="quick"><button className="icon" aria-label="Undo" onClick={undo}><Undo2 /></button><button className="icon" aria-label="Redo" onClick={redo}><Redo2 /></button></span>
       <nav ref={bar} role="menubar">{MENUS.filter((m) => !p.still || !["Timeline", "Transition", "Camera", "Animate", "Audio", "Play"].includes(m)).map((m) => (
         <div key={m}><button role="menuitem" aria-haspopup="menu" aria-expanded={open === m} onClick={() => setOpen(open === m ? null : m)} onPointerEnter={() => open && setOpen(m)}>{m}</button>
@@ -39,6 +40,7 @@ export function TopBar() {
 }
 
 const SettingsDialog = lazy(() => import("./Settings.tsx")), TemplatesDialog = lazy(() => import("./Templates.tsx")), CheckDialog = lazy(() => import("./Check.tsx"));
+const ShortsDialog = lazy(() => import("./Shorts.tsx").then((m) => ({ default: m.ShortsDialog }))), OpeningsDialog = lazy(() => import("./Shorts.tsx").then((m) => ({ default: m.OpeningsDialog })));
 
 /** Every panel can shrink to a thin strip or move to a window of its own. */
 export function PaneButtons({ pane }: { pane: Pane }) {
@@ -107,7 +109,7 @@ export function Dialogs() {
         if (e.key === "Enter" && found[at]) { close(); run(found[at].id); }
       }} />
       <div className="results">{found.map((c, i) => <button key={c.id} ref={(el) => { if (i === at) el?.scrollIntoView({ block: "nearest" }); }} className={i === at ? "on" : ""} disabled={c.when ? !c.when() : false} onClick={() => { close(); run(c.id); }}><small>{c.menu}</small><span>{c.label}</span>{c.key ? <kbd>{c.key}</kbd> : null}</button>)}{found.length ? null : <p className="dim">No command matches.</p>}</div>
-    </div> : dialog === "check" ? <Suspense fallback={null}><CheckDialog /></Suspense> : dialog === "storage" ? <Storage /> : dialog === "templates" ? <Suspense fallback={null}><TemplatesDialog /></Suspense> : dialog === "settings" ? <Suspense fallback={null}><SettingsDialog /></Suspense> : <div className="dialog wide" role="dialog" aria-label="Keyboard shortcuts"><h2>Keyboard shortcuts</h2><div className="keys">
+    </div> : dialog === "check" ? <Suspense fallback={null}><CheckDialog /></Suspense> : dialog === "shorts" ? <Suspense fallback={null}><ShortsDialog /></Suspense> : dialog === "openings" ? <Suspense fallback={null}><OpeningsDialog /></Suspense> : dialog === "storage" ? <Storage /> : dialog === "templates" ? <Suspense fallback={null}><TemplatesDialog /></Suspense> : dialog === "settings" ? <Suspense fallback={null}><SettingsDialog /></Suspense> : <div className="dialog wide" role="dialog" aria-label="Keyboard shortcuts"><h2>Keyboard shortcuts</h2><div className="keys">
       {[...COMMANDS.filter((c) => c.key).map((c) => [c.key!, c.label]), ["← →", "One frame (Shift: ten)"], ["↑ ↓", "Previous or next cut"], ["Alt+← →", "Slip content 1 ms (Shift: 10)"], ["Alt+drag edge", "Move the cut only"], ["Alt+drag clip", "Slip content"], ["Shift+drag edge", "Trim the other ripple way"], ["Drag empty space", "Box select"], ["Ctrl+wheel", "Zoom timeline"]].map(([k, l]) => <div key={k + l}><kbd>{k}</kbd>{l}</div>)}
     </div></div>}
   </div>;

@@ -24,6 +24,7 @@ import { addSound, searchSounds } from "./sfx.ts";
 import { reframe } from "./reframe.ts";
 import { reviewProject } from "./review.ts";
 import { reviewText } from "../shared/review.ts";
+import { addShortTools } from "./shortTools.ts";
 import { snapCut } from "./analysis.ts";
 import { hurry, levels, sourceFrame, transcribe } from "./media.ts";
 import { compileMotion } from "./motion.ts";
@@ -366,6 +367,8 @@ export async function createTools(run: Run) {
       }
       return { content };
     }));
+
+  if (!thumb && !run.parentId && !(await getProject(pid)).from) addShortTools(server, run, guard, point);
 
   const styles = await templates();
   if (styles.length) {

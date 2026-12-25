@@ -1,6 +1,7 @@
 import { ArrowUp, Check, CircleAlert, Film, LoaderCircle, Plus, Square, X } from "lucide-react";
 import { type DragEvent, memo, useEffect, useMemo, useRef, useState } from "react";
 import { FIRST_EDIT, MEMES, MOST_AGENTS, pickCrew, taskOf } from "../../shared/crew.ts";
+import { wantsShorts } from "../../shared/shorts.ts";
 import { CURSOR_COLORS } from "../../shared/cursor.ts";
 import { AIMS, type Asset, clipEnd } from "../../shared/model.ts";
 import { AimPick, Asked, MentionBox, TemplateButton } from "./Mention.tsx";
@@ -98,7 +99,7 @@ export function AgentPanel() {
   const cards = useMemo(() => runs.filter((r) => !r.parentId).map((r) => ({ run: r, kids: runs.filter((k) => k.parentId === r.id) })), [runs]);
   useEffect(() => { if (runs.length && stick.current && list.current) list.current.scrollTop = list.current.scrollHeight; }, [runs]);
   const hasRef = p.assets.some((a) => a.role), ideas = p.still ? STILL : [...(hasRef ? STYLED : []), ...IDEAS].slice(0, 5);
-  const first = !p.clips.some((c) => c.kind === "video" || c.kind === "image"), size = p.still ? 1 : agents === "auto" ? (first ? FIRST_EDIT : 1) : Number(agents);
+  const first = !wantsShorts(text) && !p.clips.some((c) => c.kind === "video" || c.kind === "image"), size = p.still ? 1 : agents === "auto" ? (first ? FIRST_EDIT : 1) : Number(agents);
   const names = pickCrew(size, text).map((c) => `${MEMES[c.role][0]} (${MEMES[c.role][1]})`).join(", ");
   const compose = useStore((s) => s.compose), box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { if (compose) { setText(compose); set({ compose: "" }); box.current?.focus(); } }, [compose]);

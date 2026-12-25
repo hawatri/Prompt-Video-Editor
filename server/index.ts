@@ -26,6 +26,7 @@ import { keepPitch, freeze, process as processMedia, snapshot as snapshotFrame, 
 import { deleteSaved, insertSaved, libraryRoot, listSaved, renameSaved, saveItem } from "./library.ts";
 import { basicFile, searchSounds } from "./sfx.ts";
 import { createTools, placeSound } from "./mcp.ts";
+import { shortRoutes } from "./shorts.ts";
 import { compileMotion } from "./motion.ts";
 import { allExports, cancelExport, renderFrame, toJpg, closeRenderer, type Format, getBundle, startExport } from "./render.ts";
 import { ROOT, commit, createProject, dir, emit, flush, getProject, history, jump, listProjects, onMessage, onSaved, snapshot, undo, undoRun } from "./store.ts";
@@ -83,6 +84,7 @@ app.post("/api/projects/:id/ops", h(async (req) => {
     if (op.type === "inside" && Array.isArray(op.ops)) clean(op.ops);
     if ((op.type === "update" || op.type === "updateMany") && op.patch) { delete op.patch.nest; delete op.patch.compiled; if (typeof op.patch.code === "string") op.patch.compiled = compileMotion(op.patch.code); }
     if (op.type === "add" && op.clip) bake(op.clip);
+    if (op.type === "timeline") for (const c of op.from?.clips ?? []) bake(c);
   } };
   clean(ops);
   return { ids: (await commit(req.params.id, ops, String(req.body.label ?? "Edit"), "you")).ids };
@@ -147,6 +149,7 @@ app.post("/api/projects/:id/delete", h(async (req) => {
   for (const ws of rooms.get(req.params.id) ?? []) ws.close(4004, "Deleted");
   await deleteProject(req.params.id);
 }));
+shortRoutes(app, h);
 app.get("/api/settings", h(async (req) => ({ settings: await publicSettings(), engines: await engines(req.query.fresh === "1"), makers: await imageMakers(), cutout: cutoutReady(), person: personReady(), power: { cores: cpus().length, memory: Math.round(totalmem() / 2 ** 30) } })));
 app.post("/api/settings", h(async (req) => { const r = await saveSettings(req.body); if (req.body.keys || req.body.engine || req.body.provider || req.body.customBase) void engines(true); if (req.body.export) for (const id of rooms.keys()) emit(id, { type: "exportPrefs", prefs: r.export }); return r; }));
 app.post("/api/person/model", h(async () => { await getPersonModel(); for (const id of rooms.keys()) void getProject(id).then(cutPeople).catch(() => {}); }));

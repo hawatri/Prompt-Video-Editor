@@ -29,6 +29,7 @@ export type Op =
   | { type: "editMarker"; id: string; patch: { frame?: number; name?: string; color?: string } | null }
   | { type: "range"; in: number | null; out: number | null }
   | { type: "addAsset"; asset: Asset }
+  | { type: "timeline"; from: Pick<Project, "tracks" | "clips" | "markers" | "width" | "height" | "fps"> } // the whole timeline of another version of this video
   | { type: "moveTrack"; id: string; by: 1 | -1 }
   | { type: "words"; assetId: string; words: Word[] }
   | { type: "split"; ids: string[]; frame: number }
@@ -439,6 +440,16 @@ function applyOne(p: Project, op: Op): string[] {
     case "addAsset":
       if (!p.assets.some((a) => a.id === op.asset.id)) p.assets.push(structuredClone(op.asset));
       return [];
+    case "timeline": {
+      const { tracks, clips, markers, width, height, fps } = structuredClone(op.from), ids = new Set(tracks.map((t) => t.id));
+      if (ids.size !== tracks.length || new Set(clips.map((c) => c.id)).size !== clips.length || !tracks.some((t) => t.kind === "visual")) fail("That timeline is not complete");
+      for (const c of allClips(clips)) if (["video", "audio", "image"].includes(c.kind) && !p.assets.some((a) => a.id === c.assetId)) fail(`“${c.name}” needs a file that is not in this project`);
+      for (const k of ["width", "height", "fps"] as const) if (!Number.isFinite({ width, height, fps }[k])) fail(`${k} must be a number`);
+      Object.assign(p, { tracks, clips, width, height, fps, inPoint: null, outPoint: null });
+      if (markers?.length) p.markers = markers; else delete p.markers;
+      for (const c of p.clips) { if (track(p, c.trackId).kind !== trackKindFor(c.kind)) fail("Wrong track type for a clip"); checkClip(p, c); }
+      return p.clips.map((c) => c.id);
+    }
     case "moveTrack": {
       const i = p.tracks.findIndex((t) => t.id === op.id), t = track(p, op.id);
       const same = p.tracks.map((x, j) => [x, j] as const).filter(([x]) => x.kind === t.kind).map(([, j]) => j);

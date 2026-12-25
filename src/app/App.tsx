@@ -1,4 +1,4 @@
-import { Copy, Film, Image, LoaderCircle, Rows3, Settings as Gear, Share, SlidersHorizontal, Sparkles, Trash2, X } from "lucide-react";
+import { ChevronRight, Copy, Film, Image, LoaderCircle, Rows3, Settings as Gear, Share, SlidersHorizontal, Sparkles, Trash2, X } from "lucide-react";
 import { type DragEvent, type ReactNode, Suspense, lazy, useEffect, useRef, useState } from "react";
 import type { Project } from "../../shared/model.ts";
 import { AgentCursors } from "./AgentCursors.tsx";
@@ -15,7 +15,7 @@ import { api, ask, attempt, connect, disconnect, get, importFiles, loadConfig, s
 
 const FORMATS = [["9:16", 1080, 1920, "Reels, Shorts"], ["16:9", 1920, 1080, "YouTube"], ["1:1", 1080, 1080, "Square"], ["4:5", 1080, 1350, "Feed"]] as const;
 
-type Recent = { id: string; name: string; updatedAt: number; width: number; height: number; seconds: number; cover: string | null };
+type Recent = { id: string; name: string; updatedAt: number; width: number; height: number; seconds: number; cover: string | null; from?: Project["from"] };
 const ago = (t: number) => { const d = new Date(t), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5); return days < 1 ? d.toLocaleTimeString(undefined, { timeStyle: "short" }) : days === 1 ? "Yesterday" : d.toLocaleDateString(undefined, { day: "numeric", month: "short", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) }); };
 
 function Start() {
@@ -23,7 +23,10 @@ function Start() {
   const [name, setName] = useState(""), [format, setFormat] = useState(0), [fps, setFps] = useState(30);
   const load = () => attempt(api<Recent[]>("/projects")).then((l) => setList((old) => l ?? old ?? []));
   useEffect(() => { void load(); }, []);
-  const found = list?.filter((p) => p.name.toLowerCase().includes(q.trim().toLowerCase())) ?? [];
+  // Shorts and openings stay with the video they came from, unless it is gone or somebody is searching.
+  const word = q.trim().toLowerCase(), [unfolded, setUnfolded] = useState<string[]>([]), ids = new Set(list?.map((p) => p.id)), kidsOf = (id: string) => list!.filter((x) => x.from?.id === id).sort((a, b) => a.from!.at - b.from!.at);
+  const found = word ? list?.filter((p) => p.name.toLowerCase().includes(word) || p.from?.name.toLowerCase().includes(word)) ?? [] : list?.filter((p) => !p.from || !ids.has(p.from.id)).flatMap((p) => [p, ...(unfolded.includes(p.id) ? kidsOf(p.id) : [])]) ?? [];
+  const many = (p: Recent) => { const k = kidsOf(p.id), s = k.filter((x) => x.from!.kind === "short").length, o = k.length - s; return [s && `${s} short${s > 1 ? "s" : ""}`, o && `${o} opening${o > 1 ? "s" : ""}`].filter(Boolean).join(", "); };
   const copy = async (p: Recent) => { setCopying(p.id); if (await attempt(api(`/projects/${p.id}/duplicate`, {}))) await load(); setCopying(null); };
   const remove = async (p: Recent) => { const v = await ask(`Type DELETE to permanently delete “${p.name}” and its files`); if (v?.trim().toUpperCase() === "DELETE" && (await attempt(api(`/projects/${p.id}/delete`, {})))) setList((l) => l!.filter((x) => x.id !== p.id)); };
   return (
@@ -49,9 +52,10 @@ function Start() {
       <section>
         <header><h2>Recent</h2>{list && list.length > 6 ? <input type="search" aria-label="Search projects" placeholder="Search projects" value={q} onChange={(e) => setQ(e.target.value)} /> : null}<button className="icon" onClick={() => { void loadConfig(); set({ dialog: "settings" }); }}><Gear />Settings</button></header>
         {list === null ? <p className="dim">Loading…</p> : found.length ? <ul className="projects">{found.map((p) => (
-          <li key={p.id}><a href={"#" + p.id}>
+          <li key={p.id} className={p.from ? "kid" : undefined}><a href={"#" + p.id}>
             <span className="cover" style={p.cover ? { background: `var(--panel) url("${encodeURI(p.cover)}") ${p.cover.endsWith(".strip.jpg") ? "left center / auto 100%" : "center / cover"} no-repeat` } : undefined}>{p.cover ? null : <Film />}{p.seconds ? <small>{timecode(p.seconds, 1).slice(0, -3)}</small> : null}</span>
-            <b title={p.name}>{p.name}</b><time dateTime={new Date(p.updatedAt).toISOString()} title={new Date(p.updatedAt).toLocaleString()}>{ago(p.updatedAt)}{p.seconds ? "" : ", empty"}</time></a>
+            <b title={p.name}>{p.name}</b><time dateTime={new Date(p.updatedAt).toISOString()} title={new Date(p.updatedAt).toLocaleString()}>{ago(p.updatedAt)}{p.seconds ? "" : ", empty"}</time>{p.from ? <small className="origin" title={p.from.name}>{p.from.kind === "short" ? "Short from" : "Opening for"} {p.from.name}</small> : null}</a>
+            {!word && many(p) ? <button className="kids" aria-expanded={unfolded.includes(p.id)} onClick={() => setUnfolded((u) => (u.includes(p.id) ? u.filter((x) => x !== p.id) : [...u, p.id]))}><ChevronRight />{many(p)}</button> : null}
             <div><button className="icon" aria-label={`Duplicate ${p.name}`} title="Duplicate project" disabled={!!copying} onClick={() => void copy(p)}>{copying === p.id ? <LoaderCircle className="spin" /> : <Copy />}</button><button className="icon" aria-label={`Delete ${p.name}`} title="Delete project" onClick={() => void remove(p)}><Trash2 /></button></div></li>
         ))}</ul> : <p className="dim">{list.length ? "No project has that name." : "Projects you create will show up here."}</p>}
       </section>

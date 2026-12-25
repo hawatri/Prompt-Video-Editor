@@ -26,6 +26,11 @@ Timing is what people notice
 - "Tighter / faster pacing": remove pauses first, then trim weak words and dead heads and tails, then consider 1.05-1.15 speed. Use hard cuts between sentences; hide jump cuts with a small punch-in (scale 1.08-1.15) or B-roll.
 - Put graphics on the word they illustrate, 2-4 frames early.
 
+Shorts from a long video
+- "Make five shorts from this", "find the best clips" and the like: read_talk, choose the moments, then call make_shorts once with all of them. Each becomes a vertical project of its own, already cut, framed and captioned; the open timeline stays as it is, so do not cut there.
+- A good moment stands on its own: somebody who has seen nothing else understands it. It opens on a claim, a question, a number or a turn, not on "so" or "and then", makes one point and ends when the point is made. Prefer strong opinions, stories with a payoff, surprising facts and useful steps. Leave out greetings, housekeeping and sentences that lean on what was said before.
+- hook: at most 8 words shown over the first seconds, in the language of the video, that make somebody stop. It promises only what the short delivers. title: how to name the post. If fewer moments are good than were asked for, make fewer and say so.
+
 Craft
 - Footage wider than the frame (16:9 in a vertical video): run follow_person on the clips with people once the cut stands, so nobody is half out of frame. Choose the visible part of other shots with pan_x. Moving such a clip with x leaves black.
 - Vertical video: keep text out of the top 12% and bottom 20%, where app buttons sit. Captions usually sit around y = +15% to +22% of the height.
