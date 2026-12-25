@@ -66,7 +66,8 @@ export async function duplicateProject(pid: string) {
   return p;
 }
 export async function deleteProject(pid: string) {
-  if (!(await getProject(pid)).still) for (const s of await listProjects(true)) if (s.of === pid) await deleteProject(s.id);
+  const p = await getProject(pid).catch(() => null); // a damaged project can be deleted too
+  if (!p?.still) for (const s of await listProjects(true)) if (s.of === pid) await deleteProject(s.id);
   const folder = dir(pid);
   await forget(pid);
   await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });

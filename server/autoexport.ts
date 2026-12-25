@@ -1,8 +1,9 @@
 // "Export after every build": when the agents have finished a request, the whole video is exported
 // with the settings of the Deliver page. Unchanged stretches are reused, so this is quick after small edits.
-import { readFile, unlink, writeFile } from "node:fs/promises";
+import { unlink } from "node:fs/promises";
 import { type Run, listRuns } from "./agents.ts";
 import { type Format, cancelExport, listExports, startExport } from "./render.ts";
+import { readSafe, replaceFile } from "./safe.ts";
 import { settings } from "./settings.ts";
 import { dir, emit, getProject } from "./store.ts";
 
@@ -39,12 +40,12 @@ async function look(pid: string) {
 
 /** Note which files were made here, so "keep only the newest" can never remove one the person exported. */
 export async function remember(pid: string, name: string, only: boolean) {
-  const file = dir(pid, "auto-exports.json"), old: string[] = await readFile(file, "utf8").then(JSON.parse, () => []), left: string[] = [];
+  const file = dir(pid, "auto-exports.json"), old = (await readSafe<string[]>(file, Array.isArray)).value ?? [], left: string[] = [];
   for (const n of old) {
     if (!only || n === name) { left.push(n); continue; }
     const gone = await unlink(dir(pid, "exports", n)).then(() => true, (e: NodeJS.ErrnoException) => e.code === "ENOENT");
     if (!gone) left.push(n); // open in a player: tried again next time
     else emit(pid, { type: "exportGone", name: n });
   }
-  await writeFile(file, JSON.stringify([...new Set([...left, name])]));
+  await replaceFile(file, JSON.stringify([...new Set([...left, name])]));
 }

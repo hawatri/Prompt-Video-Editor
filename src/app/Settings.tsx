@@ -1,6 +1,7 @@
 // Which AI edits, and the owner's own keys. Keys go to this computer's settings file and never come back.
 import { Check, LoaderCircle, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Taste } from "./Taste.tsx";
 import { api, attempt, loadConfig, notify, saveConfig, set, useStore } from "./store.ts";
 
 const PROVIDERS: [string, string][] = [["anthropic", "Anthropic (Claude)"], ["openai", "OpenAI"], ["openrouter", "OpenRouter"], ["google", "Google Gemini"], ["custom", "Other, or a local model"]];
@@ -63,6 +64,7 @@ export default function SettingsDialog() {
   useEffect(() => { void loadConfig(); }, []);
   return <div className="dialog mid" role="dialog" aria-label="Settings"><h2>Settings</h2>{c ? <>
     <section><h3>AI for editing</h3><Engines /></section>
+    <Taste />
     <section><h3>Pictures by AI</h3><p className="dim">{c.makers.length ? `Ready: ${c.makers.map((m) => m.name).join(", ")}.` : "Sign in to Codex, or add an OpenAI or Google key."}</p>
       {c.settings.engine === "api" && c.settings.provider === "openai" ? null : <KeyField id="openai" label="OpenAI" />}{c.settings.engine === "api" && c.settings.provider === "google" ? null : <KeyField id="google" label="Google Gemini" />}</section>
     <section><h3>Stock footage and sounds</h3><p className="dim">Works without keys from Wikimedia Commons. These free keys open much larger libraries.</p>

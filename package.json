@@ -14,7 +14,8 @@
     "test": "tsx --test shared/*.test.ts server/*.test.ts",
     "typecheck": "tsc --noEmit",
     "smoke": "node scripts/smoke.mjs",
-    "bench": "node scripts/bench.mjs"
+    "bench": "node scripts/bench.mjs",
+    "crash": "node scripts/crash.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.25.0",

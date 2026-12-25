@@ -50,13 +50,14 @@ type State = {
   busy: string | null; recording: boolean;
   people: PeopleState; // cut-outs of people being made for words behind them
   cache: CacheState | null; // the smooth preview being built on the server
+  troubles: { kind: "save" | "note"; text: string }[]; // about the person's files: stays until it is over or read
 };
 let state: State = {
   root: null, inside: [], linked: true, track: null, keys: null,
   project: null, draft: null, replay: null, undo: null, redo: null, undoRun: null, runs: [], exports: [], selection: [], playing: false, ripple: true, snap: true,
   pxPerSec: 80, flash: { ids: [], key: 0 }, notice: null, connected: false, uploads: [],
   drafts: {}, tool: "select", workspace: "edit", bin: "media", layout: saved("layout", { agent: 300, bin: 290, side: 290, time: 330, showAgent: true, showBin: true, showSide: true, showTime: true, showPreview: true }),
-  guides: false, loop: false, rate: 1, follow: true, tall: false, library: 0, insert: true, curves: false, heights: saved("heights", {}), twoUp: null, source: null, marks: {}, menu: null, dialog: null, ask: null, busy: null, recording: false, cache: null, people: {}, out: {}, config: null, compose: "", welcome: true, templates: [],
+  guides: false, loop: false, rate: 1, follow: true, tall: false, library: 0, insert: true, curves: false, heights: saved("heights", {}), twoUp: null, source: null, marks: {}, menu: null, dialog: null, ask: null, busy: null, recording: false, cache: null, troubles: [], people: {}, out: {}, config: null, compose: "", welcome: true, templates: [],
 };
 const subs = new Set<() => void>();
 export const get = () => state;
@@ -279,6 +280,7 @@ let ws: WebSocket | null = null;
 export function connect(id: string) {
   ws?.close();
   const mine = (ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?project=${id}`));
+  set({ troubles: state.troubles.filter((t) => t.kind !== "save") }); // said again if it is still so
   mine.onmessage = (e) => {
     if (ws !== mine) return;
     const m = JSON.parse(e.data);
@@ -297,6 +299,7 @@ export function connect(id: string) {
       if (!before) say(solo ? { t: "here", pane: solo } : { t: "ask" });
     } else if (m.type === "draft") onDraft(m.runId, m);
     else if (m.type === "cache") set({ cache: m.cache });
+    else if (m.type === "trouble") set({ troubles: [...state.troubles.filter((t) => (m.kind === "save" ? t.kind !== "save" : t.text !== m.text)), ...(m.text ? [{ kind: m.kind, text: m.text }] : [])] });
     else if (m.type === "people") { const bad = Object.values((m.people ?? {}) as PeopleState).find((x) => x.error); if (bad && !Object.values(state.people).some((x) => x.error)) notify(bad.error!, true); set({ people: m.people ?? {} }); }
     else if (m.type === "library") set({ library: state.library + 1 });
     else if (m.type === "cursor") walk(m.runId, m.steps);
@@ -310,7 +313,7 @@ export function connect(id: string) {
   mine.onclose = (e) => {
     if (ws !== mine) return;
     set({ connected: false });
-    if (e.code === 4004) { location.hash = ""; return; }
+    if (e.code === 4004) { location.hash = ""; if (e.reason && e.reason !== "Deleted") notify(e.reason, true); return; }
     setTimeout(() => { if (ws === mine) connect(id); }, 1000);
   };
 }
@@ -320,7 +323,7 @@ export function disconnect() {
   ws = null;
   old?.close();
   noteFrame(0);
-  set({ project: null, root: null, inside: [], keys: null, draft: null, replay: null, drafts: {}, cache: null, menu: null, out: {}, runs: [], exports: [], selection: [], playing: false, source: null, marks: {}, twoUp: null });
+  set({ project: null, root: null, inside: [], keys: null, draft: null, replay: null, drafts: {}, cache: null, troubles: [], menu: null, out: {}, runs: [], exports: [], selection: [], playing: false, source: null, marks: {}, twoUp: null });
 }
 
 /** Import with the system's own file window (links files instead of copying them); falls back to the browser's. */

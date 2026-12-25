@@ -1,9 +1,10 @@
 // What the person chose once for the whole editor: which AI works, and their own keys.
 // Kept in one file on this computer. Keys are never sent back to the browser.
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { chmod, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { EditError } from "../shared/ops.ts";
-import { PROJECTS } from "./store.ts";
+import { readSafe, replaceFile, setAside } from "./safe.ts";
+import { PROJECTS, note } from "./store.ts";
 
 export const ENGINES = ["claude", "codex", "opencode", "api"] as const;
 export type EngineId = (typeof ENGINES)[number];
@@ -31,10 +32,15 @@ export function exportPrefs(old: ExportPrefs, patch: Record<string, unknown>): E
 }
 export type Settings = { asked: boolean; engine: EngineId | null; provider: Provider; customBase: string; models: Partial<Record<string, string>>; light: "auto" | "on" | "off"; export: ExportPrefs; keys: Partial<Record<KeyName, string>> };
 
-const FILE = process.env.EDITOR_SETTINGS ?? path.join(PROJECTS, "..", "settings.json");
+export const FILE = process.env.EDITOR_SETTINGS ?? path.join(PROJECTS, "..", "settings.json");
 const EMPTY: Settings = { asked: false, engine: null, provider: "anthropic", customBase: PROVIDERS.custom.base, models: {}, light: "auto", export: EXPORT, keys: {} };
 let now: Promise<Settings> | undefined;
-export const settings = (): Promise<Settings> => (now ??= readFile(FILE, "utf8").then((s) => { const j = JSON.parse(s); return { ...EMPTY, ...j, export: { ...EXPORT, ...j.export } }; }, () => ({ ...EMPTY })));
+export const settings = (): Promise<Settings> => (now ??= (async () => {
+  const r = await readSafe<Settings>(FILE), j = r.value;
+  if (r.state === "damaged") { await setAside(FILE); note("The settings file was damaged and could not be restored. Choose your AI and enter your keys again in Settings."); }
+  if (r.state === "restored") note("The settings file was damaged, so your last good settings were restored.");
+  return { ...EMPTY, ...j, export: { ...EXPORT, ...j?.export } };
+})().catch((e) => { now = undefined; throw e; }));
 const ENV: Partial<Record<KeyName, string>> = { anthropic: "ANTHROPIC_API_KEY", openai: "OPENAI_API_KEY", openrouter: "OPENROUTER_API_KEY", google: "GEMINI_API_KEY", pexels: "PEXELS_API_KEY", pixabay: "PIXABAY_API_KEY", freesound: "FREESOUND_API_KEY" };
 /** A key typed into Settings, or one already set on this computer. */
 export const keyFor = async (k: KeyName) => (await settings()).keys[k] || (ENV[k] ? process.env[ENV[k]!] : undefined) || undefined;
@@ -69,8 +75,7 @@ export async function saveSettings(patch: Record<string, unknown>) {
   now = Promise.resolve(s);
   await (saving = saving.catch(() => {}).then(async () => {
     await mkdir(path.dirname(FILE), { recursive: true });
-    await writeFile(FILE + ".tmp", JSON.stringify(s, null, 1), { mode: 0o600 });
-    await rename(FILE + ".tmp", FILE);
+    await replaceFile(FILE, JSON.stringify(s, null, 1), { mode: 0o600, keep: true });
     await chmod(FILE, 0o600).catch(() => {});
   }));
   return publicSettings();

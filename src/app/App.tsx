@@ -10,12 +10,13 @@ import { PANES, type Pane, solo } from "./link.ts";
 import { Welcome } from "./Settings.tsx";
 import { Inspector } from "./Inspector.tsx";
 import { Preview } from "./Preview.tsx";
+import { Troubles } from "./Trouble.tsx";
 import { TimelinePanel } from "./TimelinePanel.tsx";
 import { api, ask, attempt, connect, disconnect, get, importFiles, loadConfig, set, timecode, useStore } from "./store.ts";
 
 const FORMATS = [["9:16", 1080, 1920, "Reels, Shorts"], ["16:9", 1920, 1080, "YouTube"], ["1:1", 1080, 1080, "Square"], ["4:5", 1080, 1350, "Feed"]] as const;
 
-type Recent = { id: string; name: string; updatedAt: number; width: number; height: number; seconds: number; cover: string | null; from?: Project["from"] };
+type Recent = { id: string; name: string; updatedAt: number; width: number; height: number; seconds: number; cover: string | null; from?: Project["from"]; damaged?: boolean };
 const ago = (t: number) => { const d = new Date(t), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5); return days < 1 ? d.toLocaleTimeString(undefined, { timeStyle: "short" }) : days === 1 ? "Yesterday" : d.toLocaleDateString(undefined, { day: "numeric", month: "short", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) }); };
 
 function Start() {
@@ -54,9 +55,9 @@ function Start() {
         {list === null ? <p className="dim">Loading…</p> : found.length ? <ul className="projects">{found.map((p) => (
           <li key={p.id} className={p.from ? "kid" : undefined}><a href={"#" + p.id}>
             <span className="cover" style={p.cover ? { background: `var(--panel) url("${encodeURI(p.cover)}") ${p.cover.endsWith(".strip.jpg") ? "left center / auto 100%" : "center / cover"} no-repeat` } : undefined}>{p.cover ? null : <Film />}{p.seconds ? <small>{timecode(p.seconds, 1).slice(0, -3)}</small> : null}</span>
-            <b title={p.name}>{p.name}</b><time dateTime={new Date(p.updatedAt).toISOString()} title={new Date(p.updatedAt).toLocaleString()}>{ago(p.updatedAt)}{p.seconds ? "" : ", empty"}</time>{p.from ? <small className="origin" title={p.from.name}>{p.from.kind === "short" ? "Short from" : "Opening for"} {p.from.name}</small> : null}</a>
+            <b title={p.name}>{p.name}</b><time dateTime={new Date(p.updatedAt).toISOString()} title={new Date(p.updatedAt).toLocaleString()}>{ago(p.updatedAt)}{p.damaged ? <em className="bad">, file damaged</em> : p.seconds ? "" : ", empty"}</time>{p.from ? <small className="origin" title={p.from.name}>{p.from.kind === "short" ? "Short from" : "Opening for"} {p.from.name}</small> : null}</a>
             {!word && many(p) ? <button className="kids" aria-expanded={unfolded.includes(p.id)} onClick={() => setUnfolded((u) => (u.includes(p.id) ? u.filter((x) => x !== p.id) : [...u, p.id]))}><ChevronRight />{many(p)}</button> : null}
-            <div><button className="icon" aria-label={`Duplicate ${p.name}`} title="Duplicate project" disabled={!!copying} onClick={() => void copy(p)}>{copying === p.id ? <LoaderCircle className="spin" /> : <Copy />}</button><button className="icon" aria-label={`Delete ${p.name}`} title="Delete project" onClick={() => void remove(p)}><Trash2 /></button></div></li>
+            <div><button className="icon" aria-label={`Duplicate ${p.name}`} title="Duplicate project" disabled={!!copying || p.damaged} onClick={() => void copy(p)}>{copying === p.id ? <LoaderCircle className="spin" /> : <Copy />}</button><button className="icon" aria-label={`Delete ${p.name}`} title="Delete project" onClick={() => void remove(p)}><Trash2 /></button></div></li>
         ))}</ul> : <p className="dim">{list.length ? "No project has that name." : "Projects you create will show up here."}</p>}
       </section>
     </main>
@@ -166,6 +167,7 @@ export function App() {
   useEffect(() => { if (!id) return; connect(id); return disconnect; }, [id]);
   return <>
     <Dialogs />
+    <Troubles />
     {!id ? <Start /> : ready ? (solo ? <Solo pane={solo} /> : <Editor key={id} />) : <main className="start"><p className="dim">Opening…</p></main>}
     {notice ? <div role="status" className={notice.bad ? "notice bad" : "notice"}>{notice.text}<button className="icon" aria-label="Dismiss" onClick={() => set({ notice: null })}><X /></button></div> : null}
   </>;

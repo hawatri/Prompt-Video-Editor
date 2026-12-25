@@ -1,8 +1,10 @@
-import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, stat } from "node:fs/promises";
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { type Asset, type Project, newProject, projectDuration, uid } from "../shared/model.ts";
-import { type Op, applyOps, EditError } from "../shared/ops.ts";
+import { type Op, MEDIA_OPS, applyOps, EditError } from "../shared/ops.ts";
+import { type Saved, delta, share, unfold } from "../shared/steps.ts";
+import { type Found, mirror, peek, readSafe, replaceFile } from "./safe.ts";
 
 export const ROOT = path.resolve(import.meta.dirname, "..");
 export const PROJECTS = process.env.EDITOR_PROJECTS ?? path.join(ROOT, "projects");
@@ -18,8 +20,8 @@ export const dir = (id: string, ...rest: string[]) => {
 };
 
 export type Author = "you" | "agent";
-type Entry = { before: Project; label: string; author: Author; runId?: string };
-type Open = { project: Project; undo: Entry[]; redo: Entry[]; saving?: Promise<void>; dirty: boolean };
+export type Entry = { before: Project; label: string; author: Author; runId?: string; at?: number; text?: string; media?: boolean }; // text: the step as it is kept on disk; media: it changes facts of media files
+type Open = { project: Project; undo: Entry[]; redo: Entry[]; saving?: Promise<void>; dirty: boolean; steps?: boolean; gone?: boolean; quiet?: NodeJS.Timeout };
 const open = new Map<string, Open>();
 
 type Listener = (projectId: string, msg: Record<string, unknown>) => void;
@@ -29,22 +31,75 @@ export const onSaved = (l: (p: Project) => void) => void saved.add(l);
 export const onMessage = (l: Listener) => void listeners.add(l);
 export const emit: Listener = (id, msg) => listeners.forEach((l) => l(id, msg));
 
+const sound = (p: any) => !!p && typeof p.id === "string" && Array.isArray(p.assets) && Array.isArray(p.clips) && Array.isArray(p.tracks) && p.tracks.length > 0 && p.fps > 0;
+const age = (p: Project) => p.updatedAt ?? 0;
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// What the person has to know about their files. A warning stays until the trouble is over; a note is told once.
+const warnings = new Map<string, string>(), notes: { id?: string; text: string }[] = [];
+const warn = (id: string, text: string | null) => { if ((warnings.get(id) ?? null) === text) return; if (text) warnings.set(id, text); else warnings.delete(id); emit(id, { type: "trouble", kind: "save", text }); };
+/** Tell whoever opens a project next (this one, or any). */
+export const note = (text: string, id?: string) => void notes.push({ id, text });
+export function troubles(id: string) {
+  const mine = notes.filter((n) => !n.id || n.id === id), w = warnings.get(id);
+  for (const n of mine) notes.splice(notes.indexOf(n), 1);
+  return [...(w ? [{ type: "trouble", kind: "save", text: w }] : []), ...mine.map((n) => ({ type: "trouble", kind: "note", text: n.text }))];
+}
+
 async function save(id: string, o: Open) {
   o.dirty = true;
+  clearTimeout(o.quiet);
   if (o.saving) return;
   o.saving = (async () => {
-    while (o.dirty) {
+    for (let failed = 0; o.dirty && !o.gone; ) {
       o.dirty = false;
-      const f = dir(id, "project.json");
-      await writeFile(f + ".tmp", JSON.stringify(o.project));
-      await rename(f + ".tmp", f);
-      saved.forEach((l) => l(o.project));
-      await new Promise((r) => setTimeout(r, 200));
+      const p = o.project, steps = o.steps ? remembered(o) : null; // both of the same moment
+      try {
+        // The steps go first: they can be matched to a slightly older project, not to a newer one.
+        if (steps) { o.steps = false; await replaceFile(dir(id, "history.json"), steps).catch((e) => { o.steps = true; console.error("Could not save the undo history", id, e.message); }); }
+        await replaceFile(dir(id, "project.json"), JSON.stringify(p), { keep: true });
+        failed = 0;
+        warn(id, null);
+        saved.forEach((l) => l(o.project));
+      } catch (e) {
+        o.dirty = true; // tried again until it works
+        if (!failed++) console.error("Could not save project", id, (e as Error).message);
+        warn(id, `Not saved: ${(e as Error).message}. Your edits are safe as long as the editor stays open, and it keeps trying to save them.`);
+        await pause(Math.min(5000, 1000 * failed));
+      }
+      await pause(200);
     }
   })().catch((e) => console.error("Could not save project", id, e)).finally(() => {
     o.saving = undefined;
-    if (o.dirty) void save(id, o);
+    if (o.dirty && !o.gone) void save(id, o);
+    else if (!o.gone) o.quiet = setTimeout(() => { if (!o.gone && !o.saving) void mirror(dir(id, "project.json")); }, 1200).unref();
   });
+}
+
+/* Undo survives a restart: every step is kept as the small difference it made. */
+const STEPS_SIZE = 4e6;
+function remembered(o: Open): string {
+  let room = STEPS_SIZE;
+  const pack = (l: Entry[], share: number) => {
+    const out: string[] = [], until = room - share;
+    for (let i = l.length - 1; i >= 0 && room > until; i--) {
+      const e = l[i];
+      if (e.text === undefined) { const d = delta(l[i + 1]?.before ?? o.project, e.before); e.media = !!d.assets; e.text = JSON.stringify({ l: e.label, a: e.author, r: e.runId, t: e.at, d }); }
+      if ((room -= e.text.length) < until) break;
+      out.push(e.text);
+    }
+    return out.join(",\n");
+  };
+  const undo = pack(o.undo, STEPS_SIZE * 0.75); // newest first
+  return `{"v":1,"head":${o.project.updatedAt},"undo":[${undo}],"redo":[${pack(o.redo, room)}]}`;
+}
+async function recall(id: string, p: Project): Promise<Pick<Open, "undo" | "redo">> {
+  try {
+    const h = (await peek<{ head: number; undo: Saved[]; redo: Saved[] }>(dir(id, "history.json"), (x) => x?.v === 1 && Array.isArray(x.undo) && Array.isArray(x.redo))).value;
+    if (!h) return { undo: [], redo: [] };
+    const u = unfold(p, h), back = (x: (typeof u.undo)[number]): Entry => ({ before: x.before, label: x.l, author: x.a as Author, runId: x.r, at: x.t });
+    return { undo: u.undo.map(back), redo: u.redo.map(back) };
+  } catch (e) { console.error("The undo history could not be read:", (e as Error).message); return { undo: [], redo: [] }; }
 }
 
 export async function createProject(name: string, o: Partial<Project> = {}) {
@@ -53,7 +108,7 @@ export async function createProject(name: string, o: Partial<Project> = {}) {
   await mkdir(dir(p.id, "media"), { recursive: true });
   await mkdir(dir(p.id, "exports"), { recursive: true });
   open.set(p.id, { project: p, undo: [], redo: [], dirty: false });
-  await writeFile(dir(p.id, "project.json"), JSON.stringify(p));
+  await replaceFile(dir(p.id, "project.json"), JSON.stringify(p));
   return p;
 }
 
@@ -67,10 +122,13 @@ function coverOf(p: Project): string | null {
 }
 /** Videos, or with `stills` the thumbnails that belong to them. */
 export async function listProjects(stills = false) {
-  const out: { id: string; name: string; updatedAt: number; of?: string; from?: Project["from"]; width: number; height: number; seconds: number; cover: string | null }[] = [];
+  const out: { id: string; name: string; updatedAt: number; of?: string; from?: Project["from"]; width: number; height: number; seconds: number; cover: string | null; damaged?: boolean }[] = [];
   for (const f of await readdir(PROJECTS).catch(() => [] as string[])) {
     const id = idOf(f) ?? f;
-    const p = open.get(id)?.project ?? (await readFile(path.join(PROJECTS, f, "project.json"), "utf8").then(JSON.parse, () => null));
+    let p = open.get(id)?.project ?? null, bad = false;
+    if (!p) { const r = await peek<Project>(path.join(PROJECTS, f, "project.json"), sound, age).catch((): Found<Project> => ({ value: null, state: "damaged" })); p = r.value; bad = r.state === "damaged"; }
+    // One damaged file must neither hide itself nor the others.
+    if (bad && !stills && idOf(f)) out.push({ id, name: f.slice(0, -id.length).trim() || id, updatedAt: (await stat(path.join(PROJECTS, f)).catch(() => null))?.mtimeMs ?? 0, width: 0, height: 0, seconds: 0, cover: null, damaged: true });
     if (p && !!p.still === stills) out.push({ id: p.id, name: p.name, updatedAt: p.updatedAt, of: p.still?.of, from: p.from, width: p.width, height: p.height, seconds: p.clips?.length ? projectDuration(p) / p.fps : 0, cover: p.from && p.clips?.length ? `/api/projects/${p.id}/cover?v=${p.updatedAt}` : coverOf(p) });
   }
   return out.sort((a, b) => b.updatedAt - a.updatedAt);
@@ -82,14 +140,15 @@ async function get(id: string): Promise<Open> {
   if (o) return o;
   let l = loading.get(id);
   if (!l) {
-    l = readFile(dir(id, "project.json"), "utf8").then(
-      (s) => {
-        const n: Open = { project: JSON.parse(s), undo: [], redo: [], dirty: false };
-        open.set(id, n);
-        return n;
-      },
-      () => { throw new EditError("Project not found"); },
-    ).finally(() => loading.delete(id));
+    l = (async () => {
+      const r = await readSafe<Project>(dir(id, "project.json"), sound, age);
+      if (r.state === "none") throw new EditError("Project not found");
+      if (!r.value) throw new EditError("The project file is damaged and there is no good copy of it. Nothing was changed; its media is still in the folder.");
+      if (r.state === "restored") note(`The project file was damaged, so the last good version was opened, from ${new Date(r.value.updatedAt).toLocaleString()}. The damaged file is kept in the project folder.`, id);
+      const n: Open = { project: r.value, ...(await recall(id, r.value)), dirty: false };
+      open.set(id, n);
+      return n;
+    })().finally(() => loading.delete(id));
     loading.set(id, l);
   }
   return l;
@@ -102,25 +161,29 @@ export const snapshot = async (id: string) => {
   return { type: "project", project: o.project, undo: last?.label ?? null, redo: next?.label ?? null, undoRun: last?.runId ?? null };
 };
 
-const changed = (a: Project, b: Project) => {
-  const old = new Map(a.clips.map((c) => [c.id, JSON.stringify(c)]));
-  return b.clips.filter((c) => old.get(c.id) !== JSON.stringify(c)).map((c) => c.id);
-};
+const byHand = new Set<(id: string) => void>();
+/** Told after every change the person makes, undo included. */
+export const onHand = (l: (id: string) => void) => void byHand.add(l);
+/** The edit so far, step by step, for whoever wants to compare. Nothing in it may be changed. */
+export const trail = async (id: string): Promise<{ project: Project; undo: readonly Entry[]; redo: readonly Entry[] }> => { const { project, undo, redo } = await get(id); return { project, undo, redo }; };
 
-async function publish(id: string, o: Open, before: Project, author: Author, label: string, runId?: string, ops?: Op[]) {
+async function publish(id: string, o: Open, ids: string[], author: Author, label: string, runId?: string, ops?: Op[]) {
+  o.steps = true;
   void save(id, o);
-  emit(id, { ...(await snapshot(id)), change: { author, label, runId, ops: author === "agent" ? ops : undefined, ids: changed(before, o.project) } });
+  emit(id, { ...(await snapshot(id)), change: { author, label, runId, ops: author === "agent" ? ops : undefined, ids } });
+  if (author === "you") byHand.forEach((l) => l(id));
 }
 
 export async function commit(id: string, ops: Op[], label: string, author: Author, runId?: string) {
   const o = await get(id);
   const before = o.project;
   const r = applyOps(before, ops, true); // shares the media list: copying hour-long transcripts made every step slow and heavy
-  o.project = r.project;
-  o.undo.push({ before, label, author, runId });
+  const next = share(before, r.project, ops.some((x) => MEDIA_OPS.includes(x.type))); // what did not change stays the same object: quick to compare, and 300 steps take little memory
+  r.project = o.project = { ...next.project, updatedAt: Math.max(r.project.updatedAt, before.updatedAt + 1) }; // two edits in one millisecond must still differ
+  o.undo.push({ before, label, author, runId, at: Date.now() });
   if (o.undo.length > 300) o.undo.shift();
   o.redo = [];
-  await publish(id, o, before, author, label, runId, ops);
+  await publish(id, o, next.ids, author, label, runId, ops);
   return r;
 }
 
@@ -128,7 +191,7 @@ export async function commit(id: string, ops: Op[], label: string, author: Autho
 // undo must not lose them: patchAsset writes them into every remembered step as well. Edits to
 // media (corrected words, imported subtitles) are in the steps themselves and do undo.
 const restore = (target: Project, now: Project): Project => {
-  return { ...target, assets: target.assets.concat(now.assets.filter((a) => !target.assets.some((x) => x.id === a.id))), updatedAt: Date.now() };
+  return { ...target, assets: target.assets.concat(now.assets.filter((a) => !target.assets.some((x) => x.id === a.id))), updatedAt: Math.max(Date.now(), now.updatedAt + 1) };
 };
 
 export async function undo(id: string, which: "undo" | "redo") {
@@ -137,9 +200,9 @@ export async function undo(id: string, which: "undo" | "redo") {
   const e = from.pop();
   if (!e) return;
   const now = o.project;
-  to.push({ ...e, before: now });
+  to.push({ ...e, before: now, text: undefined });
   o.project = restore(e.before, now);
-  await publish(id, o, now, "you", which);
+  await publish(id, o, share(now, o.project, false).ids, "you", which);
 }
 
 /** Every step still in memory: done ones first, then ones that can be redone. */
@@ -173,7 +236,7 @@ export async function patchAsset(id: string, asset: Partial<Asset> & { id: strin
   else assets[i] = { ...assets[i], ...asset };
   o.project = { ...o.project, assets };
   for (const e of [...o.undo, ...o.redo])
-    if (e.before.assets.some((a) => a.id === asset.id)) e.before = { ...e.before, assets: e.before.assets.map((a) => (a.id === asset.id ? { ...a, ...asset } : a)) };
+    if (e.before.assets.some((a) => a.id === asset.id)) { if (e.media) { e.text = undefined; o.steps = true; } e.before = { ...e.before, assets: e.before.assets.map((a) => (a.id === asset.id ? { ...a, ...asset } : a)) }; }
   void save(id, o);
   emit(id, await snapshot(id));
 }
@@ -192,7 +255,8 @@ export async function patchFrom(id: string, patch: Partial<NonNullable<Project["
 /** Let go of a project that is about to be deleted. */
 export async function forget(id: string) {
   const o = open.get(id);
-  if (o) { o.dirty = false; while (o.saving) await o.saving; }
+  if (o) { o.gone = true; o.dirty = false; clearTimeout(o.quiet); while (o.saving) await o.saving; }
+  warnings.delete(id);
   open.delete(id);
   folders.delete(id);
 }

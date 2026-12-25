@@ -21,19 +21,21 @@ import { noVoice, voiceFile, voicesFolder, voicesFor } from "./voices.ts";
 import { isLang } from "../shared/scripts.ts";
 import { addStock, searchStock } from "./stock.ts";
 import { templates, templatesFolder } from "./templates.ts";
-import { family, listRuns, onFinished, runForToken, startRun, stopAll, stopRun } from "./agents.ts";
+import { closeRuns, continueRun, family, listRuns, onFinished, runForToken, startRun, stopRun } from "./agents.ts";
+import { recover } from "./recover.ts";
+import { changeTaste, learn, tasteList } from "./taste.ts";
 import { cacheState, schedule, stopCache } from "./cache.ts";
 import { autoExport } from "./autoexport.ts";
 import { clean, deleteProject, duplicateProject, openPage, pickFiles, show, storage, writeGraphics } from "./files.ts";
-import { importStream, mediaPath, transcribe, upgradeCopies } from "./media.ts";
+import { importStream, mediaPath, retryMedia, transcribe, upgradeCopies } from "./media.ts";
 import { keepPitch, freeze, process as processMedia, snapshot as snapshotFrame, splitScenes } from "./jobs.ts";
 import { deleteSaved, insertSaved, libraryRoot, listSaved, renameSaved, saveItem } from "./library.ts";
 import { basicFile, searchSounds } from "./sfx.ts";
 import { createTools, placeSound } from "./mcp.ts";
 import { shortRoutes } from "./shorts.ts";
 import { compileMotion } from "./motion.ts";
-import { allExports, cancelExport, renderFrame, toJpg, closeRenderer, type Format, getBundle, startExport } from "./render.ts";
-import { ROOT, commit, createProject, dir, emit, flush, getProject, history, jump, listProjects, onMessage, onSaved, snapshot, undo, undoRun } from "./store.ts";
+import { allExports, cancelExport, dismissExport, restartExport, renderFrame, toJpg, closeRenderer, type Format, getBundle, startExport } from "./render.ts";
+import { ROOT, commit, createProject, dir, emit, flush, getProject, history, jump, listProjects, onMessage, onSaved, snapshot, troubles, undo, undoRun } from "./store.ts";
 
 process.setMaxListeners(60); // each running export adds its own exit handler
 const PORT = Number(process.env.PORT ?? 4310);
@@ -106,6 +108,7 @@ app.post("/api/projects/:id/prompt", h((req) => {
   return startRun({ projectId: req.params.id, prompt, model: req.body.model || undefined, agents: Number(req.body.agents) || "auto", context: String(req.body.context ?? "") });
 }));
 app.post("/api/runs/:run/stop", h(async (req) => stopRun(req.params.run)));
+app.post("/api/runs/:run/continue", h((req) => continueRun(String(req.body.project), req.params.run)));
 app.post("/api/projects/:id/runs/:run/undo", h((req) => undoRun(req.params.id, family(req.params.run))));
 app.post("/api/projects/:id/export", h(async (req) => {
   const o = exportPrefs((await settings()).export, req.body); // what the request leaves out is as chosen on the Deliver page
@@ -151,6 +154,11 @@ app.post("/api/library/:item/rename", h((req) => renameSaved(req.params.item, St
 app.get("/api/projects/:id/history", h((req) => history(req.params.id)));
 app.post("/api/projects/:id/history", h((req) => jump(req.params.id, Number(req.body.to))));
 app.post("/api/exports/:x/cancel", h(async (req) => cancelExport(req.params.x)));
+app.post("/api/exports/:x/restart", h((req) => restartExport(String(req.body.project), req.params.x)));
+app.post("/api/exports/:x/dismiss", h((req) => dismissExport(String(req.body.project), req.params.x)));
+app.post("/api/projects/:id/retry/:asset", h((req) => retryMedia(req.params.id, req.params.asset)));
+app.get("/api/taste", h(() => tasteList()));
+app.post("/api/taste", h((req) => changeTaste(req.body)));
 app.get("/api/projects/:id/storage", h((req) => storage(req.params.id)));
 app.post("/api/projects/:id/clean", h(async (req) => { stopCache(req.params.id); await clean(req.params.id); return storage(req.params.id); }));
 app.post("/api/projects/:id/folder", h(async (req) => { await getProject(req.params.id); show(dir(req.params.id)); }));
@@ -232,6 +240,8 @@ http.on("upgrade", (req, socket, head) => {
     const id = url.searchParams.get("project") ?? "";
     try {
       const [snap, runs] = [await snapshot(id), await listRuns(id)];
+      await recover(id);
+      void learn(id);
       if (!rooms.has(id)) rooms.set(id, new Set());
       rooms.get(id)!.add(ws);
       ws.on("close", () => { rooms.get(id)?.delete(ws); if (!rooms.get(id)?.size) stopCache(id); });
@@ -243,7 +253,8 @@ http.on("upgrade", (req, socket, head) => {
       ws.send(JSON.stringify({ type: "runs", runs }));
       ws.send(JSON.stringify({ type: "cache", cache: cacheState(id) }));
       ws.send(JSON.stringify({ type: "exports", exports: await allExports(id) }));
-    } catch { ws.close(4004, "Project not found"); }
+      for (const t of troubles(id)) ws.send(JSON.stringify(t));
+    } catch (e) { if (!(e instanceof EditError)) console.error(e); ws.close(4004, e instanceof EditError ? e.message.slice(0, 120) : "The project could not be opened"); }
   });
 });
 
@@ -261,9 +272,11 @@ let closing = false;
 const quit = async () => {
   if (closing) return;
   closing = true;
-  stopAll();
-  await Promise.race([Promise.all([flush(), closeRenderer()]), new Promise((r) => setTimeout(r, 4000))]);
+  await Promise.race([Promise.all([closeRuns(), flush(), closeRenderer()]), new Promise((r) => setTimeout(r, 4000))]);
   process.exit(0);
 };
 process.on("SIGINT", quit);
 process.on("SIGTERM", quit);
+process.on("SIGHUP", quit); // the window it runs in was closed
+// A background job that fails must not take the editor, and everyone's unsaved work, down with it.
+process.on("unhandledRejection", (e) => console.error("Something failed in the background:", e));

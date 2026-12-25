@@ -1,6 +1,5 @@
 // Each prompt starts an AI program (see engines.ts) that edits the live timeline
 // through the tools in mcp.ts. Several can work at once; edits land one at a time.
-import { readFile, writeFile } from "node:fs/promises";
 import { type Agents, CREW, MEMES, FIRST_EDIT, MOST_AGENTS, autoBrief, leadBrief, pickCrew, specialistBrief } from "../shared/crew.ts";
 import { type ShortsWish, wantsShorts } from "../shared/shorts.ts";
 import { CURSOR_COLORS } from "../shared/cursor.ts";
@@ -12,6 +11,8 @@ import { type Happening, type Live, engines, helperModel, launch } from "./engin
 import { type EngineId, settings } from "./settings.ts";
 import { STILL, SYSTEM, TRANSLATOR } from "./prompt.ts";
 import { templateNote } from "./templates.ts";
+import { readSafe, replaceFile } from "./safe.ts";
+import { tasteNote } from "./taste.ts";
 
 export type RunEvent = { kind: "text"; text: string } | { kind: "tool"; id: string; label: string; status: "running" | "ok" | "error"; detail?: string };
 export type Run = {
@@ -21,6 +22,9 @@ export type Run = {
   mayHire?: boolean; // Auto: may bring in specialists
   templates?: string[]; // styles in force for this request
   shorts?: ShortsWish; // this run looks for shorts, with the choices of the person
+  interrupted?: boolean; // the editor was closed or killed while it worked
+  context?: string; // what was selected when it was asked
+  continues?: string; // the stopped run this one goes on with
   startedAt: number; endedAt?: number; sessionId?: string;
 };
 
@@ -28,16 +32,18 @@ const MAX_RUNNING = 16;
 const runs = new Map<string, Run>();
 const procs = new Map<string, Live>();
 const tokens = new Map<string, string>(); // token -> run id
-const loaded = new Set<string>();
+const loaded = new Map<string, Promise<void>>();
 
 export const runForToken = (t: string) => runs.get(tokens.get(t) ?? "");
 
 export async function listRuns(pid: string) {
-  if (!loaded.has(pid)) {
-    loaded.add(pid);
-    const old: Run[] = await readFile(dir(pid, "runs.json"), "utf8").then(JSON.parse, () => []);
-    for (const r of old) if (!runs.has(r.id)) runs.set(r.id, r.status === "running" ? { ...r, status: "stopped" } : r);
-  }
+  let load = loaded.get(pid);
+  if (!load) loaded.set(pid, (load = (async () => {
+    const old = (await readSafe<Run[]>(dir(pid, "runs.json"), Array.isArray)).value ?? [];
+    // Still marked as running: the editor went away under it.
+    for (const r of old) if (!runs.has(r.id)) runs.set(r.id, r.status === "running" ? { ...r, status: "stopped", interrupted: true, events: r.events.map((e) => (e.kind === "tool" && e.status === "running" ? { ...e, status: "error" as const } : e)) } : r);
+  })().catch((e) => { loaded.delete(pid); throw e; })));
+  await load;
   return [...runs.values()].filter((r) => r.projectId === pid).sort((a, b) => a.startedAt - b.startedAt);
 }
 const finished = new Set<(r: Run) => void>();
@@ -46,11 +52,14 @@ export const onFinished = (f: (r: Run) => void) => void finished.add(f);
 export const family = (id: string) => new Set([id, ...[...runs.values()].filter((r) => r.parentId === id).map((r) => r.id)]);
 
 const pending = new Map<string, NodeJS.Timeout>();
+const writing = new Map<string, NodeJS.Timeout>();
 function changed(r: Run) {
+  // Written down while it works too, so a crash does not take the request with it.
+  if (!writing.has(r.projectId)) writing.set(r.projectId, setTimeout(() => { writing.delete(r.projectId); void persist(r.projectId).catch(() => {}); }, 1000));
   if (pending.has(r.id)) return;
   pending.set(r.id, setTimeout(() => { pending.delete(r.id); emit(r.projectId, { type: "run", run: r }); }, 140));
 }
-const persist = async (pid: string) => writeFile(dir(pid, "runs.json"), JSON.stringify((await listRuns(pid)).slice(-60)));
+const persist = async (pid: string) => replaceFile(dir(pid, "runs.json"), JSON.stringify((await listRuns(pid)).slice(-60)), { keep: true });
 
 const toolLabel = (name: string, input: any): string => {
   switch (name.replace(/^mcp__editor__/, "")) {
@@ -98,7 +107,7 @@ const toolLabel = (name: string, input: any): string => {
   }
 };
 
-export async function startRun(o: { projectId: string; prompt: string; role?: string; parentId?: string; model?: string; context?: string; crew?: boolean; agents?: Agents; size?: number; engine?: EngineId; templates?: { ids: string[]; note: string }; shorts?: ShortsWish }): Promise<Run> {
+export async function startRun(o: { projectId: string; prompt: string; role?: string; parentId?: string; model?: string; context?: string; crew?: boolean; agents?: Agents; size?: number; engine?: EngineId; templates?: { ids: string[]; note: string }; continues?: string; shorts?: ShortsWish }): Promise<Run> {
   const project = await getProject(o.projectId);
   const before = await listRuns(o.projectId);
   // Auto: a full crew for the first edit; after that one lead, who calls in help when a request deserves it.
@@ -116,8 +125,10 @@ export async function startRun(o: { projectId: string; prompt: string; role?: st
   let name = meme;
   for (let n = 2; busy.some((r) => r.name === name); n++) name = `${meme} ${n}`;
   const style = o.templates ?? (await templateNote(project, o.prompt));
-  const run: Run = { id: uid("r"), name, slot, projectId: o.projectId, parentId: o.parentId, role: base, ...(crew ? { crew: true } : {}), ...(auto && !crew ? { mayHire: true } : {}), prompt: o.prompt, model, engine, ...(style.ids.length ? { templates: style.ids } : {}), ...(o.shorts ? { shorts: o.shorts } : {}), status: "running", events: [], edits: 0, startedAt: Date.now() };
+  const taste = base === "Translator" ? "" : await tasteNote(project, base, helpers.map((c) => c.role), crew);
+  const run: Run = { id: uid("r"), name, slot, projectId: o.projectId, parentId: o.parentId, role: base, ...(crew ? { crew: true } : {}), ...(auto && !crew ? { mayHire: true } : {}), prompt: o.prompt, model, engine, ...(style.ids.length ? { templates: style.ids } : {}), ...(o.context && !o.parentId ? { context: o.context.slice(0, 2000) } : {}), ...(o.shorts ? { shorts: o.shorts } : {}), ...(o.continues ? { continues: o.continues } : {}), status: "running", events: [], edits: 0, startedAt: Date.now() };
   runs.set(run.id, run);
+  if (!o.parentId) void persist(o.projectId).catch(() => {});
   const token = crypto.randomUUID();
   tokens.set(token, run.id);
 
@@ -129,7 +140,7 @@ export async function startRun(o: { projectId: string; prompt: string; role?: st
 
   const prompt = [
     o.crew ? "" : o.parentId ? `You are the ${run.role} on a team.${CREW.find((c) => c.role === run.role) ? ` Your part is ${CREW.find((c) => c.role === run.role)!.area}` : ""} The lead's brief follows. Do only this part, then report in one or two sentences.` : "",
-    `Project "${project.name}", ${project.width}x${project.height} at ${project.fps}fps.`, o.context ?? "", ...(style.note ? [style.note] : []), "",
+    `Project "${project.name}", ${project.width}x${project.height} at ${project.fps}fps.`, o.context ?? "", ...(style.note ? [style.note] : []), ...(taste ? [taste] : []), "",
     team ? `${leadBrief(helpers.map((c) => c.role))}\n\nThe person asked for:\n${o.prompt}` : o.crew ? specialistBrief(run.role, o.prompt, size) : run.mayHire ? `${autoBrief}\n\nThe person asked for:\n${o.prompt}` : o.prompt,
   ].filter((x, i, l) => x || (i > 1 && i === l.length - 2)).join("\n");
 
@@ -232,6 +243,25 @@ export function stopRun(id: string) {
   changed(r);
 }
 export const stopAll = () => [...procs.keys()].forEach(stopRun);
+/** The editor is closing: what is still working can be continued next time. */
+export async function closeRuns() {
+  const live = [...runs.values()].filter((r) => r.status === "running");
+  for (const r of live) r.interrupted = true;
+  stopAll();
+  await Promise.all([...new Set(live.map((r) => r.projectId))].map((pid) => persist(pid).catch(() => {})));
+}
+/** Give a request that was cut off to a new agent, which goes on from what is already on the timeline. */
+export async function continueRun(pid: string, id: string): Promise<Run> {
+  const all = await listRuns(pid), r = all.find((x) => x.id === id && !x.parentId);
+  if (!r || (r.status !== "stopped" && r.status !== "error")) throw new EditError("There is nothing to continue");
+  // Translating and looking for shorts are jobs of their own: they start over as what they were, and skip what is done.
+  if (r.role === "Translator") return startRun({ projectId: pid, prompt: r.prompt, agents: 1, role: r.role, model: r.model, continues: r.id });
+  if (r.shorts) return startRun({ projectId: pid, prompt: r.prompt, agents: 1, shorts: r.shorts, continues: r.id });
+  const team = all.filter((x) => x.id === id || x.parentId === id), edits = team.reduce((n, x) => n + x.edits, 0);
+  const steps = team.flatMap((x) => x.events.flatMap((e) => (e.kind === "tool" && e.status === "ok" ? [e.label] : []))).slice(-10);
+  const note = `The request below was started before and cut off ${r.interrupted ? "when the editor closed" : "before it was finished"}, after ${edits} edit${edits === 1 ? "" : "s"}. That work is on the timeline, except for what the person changed or took back since.${steps.length ? ` Its last steps were: ${steps.join("; ")}.` : ""} Start with get_timeline, see what is already done, and do only what is still missing.`;
+  return startRun({ projectId: pid, prompt: r.prompt, context: [r.context?.replace(/\n?The request below was started before[^\n]*/, "") ?? "", note].filter(Boolean).join("\n"), agents: r.crew || r.mayHire ? "auto" : 1, continues: r.id });
+}
 
 export async function waitForChildren(parent: string, ms: number): Promise<string> {
   const kids = () => [...runs.values()].filter((r) => r.parentId === parent);

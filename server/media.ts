@@ -9,6 +9,7 @@ import { type Asset, uid } from "../shared/model.ts";
 import { EditError } from "../shared/ops.ts";
 import { type Levels, alignWords, analyseWav } from "./analysis.ts";
 import { PYTHON } from "./python.ts";
+import { plain, swap } from "./safe.ts";
 import { ROOT, dir, getProject, patchAsset } from "./store.ts";
 
 /** Heavy work runs at lower priority, so the browser and everything else stay responsive. */
@@ -75,17 +76,19 @@ async function take(pid: string, name: string, role: Asset["role"], bring: (to: 
   const id = uid("m");
   const file = id + path.extname(name).toLowerCase().replace(/[^.a-z0-9]/g, "").slice(0, 8);
   await mkdir(mediaPath(pid), { recursive: true });
-  const full = mediaPath(pid, file);
+  const full = mediaPath(pid, file), coming = mediaPath(pid, "part-" + file); // half a file never has a real name, see recover.ts
   try {
-    await bring(full);
+    await bring(coming);
+    await swap(coming, full);
     const asset: Asset = { id, name: path.basename(name), file, status: "processing", ...(role ? { role } : {}), ...(await probe(full)) };
     if (asset.kind === "image") asset.status = "ready";
     await patchAsset(pid, asset);
-    if (asset.kind !== "image") void prepare(pid, asset).catch((e) => patchAsset(pid, { id, status: "error", error: String(e.message ?? e) }));
+    if (asset.kind !== "image") prepareSoon(pid, asset);
     return asset;
   } catch (e) {
-    await rm(full, { force: true });
-    throw e instanceof EditError ? e : new EditError(`Could not read ${name}: ${(e as Error).message}`);
+    await rm(coming, { force: true }).catch(() => {});
+    await rm(full, { force: true }).catch(() => {});
+    throw e instanceof EditError ? e : new EditError(`Could not read ${name}: ${plain(e, name)}`);
   }
 }
 /** A file arriving from the browser. */
@@ -148,13 +151,47 @@ export async function upgradeCopies(pid: string) {
   } finally { upgrading.delete(pid); }
 }
 
-async function prepare(pid: string, a: Asset) {
+const preparing = new Map<string, Promise<void>>();
+function prepare(pid: string, a: Asset, what = { picture: true, sound: true }): Promise<void> {
+  const key = pid + a.id, now = preparing.get(key);
+  if (now) return now;
+  const job = prepareNow(pid, a, what).finally(() => preparing.delete(key));
+  preparing.set(key, job);
+  return job;
+}
+const prepareSoon = (pid: string, a: Asset, what?: { picture: boolean; sound: boolean }) => void prepare(pid, a, what).then(() => patchReady(pid, a.id), (e) => patchAsset(pid, { id: a.id, status: "error", error: plain(e, a.name) })).catch(() => {}); // the project may have been deleted meanwhile
+const patchReady = async (pid: string, id: string) => { if ((await getProject(pid)).assets.find((x) => x.id === id)?.status === "processing") await patchAsset(pid, { id, status: "ready" }); };
+
+const GONE = "The file is missing. Import it again.";
+/** Pick up what was being prepared when the editor was closed or killed. Only does the part that is missing. */
+export async function resumeMedia(pid: string) {
+  for (const a of (await getProject(pid)).assets) {
+    if (preparing.has(pid + a.id) || a.status === "error") continue;
+    const busy = a.status === "processing", has = (e: string) => existsSync(mediaPath(pid, a.id + e));
+    const picture = busy && a.kind === "video" && !(a.mini && a.proxy), sound = a.hasAudio && a.kind !== "image" && !a.silences && (busy || !has(".db"));
+    const listening = a.transcriptStatus === "queued" || a.transcriptStatus === "running";
+    if (!busy && !sound && !listening) continue;
+    if (!existsSync(mediaPath(pid, a.file))) { await patchAsset(pid, busy ? { id: a.id, status: "error", error: GONE } : { id: a.id, transcriptStatus: "error" }); continue; }
+    if (busy || sound) prepareSoon(pid, a, { picture, sound });
+    if (listening) void transcribe(pid, a.id).catch(() => {});
+  }
+}
+/** Try a file again that could not be prepared, for example because the disk was full. */
+export async function retryMedia(pid: string, id: string) {
+  const a = (await getProject(pid)).assets.find((x) => x.id === id);
+  if (!a || a.status !== "error") throw new EditError("There is nothing to try again");
+  if (!existsSync(mediaPath(pid, a.file))) throw new EditError(GONE);
+  await patchAsset(pid, { id, status: a.kind === "image" ? "ready" : "processing", error: undefined });
+  if (a.kind !== "image") prepareSoon(pid, a);
+}
+
+async function prepareNow(pid: string, a: Asset, what: { picture: boolean; sound: boolean }) {
   const src = mediaPath(pid, a.file);
   const jobs: Promise<unknown>[] = [];
-  if (a.kind === "video") {
+  if (a.kind === "video" && what.picture) {
     jobs.push(transcode(() => lightCopies(pid, a)));
   }
-  if (a.hasAudio) {
+  if (a.hasAudio && what.sound) {
     jobs.push((async () => {
       const wav = mediaPath(pid, workWav(a.id));
       await exec("ffmpeg", ["-v", "error", "-y", "-i", src, "-map", "0:a:0", "-af", "aresample=16000:async=1:first_pts=0", "-ac", "1", "-c:a", "pcm_s16le", wav]);

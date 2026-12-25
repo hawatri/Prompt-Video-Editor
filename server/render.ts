@@ -13,6 +13,7 @@ import { handOff } from "./handoff.ts";
 import { peopleDone, peoplePending } from "./people.ts";
 import { toEdl, toSrt } from "../shared/interchange.ts";
 import { ROOT, dir, emit, getProject } from "./store.ts";
+import { plain, readSafe, replaceFile, swap } from "./safe.ts";
 import { kept } from "./web.ts";
 
 const base = () => `http://127.0.0.1:${process.env.EDITOR_PORT}`;
@@ -94,18 +95,46 @@ export async function renderPiece(project: Project, out: string, frames: [number
 export const LANES = Math.max(1, Math.min(4, Math.floor(cpus().length / 4)));
 
 export type Export = {
-  id: string; name: string; status: "running" | "done" | "error" | "cancelled"; progress: number; stage: string; error?: string; seconds?: number; folder?: boolean;
+  id: string; name: string; status: "running" | "done" | "error" | "cancelled" | "stopped"; progress: number; stage: string; error?: string; seconds?: number; folder?: boolean;
   auto?: boolean; // made by itself after the agents finished
   left?: number; // seconds to go, once there is something to judge by
   reused?: number; // 0..1, how much of the picture came from earlier exports
   size?: number; at?: number;
+  options?: ExportOptions; // how it was asked for, to start it again
 };
 const exportsByProject = new Map<string, Export[]>();
 const cancels = new Map<string, () => void>();
 export const listExports = (pid: string) => exportsByProject.get(pid) ?? [];
 export const cancelExport = (id: string) => cancels.get(id)?.();
+/* Exports under way are written down, so one that is cut off by a crash or by closing the editor can be started again. */
+const noted = new Map<string, Promise<void>>();
+const noteExports = (pid: string) => replaceFile(dir(pid, "exports.json"), JSON.stringify(listExports(pid).filter((x) => (x.status === "running" || x.status === "stopped") && x.options).map(({ id, name, folder, auto, at, options }) => ({ id, name, folder, auto, at, options })))).catch((e) => console.error("Could not note the export:", e.message));
+function earlier(pid: string) {
+  let job = noted.get(pid);
+  if (!job) noted.set(pid, (job = (async () => {
+    const old = (await readSafe<Export[]>(dir(pid, "exports.json"), Array.isArray)).value ?? [];
+    const cut = old.filter((x) => x?.name && x.options && !existsSync(dir(pid, "exports", path.basename(x.name)))).map((x): Export => ({ ...x, status: "stopped", progress: 0, stage: "Stopped when the editor closed" })); // a file only gets its name when it is finished
+    if (cut.length) exportsByProject.set(pid, [...listExports(pid), ...cut.slice(0, 5)]);
+  })().catch(() => {})));
+  return job;
+}
+const drop = async (pid: string, id: string) => {
+  await earlier(pid);
+  const x = listExports(pid).find((y) => y.id === id);
+  if (!x || x.status === "running" || x.status === "done") throw new EditError("That export is no longer there");
+  exportsByProject.set(pid, listExports(pid).filter((y) => y !== x));
+  return x;
+};
+/** Export again, as it was asked for then, with the video as it is now. Stretches that were finished are not drawn again. */
+export async function restartExport(pid: string, id: string): Promise<Export> {
+  const x = await drop(pid, id), again = await startExport(await getProject(pid), x.options!).catch((e) => { exportsByProject.set(pid, [x, ...listExports(pid)]); throw e; });
+  emit(pid, { type: "exports", exports: await allExports(pid) });
+  return again;
+}
+export async function dismissExport(pid: string, id: string) { await drop(pid, id); await noteExports(pid); emit(pid, { type: "exports", exports: await allExports(pid) }); }
 /** Exports of this session, then the files earlier sessions left in the exports folder. */
 export async function allExports(pid: string): Promise<Export[]> {
+  await earlier(pid);
   const now = listExports(pid), known = new Set(now.map((x) => x.name));
   const old = await Promise.all((await readdir(dir(pid, "exports"), { withFileTypes: true }).catch(() => [])).filter((e) => !known.has(e.name) && !/^\.|\.parts-/.test(e.name)).map(async (e): Promise<Export | null> => {
     const s = await stat(dir(pid, "exports", e.name)).catch(() => null);
@@ -218,7 +247,7 @@ export async function renderVideo(project: Project, out: string, o: ExportOption
     const whole = path.join(work, `whole.${f.ext}`);
     await exec("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", list, "-i", at(sound), "-map", "0:v", "-map", "1:a", "-c:v", "copy", ...(f.codec === "h265" ? ["-tag:v", "hvc1"] : []), ...(o.level ? await levelling(at(sound)) : []),
       ...(f.codec === "prores" ? ["-c:a", "pcm_s16le"] : ["-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart"]), whole]);
-    await rename(whole, out);
+    await swap(whole, out);
     return new Set([sound, ...parts.map((x) => x.file)]);
   } finally {
     if (keep) for (const n of await readdir(home).catch(() => [] as string[])) if (/^(tmp|list)-/.test(n) && n.includes(me)) await rm(at(n), { force: true }).catch(() => {}); await rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}); }
@@ -226,13 +255,15 @@ export async function renderVideo(project: Project, out: string, o: ExportOption
 
 export async function startExport(project: Project, o: ExportOptions, auto = false): Promise<Export> {
   if (!project.clips.length) throw new EditError("There is nothing on the timeline to export yet");
+  await earlier(project.id);
   const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
   const safe = project.name.replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, 60) || "video";
   const handoff = o.format === "premiere" || o.format === "resolve";
-  const x: Export = { id: uid("x"), name: handoff ? `${safe} for ${o.format === "premiere" ? "Premiere" : "Resolve"} ${stamp}` : `${safe} ${stamp}${o.format === "srt" && o.lang ? `.${o.lang}` : ""}${{ hevc: " H265", prores: " ProRes", alpha: " transparent" }[o.format as string] ?? ""}.${o.format in FORMATS ? FORMATS[o.format as "mp4"].ext : o.format}`, status: "running", progress: 0, stage: "Preparing", folder: handoff, at: Date.now(), ...(auto ? { auto } : {}) };
+  const x: Export = { id: uid("x"), name: handoff ? `${safe} for ${o.format === "premiere" ? "Premiere" : "Resolve"} ${stamp}` : `${safe} ${stamp}${o.format === "srt" && o.lang ? `.${o.lang}` : ""}${{ hevc: " H265", prores: " ProRes", alpha: " transparent" }[o.format as string] ?? ""}.${o.format in FORMATS ? FORMATS[o.format as "mp4"].ext : o.format}`, status: "running", progress: 0, stage: "Preparing", folder: handoff, at: Date.now(), options: o, ...(auto ? { auto } : {}) };
   // two in the same second (a double click, or one by hand while one starts by itself) must not share a file
   for (let i = 2, n = x.name; listExports(project.id).some((y) => y.name === x.name); i++) x.name = n.replace(/(\.\w+)?$/, (e) => ` ${i}${e}`);
   exportsByProject.set(project.id, [x, ...listExports(project.id)]);
+  void noteExports(project.id);
   let last = 0;
   const send = () => emit(project.id, { type: "export", export: { ...x } });
   let first: { at: number; progress: number } | null = null; // what is reused is there at once and says nothing about speed
@@ -243,23 +274,26 @@ export async function startExport(project: Project, o: ExportOptions, auto = fal
   cancels.set(x.id, () => { stopped = true; cancel(); });
   send();
   const t0 = Date.now(), out = dir(project.id, "exports", x.name);
+  let making: string | undefined; // where files are made that are written in one go: only a finished one gets its name
+  const passing = async () => path.join((making = await mkdtemp(out + ".parts-")), x.name);
   const resume = pauseCache(); // the export gets the whole machine
   void (async () => {
     await mkdir(dir(project.id, "exports"), { recursive: true });
     if (o.format in FORMATS && peoplePending(project)) { tick(0, "Cutting out the person"); await peopleDone(project.id, 3_600_000, () => stopped); if (stopped) throw new Error("Cancelled"); const now = await getProject(project.id); project = { ...project, assets: project.assets.map((a) => ({ ...a, people: now.assets.find((x) => x.id === a.id)?.people })) }; }
-    if (o.format === "srt") await writeFile(out, "\ufeff" + toSrt(project, o.lang), "utf8");
-    else if (o.format === "edl") await writeFile(out, toEdl(project));
-    else if (handoff) await handOff(project, out, tick, cancelSignal, () => stopped);
+    if (o.format === "srt") await replaceFile(out, "\ufeff" + toSrt(project, o.lang));
+    else if (o.format === "edl") await replaceFile(out, toEdl(project));
+    else if (handoff) { const to = await passing(); await handOff(project, to, tick, cancelSignal, () => stopped, out); await swap(to, out); }
     else {
       const folder = dir(project.id, "parts"), keep = o.format === "mp4" || o.format === "hevc" ? { folder, note: (n: number) => { x.reused = n; } } : undefined;
-      const used = await renderVideo(project, out, o, tick, cancelSignal, keep);
+      const whole = ["mp4", "hevc", "prores", "alpha"].includes(o.format), to = whole ? out : await passing(), used = await renderVideo(project, to, o, tick, cancelSignal, keep);
+      if (!whole) await swap(to, out);
       if (keep && used && listExports(project.id).filter((y) => y.status === "running").length === 1) await tidy(folder, used);
     }
     if (!handoff) x.size = (await stat(out)).size;
     Object.assign(x, { left: undefined, at: Date.now(), status: "done", progress: 1, stage: "Done", seconds: Math.max(1, Math.round((Date.now() - t0) / 1000)) });
   })().catch((e) => {
-    Object.assign(x, stopped ? { status: "cancelled", stage: "Cancelled" } : { status: "error", stage: "Failed", error: String(e.message ?? e).slice(0, 600) });
-  }).finally(() => { cancels.delete(x.id); resume(); send(); });
+    Object.assign(x, stopped ? { status: "cancelled", stage: "Cancelled" } : { status: "error", stage: "Failed", error: plain(e, "a file of this export").slice(0, 600) });
+  }).finally(() => { cancels.delete(x.id); void noteExports(project.id); if (making) void rm(making, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}); resume(); send(); });
   return x;
 }
 
