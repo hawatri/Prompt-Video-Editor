@@ -10,8 +10,8 @@ import { mediaPath } from "./media.ts";
 import { renderVideo } from "./render.ts";
 
 /** A folder another editor can open: timeline.xml, the media, and every graphic as transparent ProRes. */
-export async function handOff(whole: Project, out: string, tick: (n: number, s: string) => void, signal: ReturnType<typeof makeCancelSignal>["cancelSignal"], stopped: () => boolean) {
-  const p = flat(whole), media = path.join(out, "Media");
+export async function handOff(whole: Project, out: string, tick: (n: number, s: string) => void, signal: ReturnType<typeof makeCancelSignal>["cancelSignal"], stopped: () => boolean, final = out) {
+  const p = flat(whole), media = path.join(out, "Media"), later = (name: string) => path.join(final, "Media", name); // `out` is renamed to `final` when it is complete
   await mkdir(media, { recursive: true });
   const sources = new Map<string, Source>(), used = new Set<string>();
   const nameFor = (n: string) => {
@@ -29,7 +29,7 @@ export async function handOff(whole: Project, out: string, tick: (n: number, s: 
     if (!files.has(a.id)) {
       const name = nameFor(path.basename(a.name, path.extname(a.name)) + path.extname(a.file));
       await place(mediaPath(p.id, a.file), path.join(media, name));
-      files.set(a.id, { url: url(path.join(media, name)), name, asset: a });
+      files.set(a.id, { url: url(later(name)), name, asset: a });
     }
     sources.set(c.id, files.get(a.id)!);
   }
@@ -41,7 +41,7 @@ export async function handOff(whole: Project, out: string, tick: (n: number, s: 
     // captions need the speech clips to know their words; keep those, invisible and silent work is done by the filter below
     const only: Project = { ...p, inPoint: c.start, outPoint: clipEnd(c), clips: c.kind === "captions" ? p.clips.map((x) => (x.id === c.id ? x : { ...x, opacity: 0, keyframes: { ...x.keyframes, opacity: undefined } })).filter((x) => x.id === c.id || x.kind === "video" || x.kind === "audio") : [{ ...c, transition: undefined } as Clip, ...pad(p, c)] };
     await renderVideo(only, file, { format: "alpha", quality: "best", scale: 1, range: true, captions: true }, (n) => tick((i + n) / (drawn.length + 1), `Rendering graphic ${i + 1} of ${drawn.length}`), signal);
-    sources.set(c.id, { url: url(file), name, baked: true });
+    sources.set(c.id, { url: url(later(name)), name, baked: true });
   }
   await writeFile(path.join(out, "timeline.xml"), toXml(p, (c) => sources.get(c.id) ?? null), "utf8");
   const srt = toSrt(p);

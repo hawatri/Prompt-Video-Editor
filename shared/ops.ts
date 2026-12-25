@@ -782,7 +782,7 @@ function applyOne(p: Project, op: Op): string[] {
   }
 }
 
-const MEDIA_OPS = ["words", "word", "assetRole", "deleteAsset", "inside"];
+export const MEDIA_OPS = ["words", "word", "assetRole", "deleteAsset", "inside"];
 /** Apply edits to a copy. All of them succeed or none do. `quick` shares the media list with the
  *  original where no edit touches it: transcripts are long, and a drag does this on every move. */
 export function applyOps(project: Project, ops: Op[], quick = false): { project: Project; ids: string[] } {

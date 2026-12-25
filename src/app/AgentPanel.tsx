@@ -1,4 +1,4 @@
-import { ArrowUp, Check, CircleAlert, Film, LoaderCircle, Plus, Square, X } from "lucide-react";
+import { ArrowUp, Check, CircleAlert, Film, LoaderCircle, Play, Plus, Square, X } from "lucide-react";
 import { type DragEvent, memo, useEffect, useMemo, useRef, useState } from "react";
 import { FIRST_EDIT, MEMES, MOST_AGENTS, pickCrew, taskOf } from "../../shared/crew.ts";
 import { CURSOR_COLORS } from "../../shared/cursor.ts";
@@ -40,7 +40,7 @@ const Log = ({ run }: { run: Run }) => <>{run.events.map((e, i) => e.kind === "t
 const Member = memo(({ run }: { run: Run }) => <details className="member"><summary><Dot run={run} /><b>{run.name ?? run.role}{taskOf(run) ? <small> ({taskOf(run)})</small> : null}</b><span>{doing(run)}</span></summary><div><Log run={run} /></div></details>);
 
 const Card = memo(({ run, kids }: { run: Run; kids: Run[] }) => {
-  const undoRun = useStore((s) => s.undoRun), pid = useStore((s) => s.project!.id);
+  const undoRun = useStore((s) => s.undoRun), pid = useStore((s) => s.project!.id), gone = useStore((s) => s.runs.some((r) => r.continues === run.id));
   const team = [run, ...kids], busy = team.filter((r) => r.status === "running").length;
   const canUndo = !busy && !!undoRun && team.some((r) => r.id === undoRun);
   return (
@@ -48,10 +48,10 @@ const Card = memo(({ run, kids }: { run: Run; kids: Run[] }) => {
       <p className="ask"><Asked text={run.prompt} /></p>
       {kids.length ? <div className="crew">{kids.map((k) => <div key={k.id} data-run={k.id}><Member run={k} /></div>)}</div> : null}
       <Log run={run} />
-      {run.status === "stopped" ? <p className="dim">Stopped</p> : null}
+      {run.status === "stopped" ? <p className="dim">{run.interrupted ? "Stopped when the editor closed. What it did until then is kept." : "Stopped"}</p> : null}
       <footer>
         {busy ? <><Dot run={team.find((r) => r.status === "running")!} /><span className="dim">{busy > 1 ? `${busy} agents are working` : `${team.find((r) => r.status === "running")!.name ?? "Editor"} is working`}</span><button onClick={() => attempt(api(`/runs/${run.id}/stop`, {}))}><Square />Stop{busy > 1 ? " all" : ""}</button></>
-          : canUndo ? <button onClick={() => attempt(api(`/projects/${pid}/runs/${run.id}/undo`, {}))}>Undo this edit</button> : null}
+          : <>{!gone && (run.status === "stopped" || run.status === "error") ? <button title="Goes on with this request from what is already on the timeline" onClick={() => attempt(api(`/runs/${run.id}/continue`, { project: pid }))}><Play />Continue</button> : null}{canUndo ? <button onClick={() => attempt(api(`/projects/${pid}/runs/${run.id}/undo`, {}))}>Undo this edit</button> : null}</>}
       </footer>
     </article>
   );

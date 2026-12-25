@@ -11,6 +11,9 @@ library/
 CLAUDE.md
 .claude/
 settings.json*
+settings.damaged-*
+taste.json*
+taste.damaged-*
 .env*
 .DS_Store
 Thumbs.db

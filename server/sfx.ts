@@ -17,7 +17,7 @@ const FREE = "Free, no credit needed", DIR = path.join(process.env.EDITOR_LIBRAR
 
 type Index = { searches: Record<string, { at: number; list: string[] }>; sounds: Record<string, Sound>; restUntil: Record<string, number> };
 let index: Promise<Index> | undefined;
-const load = (): Promise<Index> => (index ??= readFile(INDEX, "utf8").then((s) => JSON.parse(s) as Index, () => ({ searches: {}, sounds: {}, restUntil: {} })));
+const load = (): Promise<Index> => (index ??= readFile(INDEX, "utf8").then((s) => JSON.parse(s) as Index).catch(() => ({ searches: {}, sounds: {}, restUntil: {} })));
 let saving = Promise.resolve();
 const save = () => (saving = saving.then(async () => { await mkdir(DIR, { recursive: true }); await writeFile(INDEX, JSON.stringify(await load())); }).catch(() => {}));
 

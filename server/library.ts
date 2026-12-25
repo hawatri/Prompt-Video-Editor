@@ -7,6 +7,7 @@ import { place } from "./jobs.ts";
 import { mediaPath } from "./media.ts";
 import { compileMotion } from "./motion.ts";
 import { renderFrame } from "./render.ts";
+import { replaceFile } from "./safe.ts";
 import { type Author, PROJECTS, commit, dir, emit, getProject } from "./store.ts";
 
 const ROOT = process.env.EDITOR_LIBRARY ?? path.join(PROJECTS, "..", "library");
@@ -38,7 +39,7 @@ export async function saveItem(pid: string, ids: string[], name: string): Promis
     const jpg = await renderFrame({ ...p, clips, markers: [], inPoint: null, outPoint: null }, first + (end - first) * 0.5, 240).catch(() => null);
     if (jpg) await writeFile(at(item.id, "thumb.jpg"), jpg);
   }
-  await writeFile(at(item.id, "item.json"), JSON.stringify(item));
+  await replaceFile(at(item.id, "item.json"), JSON.stringify(item));
   emit(pid, { type: "library" });
   return item;
 }
@@ -77,5 +78,5 @@ export async function insertSaved(pid: string, id: string, frame: number, author
 export async function deleteSaved(id: string) { await rm(at(id), { recursive: true, force: true }); }
 export async function renameSaved(id: string, name: string) {
   const s = JSON.parse(await readFile(at(id, "item.json"), "utf8"));
-  await writeFile(at(id, "item.json"), JSON.stringify({ ...s, name: name.trim().slice(0, 80) || s.name }));
+  await replaceFile(at(id, "item.json"), JSON.stringify({ ...s, name: name.trim().slice(0, 80) || s.name }));
 }

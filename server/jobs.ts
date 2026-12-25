@@ -5,6 +5,7 @@ import { type Asset, type Clip, sourceTime, uid } from "../shared/model.ts";
 import { type Op, EditError, rampSlices } from "../shared/ops.ts";
 import { exec, finishDerived, importFile, mediaPath } from "./media.ts";
 import { type Author, commit, getProject } from "./store.ts";
+import { swap } from "./safe.ts";
 import { shotChanges } from "./reference.ts";
 import { renderFrame } from "./render.ts";
 
@@ -33,7 +34,7 @@ async function make(pid: string, a: Asset, effect: string): Promise<Asset> {
   const have = (await getProject(pid)).assets.find((x) => x.madeBy === `${effect}:${a.id}` && x.status !== "error");
   if (have) return have;
   const src = mediaPath(pid, a.file), id = uid("m"), video = a.kind === "video";
-  const file = id + (video ? ".mp4" : ".m4a"), out = mediaPath(pid, file);
+  const file = id + (video ? ".mp4" : ".m4a"), part = "part-" + file, out = mediaPath(pid, part);
   const v = ["-c:v", "libx264", "-preset", "fast", "-crf", "16", "-pix_fmt", "yuv420p"], au = ["-c:a", "aac", "-b:a", "256k", "-ar", "48000"];
   const base = ["-v", "error", "-y", "-i", src, "-map", "0:v:0?", "-map", "0:a:0?"];
   if (AUDIO[effect]) await exec("ffmpeg", ["-v", "error", "-y", "-i", src, ...(video ? ["-map", "0:v:0", "-c:v", "copy"] : []), "-map", "0:a:0", "-af", `aresample=48000,${AUDIO[effect][1].replace("1/0.86", "1.162791").replace("1/1.18", "0.847458")}`, ...au, "-t", String(a.duration), out]);
@@ -44,12 +45,13 @@ async function make(pid: string, a: Asset, effect: string): Promise<Asset> {
     const trf = id + ".trf", cwd = mediaPath(pid);
     try {
       await exec("ffmpeg", ["-v", "error", "-y", "-i", a.file, "-vf", `vidstabdetect=shakiness=6:accuracy=15:result=${trf}`, "-f", "null", "-"], { cwd });
-      await exec("ffmpeg", ["-v", "error", "-y", "-i", a.file, "-map", "0:v:0", "-map", "0:a:0?", "-vf", `vidstabtransform=input=${trf}:smoothing=20:optzoom=1:interpol=bicubic,unsharp=5:5:0.4`, ...v, "-c:a", "copy", file], { cwd });
+      await exec("ffmpeg", ["-v", "error", "-y", "-i", a.file, "-map", "0:v:0", "-map", "0:a:0?", "-vf", `vidstabtransform=input=${trf}:smoothing=20:optzoom=1:interpol=bicubic,unsharp=5:5:0.4`, ...v, "-c:a", "copy", part], { cwd });
     } finally { await rm(mediaPath(pid, trf), { force: true }); }
   } else if (effect === "smooth") {
     if (a.duration > 60) throw new EditError("Smooth slow motion works on files up to 1 minute.");
     await exec("ffmpeg", [...base, "-vf", `setpts=2*PTS,minterpolate=fps=${Math.min(60, Math.round(a.fps ?? 30))}:mi_mode=mci:mc_mode=aobmc:vsbmc=1`, ...v, ...(a.hasAudio ? ["-af", "atempo=0.5", ...au] : []), out]);
   } else throw new EditError(`Unknown process "${effect}". Available: ${Object.keys(PROCESSES).join(", ")}`);
+  await swap(out, mediaPath(pid, file));
   return finishDerived(pid, a, id, file, `${effect}:${a.id}`, `${a.name.replace(/\.[^.]+$/, "")} (${PROCESSES[effect].label})`, !!AUDIO[effect]);
 }
 
