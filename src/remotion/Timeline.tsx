@@ -4,6 +4,7 @@ import { AbsoluteFill, Img, Sequence, interpolate, random, useCurrentFrame, useV
 import { type ReactNode } from "react";
 import { maskImage } from "../../shared/looks.ts";
 import { type Asset, type Clip, type Project, clipEnd, copyFor, edges, fadeAt, inner, projectDuration, trackSilent, transitionInto, valueAt } from "../../shared/model.ts";
+import { panBox } from "../../shared/framing.ts";
 import { personLayers } from "../../shared/person.ts";
 import "./fonts.ts";
 import { Effects } from "./Effects.tsx";
@@ -58,7 +59,8 @@ const ClipView = memo(({ clip: c, asset, src, muted, tail, enter, project, leave
   const eased = c.transition === "dissolve" ? k : 1 - (1 - k) ** 3;
   const cr = c.crop, crop = cr && (cr.l || cr.t || cr.r || cr.b) ? `inset(${cr.t * 100}% ${cr.r * 100}% ${cr.b * 100}% ${cr.l * 100}%)` : undefined;
   const mask = c.mask ? { maskImage: maskImage(c.mask, width, height), maskMode: "luminance", maskSize: "100% 100%" } as CSSProperties : {};
-  const fill: CSSProperties = { width: "100%", height: "100%" };
+  const pc = (n: number) => `${+(n * 100).toFixed(4)}%`, box = panBox(c, asset, width, height, f);
+  const fill: CSSProperties = box ? { position: "absolute", width: pc(box.w), height: pc(box.h), left: pc(box.x), top: pc(box.y), maxWidth: "none" } : { width: "100%", height: "100%" };
   const silent = muted || !asset?.hasAudio || (c.volume === 0 && !c.keyframes?.volume);
   return (
     <AbsoluteFill style={{ ...(enter ? enterStyle(c.transition, eased, f) : {}), ...(tail && f >= c.duration ? leaveStyle(leave, (f - c.duration) / tail) : {}), ...(exit && f > c.duration - exit ? enterStyle(c.out, (c.duration - f) / exit, f) : {}) }}>

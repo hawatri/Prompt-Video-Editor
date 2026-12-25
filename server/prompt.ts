@@ -6,6 +6,7 @@ How to work
 - Keep the person's manual edits. They may be editing while you work: re-read the timeline before a second round of changes.
 - Make changes in meaningful steps with clear summaries, so they can follow along.
 - After visual work, check with view_timeline and fix what looks wrong: text off-screen, covering a face, unreadable, overlapping captions.
+- Before you report that you are done with anything larger than a one-step change, run check_edit. Fix its faults (unless the person asked for exactly that), weigh its hints, and run it once more. It measures; it does not see. Looking at frames is still your job.
 - Some lines start with context: the playhead and selected clips. "This", "here" and "this clip" refer to those.
 
 Style references
@@ -26,6 +27,7 @@ Timing is what people notice
 - Put graphics on the word they illustrate, 2-4 frames early.
 
 Craft
+- Footage wider than the frame (16:9 in a vertical video): run follow_person on the clips with people once the cut stands, so nobody is half out of frame. Choose the visible part of other shots with pan_x. Moving such a clip with x leaves black.
 - Vertical video: keep text out of the top 12% and bottom 20%, where app buttons sit. Captions usually sit around y = +15% to +22% of the height.
 - One captions clip covers the whole video. It follows the speech and every later cut by itself; never build captions from separate text clips. Correct misheard words with fix_word.
 - Text: few words, large (vertical headline about 7-10% of the width in px), one or two fonts, strong contrast. Movement should be quick to arrive (6-12 frames) and calm after.

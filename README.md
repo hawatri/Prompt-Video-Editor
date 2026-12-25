@@ -155,6 +155,8 @@ Each agent has a named cursor that goes where it is really working. When a title
 
 Select any clip to change it in the **Inspector** on the right, or just ask for the next change: *"make the title bigger and start it later"*.
 
+**Check the edit** (File menu, Shift+K) looks for what viewers would notice: black frames, words cut in half, text that is gone before it can be read or lies on the captions, music that drowns the voice, long pauses. Click one to go there; many have a one-click fix. The agents run the same check before they say they are done. It measures, it has no taste: still watch your video once.
+
 ### 5. Export
 Open **Deliver** at the bottom, choose a format and press export. The file is saved in the project's `exports` folder.
 
@@ -228,6 +230,9 @@ A mixer with a fader and meter for every track, voice clean-up, music that ducks
 **Design with AI** makes one to four different options from the video itself. **Start from this frame yourself** opens the current frame with layers, text, cut-out and outline tools. Each thumbnail stays editable and saves as JPG (under 2 MB) or PNG.
 
 ![The Thumbnails page beside the preview](docs/images/thumbnails.jpg)
+
+### Keep the person in frame
+Wide footage in a vertical video loses two thirds of its width. Select the clips and choose **Clip > Keep the person in frame**: the editor finds the people and sets which part of the picture shows. It holds still while they do, follows calmly when they walk, and jumps with the shots. Agents do this by themselves. To frame by hand, use **Pan X** or **Pan Y** in the Inspector; both can have keyframes. It uses the same model as the next feature, and folders for Premiere or Resolve get the framing of the first frame only.
 
 ### Words behind the person
 Any title, caption, graphic or picture can sit behind the people in a clip.
@@ -345,7 +350,10 @@ npm run dev         # serve the source and reload on every change
 npm test            # unit tests
 npm run typecheck
 npm run smoke       # start, import, draw a frame and export, without AI
+npm run bench       # score real edits by your AI; uses your plan, so it asks for --yes
 ```
+
+The benchmark gives your AI a set of jobs in throwaway projects, runs the edit check on every result, saves a strip of frames to look at, and compares the numbers with the last time. Put your own footage in `bench/cases/<name>/` with a `brief.txt` that says what you want; the folder stays on your computer.
 
 Every change on GitHub runs the setup, the tests and a real export on Windows, macOS and Linux.
 

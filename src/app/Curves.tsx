@@ -4,9 +4,9 @@ import { type PointerEvent as RPointerEvent, useEffect, useRef, useState } from 
 import { ANIMATABLE, type Animatable, type Ease, type Keyframe, valueAt } from "../../shared/model.ts";
 import { edit, get, getFrame, preview, seek, set, shown, useFrame, useStore } from "./store.ts";
 
-const NAMES: Partial<Record<Animatable, string>> = { x: "Position X", y: "Position Y", scale: "Size" };
+const NAMES: Partial<Record<Animatable, string>> = { x: "Position X", y: "Position Y", scale: "Size", panX: "Pan X", panY: "Pan Y" };
 const label = (k: Animatable) => NAMES[k] ?? k[0].toUpperCase() + k.slice(1);
-const PERCENT = ["scale", "opacity", "volume", "brightness", "contrast", "saturation", "vignette", "grain", "sharpen", "temperature", "tint"];
+const PERCENT = ["scale", "opacity", "volume", "brightness", "contrast", "saturation", "vignette", "grain", "sharpen", "temperature", "tint", "panX", "panY"];
 const LIMITS: Partial<Record<Animatable, [number, number]>> = { opacity: [0, 1], volume: [0, 2], scale: [0, 20], brightness: [0, 3], contrast: [0, 3], saturation: [0, 3], blur: [0, 200], temperature: [-1, 1], tint: [-1, 1], hue: [-360, 360], vignette: [0, 1], grain: [0, 1], sharpen: [0, 1] };
 const EASES: Record<Ease, string> = { inOut: "Smooth", linear: "Straight", in: "Start slow", out: "End slow", hold: "Jump" };
 const H = 132, PAD = 12;

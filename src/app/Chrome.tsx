@@ -38,7 +38,7 @@ export function TopBar() {
   );
 }
 
-const SettingsDialog = lazy(() => import("./Settings.tsx")), TemplatesDialog = lazy(() => import("./Templates.tsx"));
+const SettingsDialog = lazy(() => import("./Settings.tsx")), TemplatesDialog = lazy(() => import("./Templates.tsx")), CheckDialog = lazy(() => import("./Check.tsx"));
 
 /** Every panel can shrink to a thin strip or move to a window of its own. */
 export function PaneButtons({ pane }: { pane: Pane }) {
@@ -72,7 +72,7 @@ export function ContextMenu() {
     return () => removeEventListener("pointerdown", f);
   }, [m]);
   if (!m) return null;
-  const ids = m.track ? ["trackUp", "trackDown", "trackName", "trackDelete", "|", "addV", "addA"] : m.clip ? ["openNest", "cut", "copy", "duplicate", "split", "rippleDelete", "|", "group", "ungroup", "nest", "unnest", "link", "unlink", "resync", "replace", "enable", "behind", "rename", "saveItem", "|", "copyGrade", "pasteGrade", "copyAttr", "pasteAttr", "selectKeys", "copyKeys", "pasteKeys", "|", "freeze", "reverse", "stabilize", "smooth", "scenes", "|", "detach", "pitch", "duck", "mute", "snd_voice"]
+  const ids = m.track ? ["trackUp", "trackDown", "trackName", "trackDelete", "|", "addV", "addA"] : m.clip ? ["openNest", "cut", "copy", "duplicate", "split", "rippleDelete", "|", "group", "ungroup", "nest", "unnest", "link", "unlink", "resync", "replace", "enable", "behind", "rename", "saveItem", "|", "copyGrade", "pasteGrade", "copyAttr", "pasteAttr", "selectKeys", "copyKeys", "pasteKeys", "|", "freeze", "reverse", "stabilize", "smooth", "scenes", "keepIn", "|", "detach", "pitch", "duck", "mute", "snd_voice"]
     : ["paste", "text", "captions", "adjust", "|", "marker", "in", "out", "clearRange", "cutRange", "|", "gaps", "addV", "addA", "fit"];
   const list: Command[] = [];
   let sep = false;
@@ -107,7 +107,7 @@ export function Dialogs() {
         if (e.key === "Enter" && found[at]) { close(); run(found[at].id); }
       }} />
       <div className="results">{found.map((c, i) => <button key={c.id} ref={(el) => { if (i === at) el?.scrollIntoView({ block: "nearest" }); }} className={i === at ? "on" : ""} disabled={c.when ? !c.when() : false} onClick={() => { close(); run(c.id); }}><small>{c.menu}</small><span>{c.label}</span>{c.key ? <kbd>{c.key}</kbd> : null}</button>)}{found.length ? null : <p className="dim">No command matches.</p>}</div>
-    </div> : dialog === "storage" ? <Storage /> : dialog === "templates" ? <Suspense fallback={null}><TemplatesDialog /></Suspense> : dialog === "settings" ? <Suspense fallback={null}><SettingsDialog /></Suspense> : <div className="dialog wide" role="dialog" aria-label="Keyboard shortcuts"><h2>Keyboard shortcuts</h2><div className="keys">
+    </div> : dialog === "check" ? <Suspense fallback={null}><CheckDialog /></Suspense> : dialog === "storage" ? <Storage /> : dialog === "templates" ? <Suspense fallback={null}><TemplatesDialog /></Suspense> : dialog === "settings" ? <Suspense fallback={null}><SettingsDialog /></Suspense> : <div className="dialog wide" role="dialog" aria-label="Keyboard shortcuts"><h2>Keyboard shortcuts</h2><div className="keys">
       {[...COMMANDS.filter((c) => c.key).map((c) => [c.key!, c.label]), ["← →", "One frame (Shift: ten)"], ["↑ ↓", "Previous or next cut"], ["Alt+← →", "Slip content 1 ms (Shift: 10)"], ["Alt+drag edge", "Move the cut only"], ["Alt+drag clip", "Slip content"], ["Shift+drag edge", "Trim the other ripple way"], ["Drag empty space", "Box select"], ["Ctrl+wheel", "Zoom timeline"]].map(([k, l]) => <div key={k + l}><kbd>{k}</kbd>{l}</div>)}
     </div></div>}
   </div>;

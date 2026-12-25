@@ -8,6 +8,7 @@ import type { Op } from "../../shared/ops.ts";
 import { BLENDS } from "../../shared/model.ts";
 import { COMMANDS, run } from "./commands.ts";
 import { behindState, personNeeds } from "../../shared/person.ts";
+import { coverSize } from "../../shared/framing.ts";
 import { setBehind, slip } from "./actions.ts";
 import { LookFilter } from "../remotion/Look.tsx";
 import { api, attempt, edit, getFrame, preview, seek, set, shown, timecode, useFrame, useStore } from "./store.ts";
@@ -140,6 +141,7 @@ export function Inspector() {
   const touching = p.clips.some((x) => x.trackId === c.trackId && clipEnd(x) === c.start);
   const tabs = [words && ["text", "Text"], visual && ["video", p.still ? "Look" : "Video"], visual && ["colour", "Colour"], sound && ["audio", "Audio"], !p.still && ["time", "Time"]].filter(Boolean) as [string, string][];
   const now = tabs.some(([t]) => t === tab) ? tab : tabs[0][0], cr = c.crop ?? { l: 0, t: 0, r: 0, b: 0 }, m = c.mask;
+  const hidden = (c.kind === "video" || c.kind === "image") && c.fit !== "contain" ? coverSize(a, p.width, p.height) : null; // how far the picture reaches past the frame
   const live = (patch: Partial<Clip>) => preview([{ type: "update", id: c.id, patch }]);
   const pct = (label: string, v: number, min: number, max: number, neutral: number, f: (v: number) => Partial<Clip>) => <Slider label={label} value={Math.round(v * 100)} min={min} max={max} neutral={neutral} onLive={(x) => live(f(x / 100))} onSet={(x) => up(f(x / 100), label)} />;
   return (
@@ -171,6 +173,9 @@ export function Inspector() {
             <Animated clip={c} prop="opacity" label="Opacity" unit="%" step={1} digits={0} factor={100} />
             <div className="row2"><button aria-pressed={!!c.flipX} onClick={() => up({ flipX: !c.flipX }, "Flip")}>Flip H</button><button aria-pressed={!!c.flipY} onClick={() => up({ flipY: !c.flipY }, "Flip")}>Flip V</button><button onClick={() => run("resetFrame")}>Reset</button></div>
             {c.kind === "video" || c.kind === "image" ? <Pick label="Fit" value={c.fit} options={["cover", "contain"]} onSet={(fit) => up({ fit: fit as Clip["fit"] }, "Fit")} /> : null}
+            {hidden && hidden.w > 1.02 ? <Animated clip={c} prop="panX" label="Pan X" unit="%" step={1} digits={0} factor={100} /> : null}
+            {hidden && hidden.h > 1.02 ? <Animated clip={c} prop="panY" label="Pan Y" unit="%" step={1} digits={0} factor={100} /> : null}
+            {hidden && (hidden.w > 1.02 || hidden.h > 1.02) ? <button onClick={() => run("keepIn")}>Keep the person in frame</button> : null}
             <Pick label="Blend" value={c.blend ?? "normal"} options={BLENDS} onSet={(blend) => up({ blend }, "Blend mode")} />
           </section>
           <section><h3>Crop</h3>{([["l", "Left"], ["r", "Right"], ["t", "Top"], ["b", "Bottom"]] as const).map(([k, l]) => <div key={k}>{pct(l, cr[k], 0, 95, 0, (v) => ({ crop: { ...cr, [k]: Math.max(0, v) } }))}</div>)}</section>

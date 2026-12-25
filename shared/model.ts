@@ -50,7 +50,7 @@ export type Track = {
 export type ClipKind = "video" | "audio" | "image" | "text" | "captions" | "motion" | "adjust" | "nest";
 export type Ease = "linear" | "in" | "out" | "inOut" | "hold";
 export type Keyframe = { f: number; v: number; ease?: Ease }; // f is relative to clip start
-export const ANIMATABLE = ["x", "y", "scale", "rotation", "opacity", "volume", "brightness", "contrast", "saturation", "blur", "temperature", "tint", "hue", "vignette", "grain", "sharpen"] as const;
+export const ANIMATABLE = ["x", "y", "scale", "rotation", "opacity", "volume", "brightness", "contrast", "saturation", "blur", "temperature", "tint", "hue", "vignette", "grain", "sharpen", "panX", "panY"] as const;
 export type Animatable = (typeof ANIMATABLE)[number];
 
 /** Value of an effect on clips that never touched it. */
@@ -88,6 +88,8 @@ export type Clip = {
   rotation: number;
   opacity: number;
   fit: "cover" | "contain";
+  panX?: number; // which part of a covering picture is in frame, -1 left .. 1 right, 0 = middle; see framing.ts
+  panY?: number; // -1 top .. 1 bottom
   transition?: string; // how this clip arrives over the one it touches on its left
   transitionFrames?: number;
   alone?: boolean; // the transition also plays when nothing touches this clip on its left
@@ -195,7 +197,7 @@ const applyEase = (t: number, e: Ease = "inOut") =>
 /** Value of a property at a clip-relative frame. */
 export function valueAt(c: Clip, prop: Animatable, f: number): number {
   const ks = c.keyframes?.[prop];
-  if (!ks?.length) return c[prop] ?? NEUTRAL[prop as keyof typeof NEUTRAL];
+  if (!ks?.length) return c[prop] ?? NEUTRAL[prop as keyof typeof NEUTRAL] ?? 0;
   if (f <= ks[0].f) return ks[0].v;
   for (let i = 1; i < ks.length; i++) {
     if (f < ks[i].f) {

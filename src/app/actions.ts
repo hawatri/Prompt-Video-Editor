@@ -78,6 +78,13 @@ export async function setBehind(ids: string[], behind: boolean) {
   await edit([{ type: "updateMany", ids, patch: { behind } }], behind ? "Behind the person" : "In front of the person");
   if (behind && project().clips.filter((c) => ids.includes(c.id)).every((c) => behindState(project(), c) === "none")) notify("There is no video or picture under this clip yet");
 }
+/** Turn the framing of wide (or tall) footage so that the people in it stay in view. */
+export async function keepInFrame(clips: string[]) {
+  if (!(await personModel())) return;
+  const r = await working("Looking for the person…", api<{ framed: number; fits: number; nobody: string[] }>(`/projects/${project().id}/reframe`, { clips }));
+  if (!r) return;
+  notify([r.framed ? `${r.framed} clip${r.framed > 1 ? "s follow" : " follows"} the person` : "", r.fits ? `${r.fits} already show${r.fits > 1 ? "" : "s"} the whole picture` : "", r.nobody.length ? `Nobody found in ${r.nobody.join(", ")}` : ""].filter(Boolean).join(". "), !r.framed && r.nobody.length > 0);
+}
 /** The cut-out model is fetched once, and only after a clear yes. */
 async function personModel() {
   if (!get().config) await loadConfig();

@@ -58,6 +58,8 @@ const toolLabel = (name: string, input: any): string => {
     case "get_audio": return "Measuring pauses and beats";
     case "view_source": return input.times ? `Watching footage (${input.times.length} frames)` : "Watching footage";
     case "view_timeline": return input.times ? `Checking ${input.times.length} finished frames` : "Checking finished frames";
+    case "check_edit": return "Checking the edit for mistakes";
+    case "follow_person": return "Keeping the person in frame";
     case "build_cut": return input.segments ? `Cutting ${input.segments.length} segments` : "Planning the cut";
     case "remove_pauses": return "Removing pauses";
     case "edit_timeline": return input.summary ?? "Editing";

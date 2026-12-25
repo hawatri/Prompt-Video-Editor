@@ -21,6 +21,9 @@ import { ELEMENTS } from "../shared/elements.ts";
 import { PROCESSES, freeze, process as processMedia, splitScenes } from "./jobs.ts";
 import { insertSaved, listSaved } from "./library.ts";
 import { addSound, searchSounds } from "./sfx.ts";
+import { reframe } from "./reframe.ts";
+import { reviewProject } from "./review.ts";
+import { reviewText } from "../shared/review.ts";
 import { snapCut } from "./analysis.ts";
 import { hurry, levels, sourceFrame, transcribe } from "./media.ts";
 import { compileMotion } from "./motion.ts";
@@ -54,6 +57,7 @@ export function describe(p: Project): string {
       if (isMedia(c)) bits.push(`source ${n(c.srcIn)}-${n(sourceTime(c, clipEnd(c), p.fps))}`);
       if (c.speed !== 1) bits.push(`speed ${c.speed}`);
       if (isMedia(c) && c.volume !== 1) bits.push(`volume ${c.volume}`);
+      for (const [k, l] of [["panX", "pan_x"], ["panY", "pan_y"]] as const) if (c[k]) bits.push(`${l} ${n(c[k]!)}`);
       for (const k of ["x", "y", "rotation"] as const) if (c[k]) bits.push(`${k} ${c[k]}`);
       if (c.scale !== 1) bits.push(`scale ${c.scale}`);
       if (c.opacity !== 1) bits.push(`opacity ${c.opacity}`);
@@ -101,6 +105,7 @@ const look = {
   scale: z.number().optional(), rotation: z.number().optional().describe("degrees"), opacity: z.number().min(0).max(1).optional(),
   volume: z.number().min(0).max(2).optional().describe("1 = original, 0.1 = quiet music bed"),
   fade_in: sec.optional(), fade_out: sec.optional(), fit: z.enum(["cover", "contain"]).optional(),
+  pan_x: z.number().min(-1).max(1).optional().describe("footage wider than the frame: which part shows, -1 left edge, 0 middle, 1 right edge. Never leaves black, unlike x"), pan_y: z.number().min(-1).max(1).optional().describe("the same for footage taller than the frame, -1 top, 1 bottom"),
   transition: z.enum(TRANSITIONS).optional().describe("how this clip arrives over the clip touching its left edge"), transition_duration: sec.optional(),
   transition_out: z.enum(TRANSITIONS).optional().describe("how it leaves when nothing touches its right edge"), transition_out_duration: sec.optional(),
   text: z.string().optional(), color: z.string().optional(), accent: z.string().optional().describe("highlight or box colour"),
@@ -114,7 +119,7 @@ const toPatch = (l: Look, fps: number): Partial<Clip> => {
   const patch: Partial<Clip> = {
     name: l.name, x: l.x, y: l.y, scale: l.scale, rotation: l.rotation, opacity: l.opacity, volume: l.volume, fadeIn: f(l.fade_in), fadeOut: f(l.fade_out),
     out: l.transition_out, outFrames: f(l.transition_out_duration) ?? (l.transition_out && l.transition_out !== "none" ? Math.round(fps * 0.4) : undefined),
-    fit: l.fit, transition: l.transition, transitionFrames: f(l.transition_duration) ?? (l.transition && l.transition !== "none" ? Math.round(fps * 0.4) : undefined),
+    fit: l.fit, panX: l.pan_x, panY: l.pan_y, transition: l.transition, transitionFrames: f(l.transition_duration) ?? (l.transition && l.transition !== "none" ? Math.round(fps * 0.4) : undefined),
     text: l.text, color: l.color, accent: l.accent, font: l.font, fontSize: l.font_size, textStyle: l.text_style, animation: l.animation,
     behind: l.behind_person, outline: l.outline, outlineColor: l.outline_color, blend: l.blend, flipX: l.flip_x, flipY: l.flip_y, disabled: l.disabled, crop: l.crop, mask: (l.mask === null ? undefined : l.mask) as Clip["mask"], chroma: (l.chroma === null ? undefined : l.chroma) as Clip["chroma"],
     temperature: l.temperature, tint: l.tint, hue: l.hue, vignette: l.vignette, grain: l.grain, sharpen: l.sharpen, lift: l.lift as Clip["lift"], gamma: l.gamma as Clip["gamma"], gain: l.gain as Clip["gain"],
@@ -427,6 +432,19 @@ export async function createTools(run: Run) {
         content.push({ type: "text", text: `${t}s` }, { type: "image", data: b.toString("base64"), mimeType: "image/jpeg" });
       }
       return { content };
+    }));
+
+  server.registerTool("check_edit", { description: "Measure the whole edit for mistakes: black frames, clipped words, stray frames, text that is gone before it can be read or runs out of the frame, text on captions, loud music under speech, missing sound, long pauses, repeats. Quick and free. Run it before you say you are done, fix the faults, and run it once more.", ...ro },
+    guard(async () => { const p = await getProject(pid); return text(reviewText(p, await reviewProject(p))); }));
+
+  server.registerTool("follow_person", { description: "Keep the people in view in clips whose footage is wider or taller than the video, for example 16:9 talking heads in a vertical video. Finds them in the footage and sets the framing (pan_x or pan_y), moving calmly when they move and jumping with shot changes. Do it after the cut is made; later trims keep it right. About 1s per 5s of footage.",
+    inputSchema: { clips: z.array(z.string()).min(1).describe("video or image clip ids") } },
+    guard(async ({ clips }) => {
+      mayEdit();
+      point(clips.slice(0, 12).map((id) => ({ target: { kind: "clip" as const, id }, label: "Keeping them in frame" })));
+      const r = await reframe(pid, clips, "agent", run.id);
+      if (r.framed) run.edits++;
+      return text([r.framed && `Framed ${r.framed} clips.`, r.fits && `${r.fits} fit the frame already.`, r.nobody.length && `Nobody was found in: ${r.nobody.join(", ")}. Set pan_x yourself if something matters there.`].filter(Boolean).join(" ") || "Nothing to do.");
     }));
 
   server.registerTool("build_cut", { description: "Lay a sequence of source segments back to back: the fastest way to make a rough cut. Each in/out is moved up to 0.2s to the real edge of the sound, so words are not clipped, unless snap is false (use false for beat-timed or silent footage).",

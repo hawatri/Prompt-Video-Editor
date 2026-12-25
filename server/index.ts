@@ -13,6 +13,8 @@ import { engines, modelsForKey } from "./engines.ts";
 import { STILLS, type StillFormat, createStill, cutOut, cutoutReady, grabFrame, imageMakers, makeImage, placePicture, shapeOf, stillsOf } from "./pictures.ts";
 import { exportPrefs, publicSettings, saveSettings, settings } from "./settings.ts";
 import { cutPeople, getPersonModel, peopleState, personReady, retryPeople } from "./people.ts";
+import { reframe } from "./reframe.ts";
+import { reviewProject } from "./review.ts";
 import { addStock, searchStock } from "./stock.ts";
 import { templates, templatesFolder } from "./templates.ts";
 import { family, listRuns, onFinished, runForToken, startRun, stopAll, stopRun } from "./agents.ts";
@@ -112,6 +114,8 @@ app.post("/api/projects/:id/reveal", h(async (req) => {
 app.post("/api/projects/:id/pitch", h(async (req) => ({ ids: await keepPitch(req.params.id, String(req.body.clip), "you") })));
 app.post("/api/projects/:id/process", h((req) => processMedia(req.params.id, req.body.clips ?? [], String(req.body.effect), "you")));
 app.post("/api/projects/:id/freeze", h((req) => freeze(req.params.id, String(req.body.clip), Number(req.body.frame), 1.5, "you")));
+app.post("/api/projects/:id/reframe", h((req) => reframe(req.params.id, (req.body.clips ?? []).map(String), "you")));
+app.get("/api/projects/:id/review", h(async (req) => reviewProject(await getProject(req.params.id))));
 app.post("/api/projects/:id/scenes", h(async (req) => ({ cuts: await splitScenes(req.params.id, String(req.body.clip), "you") })));
 app.get("/api/projects/:id/frame/:frame", (req, res, next) => {
   const jpg = req.query.format === "jpg", small = Math.min(1280, Number(req.query.w) || 0);

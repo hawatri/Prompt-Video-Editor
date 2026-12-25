@@ -238,11 +238,11 @@ function checkClip(p: Project, c: Clip) {
   c.volume = Math.min(2, Math.max(0, c.volume));
   c.opacity = Math.min(1, Math.max(0, c.opacity));
   c.srcIn = Math.max(0, c.srcIn);
-  for (const [k, max] of [["brightness", 3], ["contrast", 3], ["saturation", 3], ["blur", 200], ["lookStrength", 1], ["temperature", 1], ["tint", 1], ["hue", 360], ["vignette", 1], ["grain", 1], ["sharpen", 1], ["outline", 60]] as const) {
+  for (const [k, max] of [["brightness", 3], ["contrast", 3], ["saturation", 3], ["blur", 200], ["lookStrength", 1], ["temperature", 1], ["tint", 1], ["hue", 360], ["vignette", 1], ["grain", 1], ["sharpen", 1], ["outline", 60], ["panX", 1], ["panY", 1]] as const) {
     const v = c[k];
     if (v === undefined) continue;
     if (!Number.isFinite(v)) fail(`${k} must be a number`);
-    c[k] = Math.min(max, Math.max(k === "temperature" || k === "tint" || k === "hue" ? -max : 0, v));
+    c[k] = Math.min(max, Math.max(k === "temperature" || k === "tint" || k === "hue" || k === "panX" || k === "panY" ? -max : 0, v));
   }
   for (const k of ["lift", "gamma", "gain"] as const) if (c[k]) {
     if (c[k]!.length !== 3 || c[k]!.some((v) => !Number.isFinite(v))) fail(`${k} needs three numbers`);

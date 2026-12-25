@@ -1,4 +1,5 @@
 import { flat } from "./nest.ts";
+import { panBox } from "./framing.ts";
 import { captionLines } from "./captions.ts";
 import { type Asset, type Clip, type Project, type Word, clipEnd, isMedia, projectDuration, valueAt } from "./model.ts";
 
@@ -69,8 +70,8 @@ export function toXml(p: Project, source: (c: Clip) => Source | null): string {
     const len = a?.duration ? Math.max(1, Math.floor(a.duration * p.fps)) : s.baked ? c.duration : total, inn = s.baked ? 0 : inOf(c);
     const out: string[] = [];
     if (kind === "video" && !s.baked) {
-      const w = a?.width ?? p.width, h = a?.height ?? p.height, cover = c.fit === "contain" ? Math.min(p.width / w, p.height / h) : Math.max(p.width / w, p.height / h);
-      out.push(fx("Basic Motion", "basic", "motion", "motion", param("scale", keys(c, "scale", cover * 100)) + param("rotation", keys(c, "rotation", 1)) + param("center", `<value><horiz>${(c.x / w).toFixed(5)}</horiz><vert>${(c.y / h).toFixed(5)}</vert></value>`)));
+      const w = a?.width ?? p.width, h = a?.height ?? p.height, cover = c.fit === "contain" ? Math.min(p.width / w, p.height / h) : Math.max(p.width / w, p.height / h), box = panBox(c, a, p.width, p.height, 0), off = box ? { x: (box.x + box.w / 2 - 0.5) * p.width * c.scale, y: (box.y + box.h / 2 - 0.5) * p.height * c.scale } : { x: 0, y: 0 };
+      out.push(fx("Basic Motion", "basic", "motion", "motion", param("scale", keys(c, "scale", cover * 100)) + param("rotation", keys(c, "rotation", 1)) + param("center", `<value><horiz>${((c.x + off.x) / w).toFixed(5)}</horiz><vert>${((c.y + off.y) / h).toFixed(5)}</vert></value>`)));
       if (c.opacity !== 1 || c.keyframes?.opacity) out.push(fx("Opacity", "opacity", "motion", "motion", param("opacity", keys(c, "opacity", 100))));
     }
     if (kind === "audio" && (c.volume !== 1 || c.keyframes?.volume)) out.push(fx("Audio Levels", "audiolevels", "audio", "audiolevels", param("level", keys(c, "volume", 1), "<valuemin>0</valuemin><valuemax>3.98107</valuemax>")));

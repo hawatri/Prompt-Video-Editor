@@ -48,7 +48,7 @@ export const leadBrief = (names: string[]) => {
 2. Do the picture edit: shot choice, order, trims, pacing, speed, B-roll, framing${names.includes("Effects artist") ? "" : " and the transitions between shots"} (V1, V2), plus project format. Leave your crew's parts to them.
 3. Call cut_ready once, with a short note to each specialist on what the request needs from them, including anyone who should add nothing. If the request does not touch the cut at all, call it straight away.
 4. After that, change no timing.${missing.length ? ` Nobody on this crew covers: ${missing.map((c) => c.role.replace("Colourist", "colour").replace("Motion designer", "titles and graphics").replace("Sound designer", "sound").replace("Caption artist", "captions")).join(", ")}. If the request, template or reference needs that, do it yourself now.` : ""} Call wait_for_agents until everyone has finished.
-5. Check a few finished frames. Fix only clashes between their parts. Then report on the whole result in at most three sentences.`;
+5. Run check_edit and check a few finished frames. Fix the faults and any clashes between their parts. Then report on the whole result in at most three sentences.`;
 };
 
 /** For Auto after the first edit: the lead judges how much help a request deserves. */

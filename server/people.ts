@@ -13,8 +13,8 @@ import { ROOT, emit, getProject, patchAsset } from "./store.ts";
 
 /** Robust Video Matting (GPL-3.0). It is downloaded when first wanted and is not part of the editor. */
 const MODEL = { url: "https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx", sha256: "88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828" };
-const FILE = process.env.EDITOR_PERSON_MODEL ?? path.join(ROOT, ".cache", "models", "rvm_mobilenetv3_fp32.onnx");
-export const personReady = () => existsSync(FILE);
+export const PERSON_MODEL = process.env.EDITOR_PERSON_MODEL ?? path.join(ROOT, ".cache", "models", "rvm_mobilenetv3_fp32.onnx");
+export const personReady = () => existsSync(PERSON_MODEL);
 let getting: Promise<void> | undefined;
 /** Only on the person's say-so, from the button that names the file and its size. */
 export const getPersonModel = () => (getting ??= (async () => {
@@ -23,9 +23,9 @@ export const getPersonModel = () => (getting ??= (async () => {
   if (!r?.ok) throw new EditError("The cut-out model could not be downloaded. Check the internet connection and try again.");
   const b = Buffer.from(await r.arrayBuffer());
   if (createHash("sha256").update(b).digest("hex") !== MODEL.sha256) throw new EditError("The downloaded model is not the expected file, so it was not used.");
-  await mkdir(path.dirname(FILE), { recursive: true });
-  await writeFile(FILE + ".tmp", b);
-  await rename(FILE + ".tmp", FILE);
+  await mkdir(path.dirname(PERSON_MODEL), { recursive: true });
+  await writeFile(PERSON_MODEL + ".tmp", b);
+  await rename(PERSON_MODEL + ".tmp", PERSON_MODEL);
 })().finally(() => { getting = undefined; }));
 
 export type PeopleState = Record<string, { name: string; progress: number; error?: string }>;
@@ -77,7 +77,7 @@ async function make(pid: string, s: Stretch) {
   let nobody = false;
   try {
     await new Promise<void>((ok, no) => {
-      const c = spawn(PYTHON, [path.join(import.meta.dirname, "matte.py"), FILE, mediaPath(pid, still ? a.file : a.proxy ?? a.file), tmp, ...(still ? [] : [String(from), String(to - from), String(rate)])], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+      const c = spawn(PYTHON, [path.join(import.meta.dirname, "matte.py"), PERSON_MODEL, mediaPath(pid, still ? a.file : a.proxy ?? a.file), tmp, ...(still ? [] : [String(from), String(to - from), String(rate)])], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
       calm(c.pid);
       let err = "", dropped = false, at = 0;
       c.stdout.on("data", (d) => {
