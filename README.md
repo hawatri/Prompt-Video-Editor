@@ -4,6 +4,10 @@
 
 A video editor that runs on your own computer, on Windows, macOS and Linux. You add clips and write one sentence. The agents cut, grade, title, caption and mix while you watch their cursors work, and every change they make is an ordinary clip or setting that you can drag, trim or undo.
 
+[![Preview of the demo: agents cut a video on the timeline, then the finished edit plays](docs/images/demo.webp)](https://github.com/hawatri/Prompt-Video-Editor/blob/main/docs/demo.mp4)
+
+**[▶ Watch the demo with sound](https://github.com/hawatri/Prompt-Video-Editor/blob/main/docs/demo.mp4)** (85 seconds). One prompt, *"Copy the style of the reference"*, and five agents build an edit with 20 picture layers and 4 sound tracks. It is a real run that took 3 min 45 s, sped up, with the speed shown on screen.
+
 ### Set it up with one paste
 Paste this into **Claude Code, Codex, OpenCode or any other coding agent**. It does the whole installation for you:
 
