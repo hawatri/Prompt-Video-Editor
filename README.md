@@ -118,6 +118,15 @@ The editor opens in your browser. Keep the small black window open while you wor
 
 To update later: `git pull`, then run the setup again. Your projects are not touched.
 
+### Without a terminal: the installer
+There is also a normal installer with Node.js and FFmpeg inside. It is new and not published as a download yet: GitHub builds and tests it (**Actions > Installer** on this repository; open a finished run and take the file for your computer, which needs a GitHub account). The first start fetches a small browser for drawing previews, so be online.
+
+- **Windows 10 and 11:** run the setup; no administrator needed. It is not signed, so SmartScreen may warn: *More info*, *Run anyway*. The icon next to the clock opens and quits the editor.
+- **macOS:** drag the app to Applications. It is not signed with an Apple certificate, so macOS blocks it the first time: *System Settings, Privacy & Security, Open Anyway*.
+- **Linux x64 (Ubuntu 22.04 or newer):** unpack, run `./add-to-menu.sh`, start it from the menu.
+
+Projects are in the folder `PromptVideoEditor` in your home folder; updating or removing the editor never deletes them. Transcripts and cut-outs are optional (about 1.5 GB): choose *Set up speech and cut-outs*. You still need Claude Code, Codex, OpenCode or an API key.
+
 ## Your first video
 
 ### 1. Create a project and pick your AI
@@ -234,12 +243,16 @@ A mixer with a fader and meter for every track, voice clean-up, music that ducks
 ### Shorts from a long video
 Open a project with a talk, podcast or interview and choose **File > Shorts from this video**, or just write *"make 5 shorts from this"*. An agent reads what is said and picks moments that stand on their own. Each becomes its own vertical project with clean cuts, no pauses, captions, a hook title and the person kept in frame. Watch them in the list, let an agent polish them if you like, and export them all at once. The long video is not changed, and the shorts take almost no extra space.
 
+![The list of shorts made from one long video, each with its hook, length and reason](docs/images/shorts.jpg)
+
 ### Try other openings
 **File > Try other openings** makes two to four copies of your video, each with different first seconds. Watch them side by side and keep the best one. It comes back into your project as a single step you can undo.
 
 ### Speech
 - **Clean up speech** (Audio menu, Shift+U) finds ums, stutters, sentences said twice and long pauses, and shows each with the words around it. Listen, tick what should go, and cut it all in one step. Cuts sit on the real edges of the sound.
 - **Who is speaking** (Audio menu) compares the voices in a recording on your own computer and marks who says what. Name the speakers, correct the transcript, give each person their own caption colour, and let a multicam clip cut to whoever is talking. It is a suggestion: similar voices can be mistaken for one, and it works better when you say how many people there are.
+
+![Clean up speech: a filler word, a sentence said twice and long pauses, ticked and ready to cut](docs/images/cleanup.jpg)
 
 ### Other languages
 - **Insert > Translate captions** lets your AI translate what is said. Show it below your captions or instead of them, correct any phrase by hand, and save subtitles (SRT) per language. Translations follow every later cut, and phrases whose words you correct are marked. Scripts beyond Latin and Devanagari load a font from Google Fonts the first time they are used.
@@ -370,6 +383,8 @@ npm run dev         # serve the source and reload on every change
 npm test            # unit tests
 npm run typecheck
 npm run smoke       # start, import, draw a frame and export, without AI
+npm run ui          # click through the whole interface in a real browser (--browser firefox or a path)
+npm run installer   # build the installer for this system
 npm run crash       # kill the editor at bad moments and check that nothing is lost
 npm run bench       # score real edits by your AI; uses your plan, so it asks for --yes
 ```

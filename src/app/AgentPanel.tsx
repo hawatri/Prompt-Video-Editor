@@ -33,7 +33,7 @@ const doing = (r: Run) => {
   return e?.kind === "tool" && e.status === "running" ? e.label : e ? "Thinking" : "Starting";
 };
 
-const Log = ({ run }: { run: Run }) => <>{run.events.map((e, i) => e.kind === "text" ? <p key={i} className="say">{e.text}</p> : (
+const Log = ({ run }: { run: Run }) => <>{run.events.map((e, i) => e.kind === "text" ? <p key={i} className="say">{e.text.split(/\*\*(.+?)\*\*/g).map((t, n) => (n % 2 ? <b key={n}>{t}</b> : t))}</p> : (
   <div key={i} className={`act ${e.status}`} title={e.detail}>{e.status === "running" ? <LoaderCircle className="spin" /> : e.status === "ok" ? <Check /> : <CircleAlert />}<span>{e.label}</span></div>
 ))}{run.error ? <p className="bad">{run.error}</p> : null}</>;
 
