@@ -6,7 +6,7 @@ import { EditError } from "../shared/ops.ts";
 import { allClips } from "../shared/model.ts";
 import { stretches } from "../shared/speakers.ts";
 import { calm, exec, mediaPath } from "./media.ts";
-import { PYTHON } from "./python.ts";
+import { PYTHON, SETUP } from "./python.ts";
 import { type Author, commit, getProject } from "./store.ts";
 
 type Heard = { who: (number | null)[]; speakers: number; sure: number };
@@ -17,11 +17,11 @@ const listen = (ask: object) => new Promise<Heard>((ok, no) => {
   c.stdout.on("data", (d) => (out += d));
   c.stderr.on("data", (d) => (err = (err + d).slice(-2000)));
   c.stdin.on("error", () => {});
-  c.on("error", () => no(new EditError("Finding who speaks needs Python. Run: npm run setup")));
+  c.on("error", () => no(new EditError(`Finding who speaks needs Python. ${SETUP}`)));
   c.on("close", (code) => {
     if (code === 0) try { return ok(JSON.parse(out)); } catch { /* told below */ }
     const lacks = /No module named '?(\w+)/.exec(err);
-    no(new EditError(lacks ? `Finding who speaks needs the Python package ${lacks[1]}. Run: npm run setup` : `The voices could not be compared: ${err.trim().split("\n").at(-1) || "unknown error"}`));
+    no(new EditError(lacks ? `Finding who speaks needs the Python package ${lacks[1]}. ${SETUP}` : `The voices could not be compared: ${err.trim().split("\n").at(-1) || "unknown error"}`));
   });
   c.stdin.end(JSON.stringify(ask));
 });

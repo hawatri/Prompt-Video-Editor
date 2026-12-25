@@ -1,0 +1,13 @@
+#!/bin/sh
+# PromptVideoEditor. No argument: start it, or show the copy that is running.
+#   --quit  --folder  --setup (speech recognition and cut-outs)  --setup-window (the same in a terminal window)
+here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+if [ "$1" = "--setup-window" ]; then
+  for t in x-terminal-emulator gnome-terminal konsole xfce4-terminal xterm; do
+    command -v "$t" >/dev/null 2>&1 || continue
+    if [ "$t" = gnome-terminal ]; then exec "$t" -- "$here/prompt-video-editor" --setup; else exec "$t" -e "$here/prompt-video-editor --setup"; fi
+  done
+  command -v notify-send >/dev/null 2>&1 && notify-send PromptVideoEditor "Open a terminal and run: $here/prompt-video-editor --setup"
+  exit 1
+fi
+exec "$here/runtime/node" "$here/app/installer/launch.mjs" "$@"

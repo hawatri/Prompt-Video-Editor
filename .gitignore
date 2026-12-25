@@ -24,3 +24,6 @@ __pycache__/
 
 # your own test videos and their scores
 bench/
+
+# made by installer/build.mjs
+dist/

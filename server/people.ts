@@ -8,12 +8,12 @@ import type { Project } from "../shared/model.ts";
 import { EditError } from "../shared/ops.ts";
 import { type Stretch, allNeeds, missingMasks } from "../shared/person.ts";
 import { calm, mediaPath } from "./media.ts";
-import { PYTHON } from "./python.ts";
-import { ROOT, emit, getProject, patchAsset } from "./store.ts";
+import { PYTHON, SETUP } from "./python.ts";
+import { CACHE, emit, getProject, patchAsset } from "./store.ts";
 
 /** Robust Video Matting (GPL-3.0). It is downloaded when first wanted and is not part of the editor. */
 const MODEL = { url: "https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx", sha256: "88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828" };
-export const PERSON_MODEL = process.env.EDITOR_PERSON_MODEL ?? path.join(ROOT, ".cache", "models", "rvm_mobilenetv3_fp32.onnx");
+export const PERSON_MODEL = process.env.EDITOR_PERSON_MODEL ?? path.join(CACHE, "models", "rvm_mobilenetv3_fp32.onnx");
 export const personReady = () => existsSync(PERSON_MODEL);
 let getting: Promise<void> | undefined;
 /** Only on the person's say-so, from the button that names the file and its size. */
@@ -90,8 +90,8 @@ async function make(pid: string, s: Stretch) {
         }
       });
       c.stderr.on("data", (d) => (err = (err + d).slice(-2000)));
-      c.on("error", () => no(new Error("Cut-outs need Python. Run: npm run setup")));
-      c.on("close", (code) => (dropped ? no(new Dropped()) : code === 0 ? ok() : no(new Error(/No module named '?(\w+)/.test(err) ? `Cut-outs need the Python package ${/No module named '?(\w+)/.exec(err)![1]}. Run: npm run setup` : `The person could not be cut out: ${err.trim().split("\n").at(-1) ?? "unknown error"}`))));
+      c.on("error", () => no(new Error(`Cut-outs need Python. ${SETUP}`)));
+      c.on("close", (code) => (dropped ? no(new Dropped()) : code === 0 ? ok() : no(new Error(/No module named '?(\w+)/.test(err) ? `Cut-outs need the Python package ${/No module named '?(\w+)/.exec(err)![1]}. ${SETUP}` : `The person could not be cut out: ${err.trim().split("\n").at(-1) ?? "unknown error"}`))));
     });
     if (!nobody) await rename(tmp, out);
     const seg = { from: still ? 0 : from, to: still ? 0 : to, file: nobody ? "" : file }, old = (await getProject(pid)).assets.find((x) => x.id === a.id)?.people ?? [];

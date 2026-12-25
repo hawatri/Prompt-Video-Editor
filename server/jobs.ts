@@ -44,8 +44,9 @@ async function make(pid: string, a: Asset, effect: string): Promise<Asset> {
   } else if (effect === "stabilize") {
     const trf = id + ".trf", cwd = mediaPath(pid);
     try {
-      await exec("ffmpeg", ["-v", "error", "-y", "-i", a.file, "-vf", `vidstabdetect=shakiness=6:accuracy=15:result=${trf}`, "-f", "null", "-"], { cwd });
-      await exec("ffmpeg", ["-v", "error", "-y", "-i", a.file, "-map", "0:v:0", "-map", "0:a:0?", "-vf", `vidstabtransform=input=${trf}:smoothing=20:optzoom=1:interpol=bicubic,unsharp=5:5:0.4`, ...v, "-c:a", "copy", part], { cwd });
+      // not every FFmpeg has the better stabiliser (the one for Macs does not); the simple one is always there
+      const best = await exec("ffmpeg", ["-v", "error", "-y", "-i", a.file, "-vf", `vidstabdetect=shakiness=6:accuracy=15:result=${trf}`, "-f", "null", "-"], { cwd }).then(() => true, (e: Error) => { if (/No such filter/i.test(e.message)) return false; throw e; });
+      await exec("ffmpeg", ["-v", "error", "-y", "-i", a.file, "-map", "0:v:0", "-map", "0:a:0?", "-vf", best ? `vidstabtransform=input=${trf}:smoothing=20:optzoom=1:interpol=bicubic,unsharp=5:5:0.4` : "deshake=rx=32:ry=32:edge=mirror,unsharp=5:5:0.4", ...v, "-c:a", "copy", part], { cwd });
     } finally { await rm(mediaPath(pid, trf), { force: true }); }
   } else if (effect === "smooth") {
     if (a.duration > 60) throw new EditError("Smooth slow motion works on files up to 1 minute.");

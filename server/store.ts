@@ -7,6 +7,8 @@ import { type Saved, delta, share, unfold } from "../shared/steps.ts";
 import { type Found, mirror, peek, readSafe, replaceFile } from "./safe.ts";
 
 export const ROOT = path.resolve(import.meta.dirname, "..");
+/** What the editor makes for itself and can make again. An installed copy keeps it outside its own folder, which may be read-only. */
+export const CACHE = process.env.EDITOR_CACHE ?? path.join(ROOT, ".cache");
 export const PROJECTS = process.env.EDITOR_PROJECTS ?? path.join(ROOT, "projects");
 // A project's folder is named after the project, with its id at the end: "Summer reel p_ab12cd".
 const folders = new Map<string, string>();

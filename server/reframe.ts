@@ -7,7 +7,7 @@ import { type Asset, clipEnd, sourceTime } from "../shared/model.ts";
 import { type Op, EditError } from "../shared/ops.ts";
 import { calm, exec, mediaPath } from "./media.ts";
 import { PERSON_MODEL, personReady } from "./people.ts";
-import { PYTHON } from "./python.ts";
+import { PYTHON, SETUP } from "./python.ts";
 import { type Author, commit, getProject } from "./store.ts";
 
 const LOOKS = 4; // a second
@@ -34,10 +34,10 @@ const look = (pid: string, a: Asset, from: number, to: number) => new Promise<Se
   let out = "", err = "";
   c.stdout.on("data", (d) => (out += d));
   c.stderr.on("data", (d) => (err = (err + d).slice(-2000)));
-  c.on("error", () => no(new EditError("Following a person needs Python. Run: npm run setup")));
+  c.on("error", () => no(new EditError(`Following a person needs Python. ${SETUP}`)));
   c.on("close", (code) => {
     const lacks = /No module named '?(\w+)/.exec(err);
-    if (code !== 0) return no(new EditError(lacks ? `Following a person needs the Python package ${lacks[1]}. Run: npm run setup` : `The footage could not be read: ${err.trim().split("\n").at(-1) ?? "unknown error"}`));
+    if (code !== 0) return no(new EditError(lacks ? `Following a person needs the Python package ${lacks[1]}. ${SETUP}` : `The footage could not be read: ${err.trim().split("\n").at(-1) ?? "unknown error"}`));
     ok(out.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)));
   });
 });

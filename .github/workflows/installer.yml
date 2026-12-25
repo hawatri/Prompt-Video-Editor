@@ -1,0 +1,96 @@
+# Builds what people download, then installs it on a clean machine and makes a video with the installed copy.
+# It only keeps the files as artifacts of the run. Nothing is published.
+name: Installer
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # the Windows image with Inno Setup on it; the oldest Ubuntu gives the widest range of systems
+        os: [windows-2022, macos-15, macos-15-intel, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build
+        run: node installer/build.mjs
+      # From here on only the finished package counts. The unpacked parts are removed so that nothing can be found in them by accident.
+      - name: Remove the parts
+        run: |
+          node -e "for (const d of ['stage','unpacked','downloads','disk','art']) require('fs').rmSync('dist/' + d, { recursive: true, force: true })"
+
+      - name: Install, use, update and remove (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-ChildItem dist/*.exe).FullName
+          $app = "$env:LOCALAPPDATA\Programs\PromptVideoEditor"
+          function Install { $p = Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=install.log' -Wait -PassThru; if ($p.ExitCode) { Get-Content install.log -Tail 40; throw "Setup ended with $($p.ExitCode)" } }
+          Install
+          # without the FFmpeg and Node.js of the build machine
+          $node = (Get-Command node).Source
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$app\bin"
+          & $node installer/check.mjs --keep-running "$app\PromptVideoEditor.exe"; if ($LASTEXITCODE) { throw 'The installed copy does not work' }
+          $settings = "$env:LOCALAPPDATA\PromptVideoEditor\settings.json"; if (-not (Test-Path $settings)) { '{"asked":true}' | Set-Content $settings }
+          $before = (Get-ChildItem "$HOME\PromptVideoEditor\projects").Name
+          Install   # an update over a running copy
+          & $node installer/check.mjs --keep-running "$app\PromptVideoEditor.exe"; if ($LASTEXITCODE) { throw 'The updated copy does not work' }
+          foreach ($p in $before) { if (-not (Test-Path "$HOME\PromptVideoEditor\projects\$p\project.json")) { throw "The update lost the project $p" } }
+          if (-not (Test-Path "$([Environment]::GetFolderPath('Programs'))\PromptVideoEditor.lnk")) { throw 'No shortcut in the Start menu' }
+          Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+          for ($i = 0; (Test-Path "$app\app") -and $i -lt 60; $i++) { Start-Sleep 1 }
+          if (Test-Path "$app\app") { throw 'Removing left the program behind' }
+          foreach ($p in $before) { if (-not (Test-Path "$HOME\PromptVideoEditor\projects\$p\project.json")) { throw "Removing the editor deleted the project $p" } }
+          if (-not (Test-Path $settings)) { throw 'Removing the editor deleted the settings' }
+          if (Get-Process PromptVideoEditor -ErrorAction SilentlyContinue) { throw 'It is still running' }
+          Write-Host '  ok  Installed, used, updated and removed; projects and settings are still there'
+
+      - name: Install and use (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -e
+          hdiutil attach dist/*.dmg -nobrowse -mountpoint /tmp/pve
+          ditto /tmp/pve/PromptVideoEditor.app /Applications/PromptVideoEditor.app
+          hdiutil detach /tmp/pve
+          codesign --verify --strict /Applications/PromptVideoEditor.app
+          node="$(command -v node)"
+          export PATH="/Applications/PromptVideoEditor.app/Contents/Resources/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+          # the way Finder starts it, then again as a click on its icon
+          "$node" installer/check.mjs open -a /Applications/PromptVideoEditor.app
+          sleep 8; if pgrep -f PromptVideoEditor.app/Contents/MacOS; then echo "The icon stayed after the editor quit"; exit 1; fi
+          codesign --verify --strict /Applications/PromptVideoEditor.app   # it wrote nothing into itself
+
+      - name: Unpack and use (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -e
+          mkdir -p "$HOME/some apps" && tar -xzf dist/*.tar.gz -C "$HOME/some apps"
+          here="$HOME/some apps/PromptVideoEditor"
+          "$here/add-to-menu.sh"
+          if command -v desktop-file-validate; then desktop-file-validate "$HOME/.local/share/applications/prompt-video-editor.desktop"; fi
+          chmod -R a-w "$here/app"   # it must not need to write into itself
+          node="$(command -v node)"
+          export PATH="$here/bin:/usr/bin:/bin"
+          "$node" installer/check.mjs "$here/prompt-video-editor"
+          chmod -R u+w "$here/app"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PromptVideoEditor-${{ matrix.os }}
+          path: |
+            dist/PromptVideoEditor-*
+          if-no-files-found: error
+          compression-level: 0

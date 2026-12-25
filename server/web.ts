@@ -6,8 +6,9 @@ import { readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises
 import type { Server } from "node:http";
 import path from "node:path";
 import express, { type Express } from "express";
-import { ROOT } from "./store.ts";
+import { CACHE, ROOT } from "./store.ts";
 
+const configFile = path.join(ROOT, "vite.config.ts");
 /** Changes when any of these files change. */
 export async function fingerprint(folders: string[]): Promise<string> {
   const h = createHash("sha1");
@@ -23,7 +24,9 @@ export async function fingerprint(folders: string[]): Promise<string> {
 
 /** Make a folder once for a given state of the source, and reuse it on later starts. */
 export async function kept(name: string, folders: string[], make: (out: string) => Promise<unknown>): Promise<string> {
-  const out = path.join(ROOT, ".cache", name), mark = path.join(out, ".made"), print = await fingerprint([...folders, "package-lock.json"]);
+  const shipped = path.join(ROOT, ".cache", name);
+  if (process.env.EDITOR_BUILT && existsSync(path.join(shipped, ".made"))) return shipped; // an installed copy: made once, when it was packed
+  const out = path.join(CACHE, name), mark = path.join(out, ".made"), print = await fingerprint([...folders, "package-lock.json"]);
   if ((await readFile(mark, "utf8").catch(() => "")) === print) return out;
   const fresh = `${out}-${process.pid}`;
   await rm(fresh, { recursive: true, force: true });
@@ -34,11 +37,12 @@ export async function kept(name: string, folders: string[], make: (out: string) 
   return out;
 }
 
+export const makeApp = () => kept("app", ["src", "shared", "index.html", "vite.config.ts"], async (outDir) => { const { build } = await import("vite"); await build({ root: ROOT, configFile, logLevel: "warn", build: { outDir, emptyOutDir: true } }); });
+
 export async function serveApp(app: Express, http: Server) {
-  const configFile = path.join(ROOT, "vite.config.ts");
   if (!process.env.EDITOR_DEV) {
     try {
-      const out = await kept("app", ["src", "shared", "index.html", "vite.config.ts"], async (outDir) => { const { build } = await import("vite"); await build({ root: ROOT, configFile, logLevel: "warn", build: { outDir, emptyOutDir: true } }); });
+      const out = await makeApp();
       app.use("/assets", express.static(path.join(out, "assets"), { immutable: true, maxAge: "1y", fallthrough: false }));
       app.use((req, res, next) => { if (req.method !== "GET" || !existsSync(path.join(out, "index.html"))) return next(); res.setHeader("Cache-Control", "no-cache"); res.sendFile("index.html", { root: out }); });
       return;

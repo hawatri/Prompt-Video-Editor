@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import { EditError } from "../shared/ops.ts";
 import { apiModels, runApi } from "./llm.ts";
 import { type EngineId, keyFor, settings } from "./settings.ts";
-import { ROOT } from "./store.ts";
+import { CACHE } from "./store.ts";
 
 export type Happening =
   | { type: "session"; id: string } | { type: "text"; delta: string; fresh?: boolean }
@@ -16,7 +16,7 @@ export type Happening =
   | { type: "result"; id: string; error?: string };
 export type Job = { id: string; system: string; prompt: string; url: string; model: string; resume?: string; on: (h: Happening) => void };
 export type Live = { stop: () => void; done: Promise<void> };
-const WORK = path.join(ROOT, ".cache", "agents");
+const WORK = path.join(CACHE, "agents");
 
 /* ---- finding programs ---- */
 const found = new Map<string, string | null>();

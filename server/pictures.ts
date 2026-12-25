@@ -8,7 +8,7 @@ import { type Op, EditError } from "../shared/ops.ts";
 import { codexImage, engines } from "./engines.ts";
 import { exec, importFile, mediaPath } from "./media.ts";
 import { renderFrame } from "./render.ts";
-import { PYTHON } from "./python.ts";
+import { PYTHON, SETUP } from "./python.ts";
 import { type KeyName, keyFor } from "./settings.ts";
 import { type Author, commit, createProject, getProject, listProjects, patchAsset } from "./store.ts";
 
@@ -82,7 +82,7 @@ export async function cutOut(pid: string, id: string): Promise<Asset> {
     const out = path.join(d, "cut.png");
     await exec(PYTHON, [path.join(import.meta.dirname, "cutout.py"), mediaPath(pid, a.file), out, MODEL]).catch((e) => {
       const m = String(e.message);
-      throw new EditError(/No module named/.test(m) ? "Cut-outs are not installed yet. Run: npm run setup" : /No clear subject/.test(m) ? "No clear subject was found in that picture" : `The cut-out failed: ${m.slice(-200)}`);
+      throw new EditError(/No module named/.test(m) ? `Cut-outs are not installed yet. ${SETUP}` : /No clear subject/.test(m) ? "No clear subject was found in that picture" : `The cut-out failed: ${m.slice(-200)}`);
     });
     const c = await importFile(pid, a.name.replace(/\.[^.]+$/, "") + " cut-out.png", out);
     await patchAsset(pid, { id: c.id, madeBy: "cutout:" + id });
