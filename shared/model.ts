@@ -5,6 +5,9 @@
 import type { From } from "./shorts.ts";
 export type Word = { t: string; s: number; e: number; b?: boolean }; // b: starts a new caption (from a subtitle file)
 
+/** A translated phrase: words `from` to `to` (exclusive) of the transcript, what they said, and where that was in seconds. See translate.ts. */
+export type Segment = { from: number; to: number; src: string; t: string; s: number; e: number };
+
 /** What a reference is for, when there are several. */
 export const AIMS = { pace: "Pacing and cuts", look: "Colour and look", text: "Captions and titles", graphics: "Graphics", movement: "Transitions and movement", sound: "Music and sound" } as const;
 export type Aim = keyof typeof AIMS;
@@ -24,6 +27,7 @@ export type Asset = {
   status: "processing" | "ready" | "error";
   error?: string;
   transcript?: { language: string; words: Word[] };
+  translations?: Record<string, Segment[]>; // by language code
   transcriptStatus?: "queued" | "running" | "done" | "error";
   beats?: number[]; // seconds
   bpm?: number;
@@ -139,6 +143,8 @@ export type Clip = {
   animation?: string;
   wordsPerLine?: number;
   uppercase?: boolean;
+  lang?: string; // captions: show this translation; missing = the words as spoken
+  dubbed?: number; // the volume was multiplied by this to make room for a dubbed voice, see dub.ts
   // motion graphic: a Remotion component written by an agent
   code?: string;
   compiled?: string;

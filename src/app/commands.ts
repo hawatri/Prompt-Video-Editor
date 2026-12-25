@@ -220,6 +220,7 @@ export const COMMANDS: Command[] = [
   { id: "text", label: "Text", menu: "Insert", key: "T", run: act.addText },
   { id: "behindTitle", label: "Title behind the person", menu: "Insert", run: act.addBehind },
   { id: "captions", label: "Captions from speech", menu: "Insert", key: "C", run: act.addCaptions },
+  { id: "translate", label: "Translate captions…", menu: "Insert", when: () => !P().still, run: () => set({ dialog: "translate" }) },
   { id: "adjust", label: "Adjustment layer", menu: "Insert", run: async () => { const p = P(); set({ selection: await edit([{ type: "add", clip: { id: uid("c"), kind: "adjust", name: "Adjustment", start: getFrame(), duration: p.fps * 3 } }], "Adjustment layer") }); } },
   { id: "elements", label: "Titles, callouts and shapes…", menu: "Insert", run: () => set({ bin: "elements" }) },
   { id: "sounds", label: "Sound effects…", menu: "Insert", run: () => set({ bin: "sounds" }) },
@@ -231,6 +232,7 @@ export const COMMANDS: Command[] = [
   { id: "pitch", label: "Keep the pitch at this speed", menu: "Audio", when: () => sel().some((c) => isMedia(c) && Math.abs(c.speed - 1) > 0.001), run: async () => { const c = sel().find((x) => isMedia(x) && Math.abs(x.speed - 1) > 0.001)!; await working("Making sound that keeps its pitch…", api(base() + "/pitch", { clip: c.id })); } },
   { id: "duck", label: "Lower music while someone speaks", menu: "Audio", run: () => { const p = P(), s = sel().filter((c) => c.kind === "audio"), cs = s.length ? s : p.clips.filter((c) => c.trackId === "A2"); return cs.length ? edit(duck(p, cs.map((c) => c.id)), "Duck music") : notify("Select the music clip first"); } },
   { id: "mute", label: "Mute or unmute clip", menu: "Audio", key: "Shift+D", when: () => sel().some(isMedia), run: () => patchAll({ volume: sel().find(isMedia)!.volume ? 0 : 1 }, "Mute", isMedia) },
+  { id: "dub", label: "Dub the voice…", menu: "Audio", when: () => !P().still, run: () => set({ dialog: "dub" }) },
   { id: "record", label: "Record voice-over", menu: "Audio", run: record },
   ...[["voice", "Enhance voice"], ["denoise", "Reduce noise"], ["normalize", "Normalise loudness"], ["compress", "Compress"], ["deess", "De-ess"], ["declick", "Remove clicks"], ["bass", "Bass boost"], ["treble", "Brighten"], ["radio", "Telephone"], ["muffled", "Muffled"], ["echo", "Echo"], ["room", "Room reverb"], ["deep", "Deeper voice"], ["high", "Higher voice"]]
     .map(([k, label], i): Command => ({ id: "snd_" + k, label, menu: "Audio", sep: i === 0, when: () => sel().some(isMedia), run: () => process(k, label) })),

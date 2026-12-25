@@ -4,6 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { makeCancelSignal } from "@remotion/renderer";
 import { type Source, toSrt, toXml } from "../shared/interchange.ts";
+import { languagesOf } from "../shared/translate.ts";
 import { type Clip, type Project, clipEnd } from "../shared/model.ts";
 import { place } from "./jobs.ts";
 import { mediaPath } from "./media.ts";
@@ -46,6 +47,7 @@ export async function handOff(whole: Project, out: string, tick: (n: number, s: 
   await writeFile(path.join(out, "timeline.xml"), toXml(p, (c) => sources.get(c.id) ?? null), "utf8");
   const srt = toSrt(p);
   if (srt) await writeFile(path.join(out, "captions.srt"), "\ufeff" + srt, "utf8");
+  for (const l of languagesOf(p)) { const s = toSrt(p, l); if (s) await writeFile(path.join(out, `captions.${l}.srt`), "\ufeff" + s, "utf8"); }
   const lost = [["effects on a nested clip itself (what is inside is there)", (c: Clip) => c.kind === "nest"], ["looks, colour, blur and other effects", (c: Clip) => (c.look && c.look !== "none") || ["brightness", "contrast", "saturation", "blur", "temperature", "tint", "hue", "vignette", "grain", "sharpen"].some((k) => (c as any)[k] !== undefined && (c as any)[k] !== (["brightness", "contrast", "saturation"].includes(k) ? 1 : 0)) || c.lift || c.gamma || c.gain],
     ["masks, crops, green screen and blend modes", (c: Clip) => c.mask || c.crop || c.chroma || (c.blend && c.blend !== "normal")], ["transitions", (c: Clip) => c.transition && c.transition !== "none"], ["adjustment layers", (c: Clip) => c.kind === "adjust"], ["moving position keyframes", (c: Clip) => c.keyframes?.x || c.keyframes?.y], ["fades", (c: Clip) => c.fadeIn || c.fadeOut]] as const;
   const behind = p.clips.some((c) => c.behind && !c.disabled) ? ["words behind the person (they are in front there)"] : [];

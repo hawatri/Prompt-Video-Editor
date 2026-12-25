@@ -41,6 +41,7 @@ export function stepFor(p: Project, op: Op): Step {
     case "closeGaps": return { target: { kind: "frame", frame: 0, track: op.trackId }, label: "Closing gaps" };
     case "track": case "deleteTrack": return { target: { kind: "frame", frame: 0, track: op.id }, label: "Changing a track" };
     case "group": case "ungroup": return { target: { kind: "clip", id: op.ids[0] }, label: op.type === "group" ? "Grouping" : "Ungrouping" };
+    case "translate": return { target: { kind: "source", media: op.assetId, t: 0 }, label: "Translating" };
     case "marker": return { target: { kind: "frame", frame: op.frame }, label: "Adding a marker" };
     case "timeline": return { target: { kind: "frame", frame: 0, track: "V1" }, label: "Bringing in a version" };
     case "project": return { target: { kind: "preview" }, label: "Changing the format" };

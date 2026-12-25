@@ -1,4 +1,5 @@
 import { flat } from "./nest.ts";
+import { translatedLines } from "./translate.ts";
 import { type Clip, type Project, clipEnd, isMedia } from "./model.ts";
 
 export type CaptionWord = { t: string; from: number; to: number; assetId: string; index: number; b?: boolean };
@@ -29,6 +30,7 @@ export function timelineWords(whole: Project): CaptionWord[] {
 }
 
 export function captionLines(p: Project, cap: Clip): CaptionLine[] {
+  if (cap.lang) return translatedLines(p, cap, cap.lang);
   const per = cap.textStyle === "single" ? 1 : cap.wordsPerLine ?? 4;
   const lines: CaptionLine[] = [];
   let cur: CaptionWord[] = [];

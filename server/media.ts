@@ -97,7 +97,7 @@ export const importFile = (pid: string, name: string, from: string) => take(pid,
 /** Register a file made from another one (reversed, cleaned up...). Sound-only changes keep the transcript. */
 export async function finishDerived(pid: string, from: Asset, id: string, file: string, madeBy: string, name: string, keepsWords: boolean): Promise<Asset> {
   const info = await probe(mediaPath(pid, file));
-  const a: Asset = { id, name, file, status: "processing", madeBy, ...info, ...(keepsWords ? { transcript: from.transcript, transcriptStatus: from.transcriptStatus } : {}) };
+  const a: Asset = { id, name, file, status: "processing", madeBy, ...info, ...(keepsWords ? { transcript: from.transcript, transcriptStatus: from.transcriptStatus, ...(from.translations ? { translations: from.translations } : {}) } : {}) };
   await patchAsset(pid, a);
   try { await prepare(pid, a); } catch (e) { await patchAsset(pid, { id, status: "error", error: String((e as Error).message) }); throw e; }
   return (await getProject(pid)).assets.find((x) => x.id === id)!;

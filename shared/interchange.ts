@@ -1,14 +1,17 @@
 import { flat } from "./nest.ts";
 import { panBox } from "./framing.ts";
 import { captionLines } from "./captions.ts";
+import { joinText } from "./scripts.ts";
+import { twoRows } from "./translate.ts";
 import { type Asset, type Clip, type Project, type Word, clipEnd, isMedia, projectDuration, valueAt } from "./model.ts";
 
 const pad = (n: number, w = 2) => String(Math.floor(n)).padStart(w, "0");
-const captionsClip = (p: Project): Clip => p.clips.find((c) => c.kind === "captions") ?? ({ wordsPerLine: 7 } as Clip);
+const captionsClip = (p: Project, lang?: string): Clip => p.clips.find((c) => c.kind === "captions" && c.lang === lang) ?? ((lang ? { lang } : { wordsPerLine: 7 }) as Clip);
 
-export function toSrt(p: Project): string {
+/** Subtitles as spoken, or in one of the languages the video was translated to. */
+export function toSrt(p: Project, lang?: string): string {
   const t = (f: number) => { const s = Math.max(0, f) / p.fps; return `${pad(s / 3600)}:${pad((s / 60) % 60)}:${pad(s % 60)},${pad((s % 1) * 1000 + 0.0001, 3)}`; };
-  return captionLines(p, captionsClip(p)).map((l, i) => `${i + 1}\n${t(l.from)} --> ${t(l.to)}\n${l.words.map((w) => w.t).join(" ")}\n`).join("\n");
+  return captionLines(p, captionsClip(p, lang)).map((l, i) => `${i + 1}\n${t(l.from)} --> ${t(l.to)}\n${lang ? twoRows(joinText(l.words.map((w) => w.t)), lang) : joinText(l.words.map((w) => w.t))}\n`).join("\n");
 }
 
 /** Words with evenly spread times, from a subtitle file. */

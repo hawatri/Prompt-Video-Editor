@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { langName } from "../../shared/scripts.ts";
+import { languagesOf } from "../../shared/translate.ts";
 import { type RGB, type Track, clipEnd, fadeAt, isMedia, trackSilent, valueAt } from "../../shared/model.ts";
 import type { Op } from "../../shared/ops.ts";
 import { ADJUST, Slider } from "./Inspector.tsx";
@@ -153,7 +155,7 @@ const FORMATS: [string, string, string, string][] = [
 ];
 const SIZES = [0.25, 0.5, 0.75, 1, 1.5, 2], LEVELLED = ["mp4", "hevc", "prores", "alpha"];
 export function DeliverPanel() {
-  const p = useStore((s) => s.project!), list = useStore((s) => s.exports), o = useStore((s) => s.config?.settings.export), [ranged, setRanged] = useState(true), [all, setAll] = useState(false);
+  const p = useStore((s) => s.project!), list = useStore((s) => s.exports), o = useStore((s) => s.config?.settings.export), [ranged, setRanged] = useState(true), [all, setAll] = useState(false), [sub, setSub] = useState(""), langs = useMemo(() => languagesOf(p), [p.assets]);
   if (!o) return <div className="panel deliver"><p className="dim">Loading…</p></div>;
   const { format, quality, scale } = o, hasRange = p.inPoint != null || p.outPoint != null, [, label, , group] = FORMATS.find((x) => x[0] === format)!, video = group === "Video";
   const px = (n: number) => Math.round((n * scale) / 2) * 2, size = `${px(p.width)}×${px(p.height)}`;
@@ -168,10 +170,11 @@ export function DeliverPanel() {
         {["mp4", "hevc", "webm"].includes(format) ? <div className="field"><label><span>Quality</span><select value={quality} onChange={(e) => void saveExport({ quality: e.target.value as typeof quality })}><option value="best">Best</option><option value="good">Good, smaller</option><option value="draft">Draft, fastest</option></select></label></div> : null}
         <label className="check"><input type="checkbox" checked={o.captions} onChange={(e) => void saveExport({ captions: e.target.checked })} />Burn in captions</label>
         {LEVELLED.includes(format) ? <label className="check" title="Brings the whole mix to -14 LUFS, what YouTube, Instagram and TikTok play at"><input type="checkbox" checked={o.level} onChange={(e) => void saveExport({ level: e.target.checked })} />Even out loudness for social media</label> : null}</> : null}
+      {format === "srt" && langs.length ? <div className="field"><label><span>Language</span><select value={langs.includes(sub) ? sub : ""} onChange={(e) => setSub(e.target.value)}><option value="">As spoken</option>{langs.map((l) => <option key={l} value={l}>{langName(l)}</option>)}</select></label></div> : null}
       {hasRange && (video || format === "wav" || format === "mp3") ? <label className="check"><input type="checkbox" checked={ranged} onChange={(e) => setRanged(e.target.checked)} />Only the marked in/out range</label> : null}
       {format === "premiere" || format === "resolve" ? <p className="dim">Cuts, sizes, positions, speed, volume and markers carry over. Looks, masks and transitions do not; the folder's READ ME lists what to redo.</p> : null}
       {p.clips.length ? null : <p className="dim">Add clips to the timeline first.</p>}</section>
-    <div className="go"><button className="primary" disabled={!p.clips.length} onClick={() => attempt(api(`/projects/${p.id}/export`, { format, quality, scale, captions: o.captions, level: o.level, range: hasRange && ranged }))}>Export{video ? ` ${size}` : ""}</button></div>
+    <div className="go"><button className="primary" disabled={!p.clips.length} onClick={() => attempt(api(`/projects/${p.id}/export`, { format, quality, scale, captions: o.captions, level: o.level, range: hasRange && ranged, ...(format === "srt" && langs.includes(sub) ? { lang: sub } : {}) }))}>Export{video ? ` ${size}` : ""}</button></div>
   </div>;
 }
 const weight = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
