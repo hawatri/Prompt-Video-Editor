@@ -40,13 +40,15 @@ async function one(name) {
     if (!r.ok) throw new Error(`${f} could not be imported: ${await r.text()}`);
   }
   let project = null;
-  const runs = new Map(), ws = new WebSocket(`ws://localhost:${PORT}/ws?project=${p.id}`);
-  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.type === "run") runs.set(m.run.id, m.run); if (m.type === "project") project = m.project; };
+  const runs = new Map(), exports = new Map(), ws = new WebSocket(`ws://localhost:${PORT}/ws?project=${p.id}`);
+  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.type === "run") runs.set(m.run.id, m.run); if (m.type === "project") project = m.project; if (m.type === "export") exports.set(m.export.id, m.export); };
   await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = () => no(new Error("No connection to the editor")); });
   const t0 = Date.now(), agents = opt("agents") ?? "auto", run = await (await call(`/api/projects/${p.id}/prompt`, { prompt: brief, agents: agents === "auto" ? "auto" : +agents })).json();
   const busy = () => [...runs.values()].some((r) => r.status === "running");
   while (!runs.has(run.id) || busy()) { if (Date.now() - t0 > LIMIT) { await call(`/api/runs/${run.id}/stop`, {}); throw new Error("Not finished after 25 minutes"); } await wait(500); }
   const seconds = Math.round((Date.now() - t0) / 1000), all = [...runs.values()], main = runs.get(run.id);
+  await wait(2500); // auto export, when it is on, is part of the job
+  while ([...exports.values()].some((x) => x.status === "running")) { if (Date.now() - t0 > LIMIT) break; await wait(500); }
   ws.close();
   if (main.status !== "done") throw new Error(main.error ?? `The run ended as ${main.status}`);
   const review = await (await call(`/api/projects/${p.id}/review`)).json(), { length, fps } = await (await call(`/api/projects/${p.id}/size`)).json();
@@ -54,7 +56,7 @@ async function one(name) {
   for (const [i, f] of shots.entries()) writeFileSync(path.join(dir, `${i}.jpg`), Buffer.from(await (await call(`/api/projects/${p.id}/frame/${f}?w=480`)).arrayBuffer()));
   execFileSync("ffmpeg", ["-v", "error", "-y", "-i", path.join(dir, "%d.jpg"), "-vf", "tile=9x1:padding=6", "-frames:v", "1", path.join(out, `${name}.jpg`)]);
   if (project) writeFileSync(path.join(out, `${name}.project.json`), JSON.stringify(project));
-  return { name, seconds, length: +(length / fps).toFixed(1), edits: all.reduce((n, r) => n + r.edits, 0), agents: all.length, checked: all.some((r) => r.events.some((e) => e.kind === "tool" && /Checking the edit/.test(e.label))), refused: all.reduce((n, r) => n + r.events.filter((e) => e.kind === "tool" && e.status === "error").length, 0), faults: review.faults, hints: review.hints, findings: review.findings.map((f) => ({ rule: f.rule, level: f.level, at: +(f.from / fps).toFixed(2), text: f.text })) };
+  return { name, seconds, length: +(length / fps).toFixed(1), edits: all.reduce((n, r) => n + r.edits, 0), agents: all.length, checked: all.some((r) => r.events.some((e) => e.kind === "tool" && /Checking the edit/.test(e.label))), refused: all.reduce((n, r) => n + r.events.filter((e) => e.kind === "tool" && e.status === "error").length, 0), exports: [...exports.values()].map((x) => ({ status: x.status, auto: !!x.auto, seconds: x.seconds, ...(x.error ? { error: x.error } : {}) })), faults: review.faults, hints: review.hints, findings: review.findings.map((f) => ({ rule: f.rule, level: f.level, at: +(f.from / fps).toFixed(2), text: f.text })) };
 }
 
 let code = 0;
@@ -68,7 +70,7 @@ try {
     writeFileSync(path.join(out, "result.json"), JSON.stringify({ at: new Date().toISOString(), agents: opt("agents") ?? "auto", rows }, null, 1));
     if (r.error) { code = 1; console.log(`FAILED: ${r.error}`); continue; }
     const b = old.flatMap((o) => o.rows).find((x) => x.name === name && !x.error), was = (k) => (b ? ` (was ${b[k]})` : "");
-    console.log(`${r.faults} to fix${was("faults")}, ${r.hints} hints${was("hints")}, ${r.seconds}s${was("seconds")}, ${r.length}s of video, ${r.edits} edits by ${r.agents}${r.checked ? "" : ", did not check itself"}`);
+    console.log(`${r.faults} to fix${was("faults")}, ${r.hints} hints${was("hints")}, ${r.seconds}s${was("seconds")}, ${r.length}s of video, ${r.edits} edits by ${r.agents}${r.checked ? "" : ", did not check itself"}${r.exports.length ? `, exports: ${r.exports.map((x) => x.status).join(", ")}` : ""}`);
     for (const f of r.findings) console.log(`    ${f.level === "fault" ? "FIX " : "hint"} ${f.at}s ${f.text}`);
   }
   const good = rows.filter((r) => !r.error);
