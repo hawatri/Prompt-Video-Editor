@@ -2,7 +2,7 @@ import { AIMS, type Aim, BLENDS } from "./model.ts";
 import { LOOKS } from "./looks.ts";
 import { isLang, mergeSegments } from "./translate.ts";
 import {
-  type Angle, type Animatable, type Asset, type Clip, type Keyframe, type Project, type Segment, type Track, type Word,
+  type Angle, type Animatable, type Asset, type Clip, type Keyframe, type Project, type Segment, type Speaker, type Track, type Word,
   allClips, clipEnd, hasSource, inner, isMedia, mainTrack, nestLength, sourceTime, trackKindFor, uid,
 } from "./model.ts";
 
@@ -45,6 +45,7 @@ export type Op =
   | { type: "deleteTrack"; id: string }
   | { type: "project"; patch: Partial<Pick<Project, "name" | "fps" | "width" | "height" | "templates">> }
   | { type: "word"; assetId: string; index: number; text: string }
+  | { type: "speakers"; assetId: string; names?: Speaker[]; who?: [from: number, to: number, speaker: number | null][] } // who says words from..to (both included), by index
   | { type: "deleteAsset"; id: string }
   | { type: "assetRole"; id: string; role: "reference" | null; aim?: Aim | null };
 
@@ -466,6 +467,7 @@ function applyOne(p: Project, op: Op): string[] {
       const a = p.assets.find((x) => x.id === op.assetId) ?? fail("No such media");
       a.transcript = { language: a.transcript?.language ?? "", words: op.words };
       a.transcriptStatus = "done";
+      delete a.speakers;
       return [];
     }
     case "translate": {
@@ -784,6 +786,17 @@ function applyOne(p: Project, op: Op): string[] {
       w.t = op.text;
       return [];
     }
+    case "speakers": {
+      const a = p.assets.find((x) => x.id === op.assetId), ws = a?.transcript?.words;
+      if (!a || !ws) return fail("That file has no transcript");
+      if (op.names) a.speakers = op.names.slice(0, 12).map((s, i) => ({ name: String(s.name ?? "").trim().slice(0, 40) || `Speaker ${i + 1}`, ...(/^#[0-9a-f]{6}$/i.test(s.color ?? "") ? { color: s.color } : {}) }));
+      for (const [from, to, who] of op.who ?? []) {
+        if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to >= ws.length || to < from) fail("No such words");
+        if (who !== null && !a.speakers?.[who]) fail("No such speaker");
+        for (let i = from; i <= to; i++) if (who === null) delete ws[i].who; else ws[i].who = who;
+      }
+      return [];
+    }
     case "assetRole": {
       const a = p.assets.find((x) => x.id === op.id) ?? fail("No such media");
       if (op.role && allClips(p.clips).some((c) => c.assetId === op.id)) fail(`"${a.name}" is already used in the video. Take it off the timeline first.`);
@@ -807,7 +820,7 @@ function applyOne(p: Project, op: Op): string[] {
   }
 }
 
-export const MEDIA_OPS = ["words", "word", "translate", "assetRole", "deleteAsset", "inside"];
+export const MEDIA_OPS = ["words", "word", "translate", "speakers", "assetRole", "deleteAsset", "inside"];
 /** Apply edits to a copy. All of them succeed or none do. `quick` shares the media list with the
  *  original where no edit touches it: transcripts are long, and a drag does this on every move. */
 export function applyOps(project: Project, ops: Op[], quick = false): { project: Project; ids: string[] } {

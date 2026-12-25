@@ -165,6 +165,7 @@ export function Inspector() {
           <Color label="Text" value={c.color ?? "#ffffff"} onSet={(color) => up({ color }, "Text colour")} />
           <Color label="Accent" value={c.accent ?? "#ffd23f"} onSet={(accent) => up({ accent }, "Accent colour")} />
           {c.kind === "motion" ? null : <div className="field"><label><span>Uppercase</span><input type="checkbox" checked={!!c.uppercase} onChange={(e) => up({ uppercase: e.target.checked }, "Uppercase")} /></label></div>}
+          {c.kind === "captions" && (c.speakerColors || p.assets.some((a) => a.speakers)) ? <div className="field"><label><span>Speaker colours</span><input type="checkbox" checked={!!c.speakerColors} onChange={(e) => up({ speakerColors: e.target.checked }, "Speaker colours")} /></label></div> : null}
         </section> : null}
         {now === "video" ? <>
           {c.kind === "adjust" ? <p className="dim">Its colour and blur apply to every layer below while it is on screen.</p> : null}

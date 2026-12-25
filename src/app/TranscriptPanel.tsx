@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { timelineWords } from "../../shared/captions.ts";
-import { edit, notify, seek, shown, useStore, useFrame } from "./store.ts";
+import { speakerColor, speakerName } from "../../shared/model.ts";
+import { assign } from "../../shared/speakers.ts";
+import { ask, edit, notify, seek, set, shown, useStore, useFrame } from "./store.ts";
 
 /** Edit the video by editing what is said. */
 export function TranscriptPanel() {
@@ -15,6 +17,22 @@ export function TranscriptPanel() {
   useEffect(() => { const up = () => { dragging.current = false; }; addEventListener("pointerup", up); return () => removeEventListener("pointerup", up); }, []);
   if (!words.length) return <p className="dim pad">{p.assets.some((a) => a.transcriptStatus === "running" || a.transcriptStatus === "queued") ? "Transcribing. Words will appear here." : "Words spoken on the timeline appear here. Select some and press Delete to cut them from the video."}</p>;
   const [a, b] = range ? [Math.min(...range), Math.max(...range)] : [-1, -2];
+  const of = (w: { assetId: string }) => p.assets.find((x) => x.id === w.assetId), several = new Set(words.map((w) => `${w.assetId}:${w.who}`)).size > 1 && words.some((w) => w.who !== undefined);
+  const names = range ? [...new Set(words.slice(a, b + 1).flatMap((w) => of(w)?.speakers?.map((s) => s.name) ?? []))] : [];
+  /** Say whose words the selected ones are. They can come from several files and several places in them. */
+  const give = async (pick: string) => {
+    const name = pick === "+" ? (await ask("Who says this?"))?.trim() : pick.slice(1);
+    if (!name) return;
+    const byFile = new Map<string, number[]>();
+    for (const w of words.slice(a, b + 1)) byFile.set(w.assetId, [...(byFile.get(w.assetId) ?? []), w.index]);
+    void edit([...byFile].flatMap(([id, l]) => {
+      const x = p.assets.find((y) => y.id === id)!, runs: [number, number][] = [];
+      for (const i of l.sort((m, n) => m - n)) { const r = runs.at(-1); if (r && i <= r[1] + 1) r[1] = i; else runs.push([i, i]); }
+      const first = assign(x, runs[0][0], runs[0][1], name);
+      return first.type === "speakers" ? [{ ...first, who: runs.map(([m, n]): [number, number, number | null] => [m, n, first.who![0][2]]) }] : [];
+    }), `${name} says this`);
+    setRange(null);
+  };
   const cut = () => {
     if (!range) return;
     // Remove up to the next word when it follows closely, so no stray half-pause is left behind.
@@ -29,10 +47,12 @@ export function TranscriptPanel() {
     <div className="words" ref={box} tabIndex={0} onKeyDown={(e) => {
       if ((e.key === "Delete" || e.key === "Backspace") && range && fixing === null) { e.preventDefault(); e.stopPropagation(); cut(); }
     }}>
-      <div className="bar"><span className="dim">{range ? `${b - a + 1} word${b > a ? "s" : ""}` : "Drag to select, double-click to correct"}</span>{range ? <button onClick={cut}>Cut from video</button> : null}</div>
+      <div className="bar"><span className="dim">{range ? `${b - a + 1} word${b > a ? "s" : ""}` : "Drag to select, double-click to correct"}</span><span className="tools">{range ? <><select aria-label="Who says this" title="Say whose words these are" value="" onChange={(e) => void give(e.target.value)}><option value="" disabled>Said by</option>{names.map((s) => <option key={s} value={"=" + s}>{s}</option>)}<option value="+">Somebody new…</option></select><button onClick={cut}>Cut from video</button></> : <><button onClick={() => set({ dialog: "speakers" })}>Speakers</button><button onClick={() => set({ dialog: "cleanup" })}>Clean up</button></>}</span></div>
       <p>{words.map((w, i) => {
         const gap = i ? (w.from - words[i - 1].to) / p.fps : 0;
+        const begins = several && w.who !== undefined && (!i || words[i - 1].who !== w.who || words[i - 1].assetId !== w.assetId);
         return <span key={i}>
+          {begins ? <button className="by" title="Rename or change the colours" onClick={() => set({ dialog: "speakers" })}><i style={{ background: speakerColor(of(w), w.who!) }} />{speakerName(of(w), w.who!)}</button> : null}
           {gap > 0.5 ? <button className="gap" title="Cut this pause" onClick={() => { void edit([{ type: "cutRange", from: Math.round(words[i - 1].to + p.fps * 0.08), to: Math.round(w.from - p.fps * 0.08) }], "Cut pause"); }}>{gap.toFixed(1)}s</button> : null}
           {fixing === i ? <input autoFocus defaultValue={w.t} size={Math.max(3, w.t.length)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.currentTarget.value = w.t; e.currentTarget.blur(); } }}
             onBlur={(e) => { const t = e.target.value.trim(); setFixing(null); if (t && t !== w.t) void edit([{ type: "word", assetId: w.assetId, index: w.index, text: t }], "Correct word"); }} />

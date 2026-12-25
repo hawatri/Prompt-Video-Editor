@@ -19,6 +19,8 @@ import { dub, dubInfo, removeDub, sample } from "./dub.ts";
 import { languageState, startTranslation } from "./translate.ts";
 import { noVoice, voiceFile, voicesFolder, voicesFor } from "./voices.ts";
 import { isLang } from "../shared/scripts.ts";
+import { cleanup } from "./cleanup.ts";
+import { findSpeakers } from "./speakers.ts";
 import { addStock, searchStock } from "./stock.ts";
 import { templates, templatesFolder } from "./templates.ts";
 import { closeRuns, continueRun, family, listRuns, onFinished, runForToken, startRun, stopRun } from "./agents.ts";
@@ -133,6 +135,8 @@ app.post("/api/projects/:id/dub", h((req) => dub(req.params.id, { lang: code(req
 app.post("/api/projects/:id/undub", h((req) => removeDub(req.params.id, "you")));
 app.post("/api/projects/:id/voice", h(async (req) => ({ file: await sample(req.params.id, code(req.body.lang), String(req.body.voice)) })));
 app.get("/api/voices/:file", (req, res, next) => { try { res.sendFile(path.basename(voiceFile(req.params.file)), { root: voicesFolder }); } catch (e) { next(e); } });
+app.get("/api/projects/:id/cleanup", h(async (req) => cleanup(await getProject(req.params.id))));
+app.post("/api/projects/:id/speakers", h((req) => findSpeakers(req.params.id, Array.isArray(req.body.assets) ? req.body.assets.map(String) : undefined, Number(req.body.count) || 0, "you")));
 app.post("/api/projects/:id/scenes", h(async (req) => ({ cuts: await splitScenes(req.params.id, String(req.body.clip), "you") })));
 app.get("/api/projects/:id/frame/:frame", (req, res, next) => {
   const jpg = req.query.format === "jpg", small = Math.min(1280, Number(req.query.w) || 0);

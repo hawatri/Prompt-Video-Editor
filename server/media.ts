@@ -100,7 +100,7 @@ export const importFile = (pid: string, name: string, from: string) => take(pid,
 /** Register a file made from another one (reversed, cleaned up...). Sound-only changes keep the transcript. */
 export async function finishDerived(pid: string, from: Asset, id: string, file: string, madeBy: string, name: string, keepsWords: boolean): Promise<Asset> {
   const info = await probe(mediaPath(pid, file));
-  const a: Asset = { id, name, file, status: "processing", madeBy, ...info, ...(keepsWords ? { transcript: from.transcript, transcriptStatus: from.transcriptStatus, ...(from.translations ? { translations: from.translations } : {}) } : {}) };
+  const a: Asset = { id, name, file, status: "processing", madeBy, ...info, ...(keepsWords ? { transcript: from.transcript, ...(from.speakers ? { speakers: from.speakers } : {}), transcriptStatus: from.transcriptStatus, ...(from.translations ? { translations: from.translations } : {}) } : {}) };
   await patchAsset(pid, a);
   try { await prepare(pid, a); } catch (e) { await patchAsset(pid, { id, status: "error", error: String((e as Error).message) }); throw e; }
   return (await getProject(pid)).assets.find((x) => x.id === id)!;
@@ -255,7 +255,7 @@ export function transcribe(pid: string, id: string, language = ""): Promise<void
         const t = await listen(wav, language);
         await rm(wav, { force: true }); // easily made again
         const silences = (await getProject(pid)).assets.find((a) => a.id === id)?.silences ?? [];
-        await patchAsset(pid, { id, transcript: { ...t, words: alignWords(t.words, silences) }, transcriptStatus: "done" });
+        await patchAsset(pid, { id, transcript: { ...t, words: alignWords(t.words, silences) }, speakers: undefined, transcriptStatus: "done" });
       }, id);
     } catch (e) {
       console.error("Transcription failed:", (e as Error).message);

@@ -9,7 +9,7 @@ import path from "node:path";
 import { makeCancelSignal } from "@remotion/renderer";
 import { captionLines, timelineWords } from "../shared/captions.ts";
 import { extraFonts } from "../shared/scripts.ts";
-import { type Project, clipEnd, projectDuration, transitionInto, type Clip, allClips, edges, inner } from "../shared/model.ts";
+import { type Project, clipEnd, projectDuration, transitionInto, type Clip, allClips, edges, inner, speakerColor } from "../shared/model.ts";
 import { personLayers } from "../shared/person.ts";
 import { exec } from "./media.ts";
 import { peoplePending } from "./people.ts";
@@ -35,10 +35,12 @@ export function pieceKey(p: Project, from: number, to: number): string {
   // Only added when there is something to say, so pieces made before keep their names.
   const edge = clips.map((c) => { const e = edges(p, c as Clip); return [c.id, e.enter, e.exit]; }).filter((x) => x[1] || x[2]);
   const nests = clips.filter((c) => c.nest).map((c) => { const q = inner(p, c as Clip); return [personLayers(q).map((x) => [x.clip.id, x.above, x.from, x.to, x.mask, x.maskFrom]), allClips(q.clips).some((x) => x.kind === "captions") ? timelineWords(q) : 0]; });
+  // Captions inside a nested clip are drawn from the media list, so the colours of its speakers count too.
+  const tints = allClips(clips as Clip[]).some((c) => c.speakerColors) ? p.assets.flatMap((a) => (a.speakers ? [[a.id, a.speakers.map((_, i) => speakerColor(a, i))]] : [])) : [];
   // Translations inside a nested clip, and the fonts of scripts that need one of their own.
   const inside = clips.filter((c) => c.nest && allClips([c as Clip]).some((x) => x.lang)).map(() => p.assets.map((a) => [a.id, a.translations, a.transcript?.language]));
   const text = words.flat().flatMap((l) => l.words.map((w) => w.t)).join(" "), fonts = clips.some((c) => c.kind === "captions") ? extraFonts(text, clips.find((c) => c.lang)?.lang ?? p.assets.find((a) => a.id === words.flat()[0]?.words[0].assetId)?.transcript?.language) : [];
-  return hash([look(p), from, to, clips, media, words, ...(people.length ? [people] : []), ...(edge.length ? [edge] : []), ...(nests.length ? [nests] : []), ...(inside.length ? [inside] : []), ...(fonts.length ? [{ fonts }] : [])]);
+  return hash([look(p), from, to, clips, media, words, ...(tints.length ? [tints] : []), ...(people.length ? [people] : []), ...(edge.length ? [edge] : []), ...(nests.length ? [nests] : []), ...(inside.length ? [inside] : []), ...(fonts.length ? [{ fonts }] : [])]);
 }
 export const soundKey = (p: Project) => hash([VERSION, p.fps, projectDuration(p), p.tracks.map((t) => [t.id, t.muted, t.hidden, t.solo, t.volume]),
   p.clips.filter((c) => c.kind === "audio" || c.kind === "video").filter((c) => !c.disabled).map((c) => [c.trackId, c.assetId, c.start, c.duration, c.srcIn, c.speed, c.volume, c.fadeIn, c.fadeOut, c.keyframes?.volume, c.transition, c.transitionFrames, ...(c.out || c.alone ? [Object.values(edges(p, c))] : [])]),

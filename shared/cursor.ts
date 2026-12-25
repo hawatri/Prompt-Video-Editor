@@ -44,6 +44,7 @@ export function stepFor(p: Project, op: Op): Step {
     case "translate": return { target: { kind: "source", media: op.assetId, t: 0 }, label: "Translating" };
     case "marker": return { target: { kind: "frame", frame: op.frame }, label: "Adding a marker" };
     case "timeline": return { target: { kind: "frame", frame: 0, track: "V1" }, label: "Bringing in a version" };
+    case "speakers": return { target: { kind: "source", media: op.assetId, t: 0 }, label: "Naming who speaks" };
     case "project": return { target: { kind: "preview" }, label: "Changing the format" };
     default: return { target: { kind: "chat" }, label: "Editing" };
   }

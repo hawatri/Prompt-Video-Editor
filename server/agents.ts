@@ -78,6 +78,8 @@ const toolLabel = (name: string, input: any): string => {
     case "read_talk": return "Reading what is said";
     case "make_shorts": return input.shorts?.length ? `Cutting ${input.shorts.length} short${input.shorts.length > 1 ? "s" : ""}` : "Cutting shorts";
     case "build_cut": return input.segments ? `Cutting ${input.segments.length} segments` : "Planning the cut";
+    case "clean_speech": return input.apply?.length ? "Cleaning up speech" : "Looking for fillers and repeats";
+    case "speakers": return ({ rename: "Naming a speaker", assign: "Correcting who speaks", cameras: "Switching to who speaks" } as Record<string, string>)[input.action] ?? "Finding who is speaking";
     case "remove_pauses": return "Removing pauses";
     case "edit_timeline": return input.summary ?? "Editing";
     case "add_motion_graphic": return input.summary ?? "Building a graphic";

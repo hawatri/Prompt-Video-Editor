@@ -192,6 +192,7 @@ export const COMMANDS: Command[] = [
   { id: "clearKeys", label: "Remove all keyframes", menu: "Clip", when: () => sel().some((c) => c.keyframes), run: () => patchAll({ keyframes: {} }, "Remove keyframes") },
   ...Object.entries(LAYOUTS).map(([name, f], i): Command => ({ id: "layout" + i, label: name, menu: "Layout", when: () => sel().some(visual), run: () => patchAll(f(P().width, P().height), `Layout: ${name}`, visual) })),
 
+  { id: "followSpeaker", label: "Switch cameras to who is speaking…", menu: "Camera", when: () => P().clips.some((c) => c.angles), run: () => set({ dialog: "speakers" }) },
   { id: "multicam", label: "Make multicam from selected clips", menu: "Camera", when: () => new Set(sel().filter((c) => c.kind === "video").map((c) => c.assetId)).size > 1, run: multicam },
   ...Array.from({ length: 9 }, (_, i): Command => ({ id: "cam" + (i + 1), label: `Cut to camera ${i + 1}`, menu: "Camera", key: String(i + 1), sep: !i, when: () => !!multicamAt(P(), getFrame(), get().selection)?.angles?.[i], run: () => toCamera(i) })),
   { id: "marker", label: "Add marker", menu: "Timeline", key: "M", run: () => edit([{ type: "marker", frame: getFrame() }], "Add marker") },
@@ -230,6 +231,8 @@ export const COMMANDS: Command[] = [
   { id: "unlink", label: "Unlink picture and sound", menu: "Audio", when: () => sel().some((c) => c.link), run: () => edit([{ type: "link", ids: get().selection, on: false }], "Unlink") },
   { id: "resync", label: "Bring sound back in step", menu: "Audio", when: () => linkedSound().length > 0, run: () => edit(linkedSound().map((c): Op => ({ type: "move", ids: [c.id], delta: drift(P(), c)! })), "Bring sound back in step") },
   { id: "pitch", label: "Keep the pitch at this speed", menu: "Audio", when: () => sel().some((c) => isMedia(c) && Math.abs(c.speed - 1) > 0.001), run: async () => { const c = sel().find((x) => isMedia(x) && Math.abs(x.speed - 1) > 0.001)!; await working("Making sound that keeps its pitch…", api(base() + "/pitch", { clip: c.id })); } },
+  { id: "cleanup", label: "Clean up speech…", menu: "Audio", key: "Shift+U", when: () => !P().still && P().clips.length > 0, run: () => set({ dialog: "cleanup" }) },
+  { id: "speakers", label: "Who is speaking…", menu: "Audio", when: () => !P().still && P().clips.length > 0, run: () => set({ dialog: "speakers" }) },
   { id: "duck", label: "Lower music while someone speaks", menu: "Audio", run: () => { const p = P(), s = sel().filter((c) => c.kind === "audio"), cs = s.length ? s : p.clips.filter((c) => c.trackId === "A2"); return cs.length ? edit(duck(p, cs.map((c) => c.id)), "Duck music") : notify("Select the music clip first"); } },
   { id: "mute", label: "Mute or unmute clip", menu: "Audio", key: "Shift+D", when: () => sel().some(isMedia), run: () => patchAll({ volume: sel().find(isMedia)!.volume ? 0 : 1 }, "Mute", isMedia) },
   { id: "dub", label: "Dub the voice…", menu: "Audio", when: () => !P().still, run: () => set({ dialog: "dub" }) },
