@@ -5,6 +5,9 @@ import { captionLines, timelineWords } from "./captions.ts";
 import { coverSize, isPanned } from "./framing.ts";
 import { type Asset, type Clip, type Project, clipEnd, isMedia, mainTrack, projectDuration, sourceTime, trackSilent, valueAt } from "./model.ts";
 import type { Op } from "./ops.ts";
+import { dubState, isDub } from "./dub.ts";
+import { langName } from "./scripts.ts";
+import { toTranslate, units } from "./translate.ts";
 
 /** fault: a viewer would call it a mistake. hint: often better otherwise, but may be meant. */
 export type Finding = { rule: string; level: "fault" | "hint"; from: number; to: number; text: string; clips: string[]; fix?: { label: string; ops: Op[] } };
@@ -98,11 +101,21 @@ export function review(p: Project, loud: Loud = () => null): Review {
     }
   }
   if (words.length >= 15 && H >= W && !caps.length) add("captions", "hint", 0, total, [], "Somebody speaks, but there are no captions. Most people watch vertical video without sound");
-  for (const k of caps) { const lost = words.filter((w) => w.to <= k.start || w.from >= clipEnd(k)); if (lost.length > 2) add("captions", "fault", Math.round(lost[0].from), Math.round(lost.at(-1)!.to), [k], `${lost.length} spoken words have no captions, because the captions clip is too short`, tracks.get(k.trackId)!.locked || caps.length > 1 ? undefined : { label: "Caption the whole video", ops: [{ type: "trim", id: k.id, edge: "start", frame: 0 }, { type: "trim", id: k.id, edge: "end", frame: total }] }); }
+  // Each language is judged by itself: together its clips have to cover what is said, and a translation only what it can show.
+  for (const lang of new Set(caps.map((c) => c.lang ?? ""))) {
+    const mine = caps.filter((c) => (c.lang ?? "") === lang), k = mine[0], lost = words.filter((w) => mine.every((c) => w.to <= c.start || w.from >= clipEnd(c))), what = lang ? `${langName(lang)} captions` : "captions";
+    if (lost.length > 2) add("captions", "fault", Math.round(lost[0].from), Math.round(lost.at(-1)!.to), [k], `${lost.length} spoken words have no ${what}, because the captions clip is too short`, tracks.get(k.trackId)!.locked || mine.length > 1 ? undefined : { label: "Caption the whole video", ops: [{ type: "trim", id: k.id, edge: "start", frame: 0 }, { type: "trim", id: k.id, edge: "end", frame: total }] });
+    if (!lang) continue;
+    const seen = (from: number, to: number) => mine.some((c) => c.start < to && clipEnd(c) > from), none = units(p, lang).missing.flat().filter((w) => seen(w.from, w.to)), old = toTranslate(p, lang).filter((x) => x.why !== "new" && seen(x.at * fps, (x.at + x.seconds) * fps));
+    if (none.length) add("translation", "fault", Math.round(Math.min(...none.map((w) => w.from))), Math.round(Math.max(...none.map((w) => w.to))), [k], `${none.length} spoken word${none.length > 1 ? "s have" : " has"} no ${langName(lang)} translation yet, so nothing shows there`);
+    if (old.length) add("translation", "hint", Math.round(old[0].at * fps), Math.round((old.at(-1)!.at + old.at(-1)!.seconds) * fps), [k], `${old.length} ${langName(lang)} phrase${old.length > 1 ? "s were" : " was"} translated before the words were corrected or cut. Translate captions again to update ${old.length > 1 ? "them" : "it"}`);
+  }
+  const dub = dubState(p);
+  if (dub?.wrong) add("dub", "hint", 0, total, [], `The dubbed voice no longer matches the edit in ${dub.wrong} place${dub.wrong > 1 ? "s" : ""}. Make the dub again to line it up`);
 
   // Sound
   if (!audible.length && total > fps * 2) add("silent", "fault", 0, total, [], "The video has no sound at all");
-  const beds = audible.filter((c) => c.kind === "audio" && !speech.has(c.assetId!) && c.duration >= fps * 5);
+  const beds = audible.filter((c) => c.kind === "audio" && !speech.has(c.assetId!) && !isDub(asset(c)) && c.duration >= fps * 5);
   for (const c of beds) {
     const under = talk.map(([a, b]): Range => [Math.max(a, c.start), Math.min(b, clipEnd(c))]).filter(([a, b]) => b - a > fps * 0.5), bad = under.filter(([a, b]) => level(c, (a + b) / 2) > 0.32);
     if (bad.reduce((n, [a, b]) => n + b - a, 0) > fps * 1.5) add("music", "fault", Math.round(bad[0][0]), Math.round(bad.at(-1)![1]), [c], `“${c.name}” plays at ${Math.round(level(c, (bad[0][0] + bad[0][1]) / 2) * 100)}% while somebody speaks; about 10 to 15% keeps the words clear`, { label: "Lower it under speech", ops: duck(p, [c.id]) });

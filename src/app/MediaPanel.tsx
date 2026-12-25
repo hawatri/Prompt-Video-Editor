@@ -1,6 +1,7 @@
 import { AudioLines, Film, Image, Plus, Replace, Scissors, Star, Upload } from "lucide-react";
 import { useState } from "react";
 import type { Asset } from "../../shared/model.ts";
+import { isDub } from "../../shared/dub.ts";
 import { AimPick } from "./Mention.tsx";
 import { addAsset } from "./actions.ts";
 import { isMedia } from "../../shared/model.ts";
@@ -16,7 +17,7 @@ export function MediaPanel() {
   const one = useStore((s) => (s.selection.length === 1 ? s.project!.clips.find((c) => c.id === s.selection[0]) : undefined));
   const fits = (a: Asset) => !!one && one.assetId !== a.id && a.status === "ready" && !a.role && (one.kind === "audio" ? a.hasAudio : (isMedia(one) || one.kind === "image" || one.kind === "nest") && a.kind !== "audio");
   const [q, setQ] = useState(""), [kind, setKind] = useState("all");
-  const list = p.assets.filter((a) => (kind === "all" || a.kind === kind) && a.name.toLowerCase().includes(q.toLowerCase()));
+  const list = p.assets.filter((a) => !isDub(a) && (kind === "all" || a.kind === kind) && a.name.toLowerCase().includes(q.toLowerCase()));
   return (
     <div className="media">
       {src ? <Source key={src.id} a={src} /> : null}

@@ -9,7 +9,7 @@ import { dir, emit, getProject } from "./store.ts";
 import { compilePartial, partialArgs } from "./motion.ts";
 import { type Happening, type Live, engines, helperModel, launch } from "./engines.ts";
 import { type EngineId, settings } from "./settings.ts";
-import { STILL, SYSTEM } from "./prompt.ts";
+import { STILL, SYSTEM, TRANSLATOR } from "./prompt.ts";
 import { templateNote } from "./templates.ts";
 
 export type RunEvent = { kind: "text"; text: string } | { kind: "tool"; id: string; label: string; status: "running" | "ok" | "error"; detail?: string };
@@ -58,6 +58,10 @@ const toolLabel = (name: string, input: any): string => {
     case "get_audio": return "Measuring pauses and beats";
     case "view_source": return input.times ? `Watching footage (${input.times.length} frames)` : "Watching footage";
     case "view_timeline": return input.times ? `Checking ${input.times.length} finished frames` : "Checking finished frames";
+    case "get_phrases_to_translate": return "Reading what is said";
+    case "save_translations": return input.phrases ? `Translating ${input.phrases.length} phrases` : "Translating";
+    case "list_voices": return "Looking for a voice";
+    case "dub_voice": return "Speaking the dub";
     case "check_edit": return "Checking the edit for mistakes";
     case "follow_person": return "Keeping the person in frame";
     case "build_cut": return input.segments ? `Cutting ${input.segments.length} segments` : "Planning the cut";
@@ -114,9 +118,10 @@ export async function startRun(o: { projectId: string; prompt: string; role?: st
   tokens.set(token, run.id);
 
   // Continue the conversation, unless another prompt is still using it.
-  const mains = before.filter((r) => !r.parentId && r.sessionId && (r.engine ?? "claude") === engine);
+  const mains = before.filter((r) => !r.parentId && r.role !== "Translator" && r.sessionId && (r.engine ?? "claude") === engine);
   const last = mains.at(-1);
-  const resume = !o.parentId && last && last.status !== "running" && last.status !== "error" ? last.sessionId : undefined;
+  const alone = run.role === "Translator"; // a small job of its own, outside the editing conversation
+  const resume = !o.parentId && !alone && last && last.status !== "running" && last.status !== "error" ? last.sessionId : undefined;
 
   const prompt = [
     o.crew ? "" : o.parentId ? `You are the ${run.role} on a team.${CREW.find((c) => c.role === run.role) ? ` Your part is ${CREW.find((c) => c.role === run.role)!.area}` : ""} The lead's brief follows. Do only this part, then report in one or two sentences.` : "",
@@ -184,7 +189,7 @@ export async function startRun(o: { projectId: string; prompt: string; role?: st
   };
   procs.set(run.id, { stop: () => {}, done: Promise.resolve() });
   try {
-    const job = await launch(engine, { id: run.id, system: project.still ? SYSTEM + STILL : SYSTEM, prompt, url: `http://127.0.0.1:${process.env.EDITOR_PORT}/mcp/${token}`, model, resume, on });
+    const job = await launch(engine, { id: run.id, system: alone ? TRANSLATOR : project.still ? SYSTEM + STILL : SYSTEM, prompt, url: `http://127.0.0.1:${process.env.EDITOR_PORT}/mcp/${token}`, model, resume, on });
     procs.set(run.id, job);
     job.done.then(() => finish(), (e: Error) => finish(e.message));
     if (run.status !== "running") job.stop(); // stopped while it was starting

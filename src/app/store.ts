@@ -42,7 +42,7 @@ type State = {
   source: string | null; marks: Record<string, [number, number]>; // the file being looked at, and the part marked in each, in seconds
   menu: { x: number; y: number; clip: string | null; track?: string } | null;
   compose: string; // a request put into the agent box for the person to send
-  welcome: boolean; dialog: "palette" | "keys" | "storage" | "settings" | "templates" | "check" | null;
+  welcome: boolean; dialog: "palette" | "keys" | "storage" | "settings" | "templates" | "check" | "translate" | "dub" | null;
   templates: Template[]; // editing styles that can be picked or mentioned
   out: Partial<Record<Pane, boolean>>; // panes that are in windows of their own
   config: Config | null;
@@ -103,7 +103,7 @@ export function notify(text: string, bad = false) {
 }
 
 // These work on the main timeline only; the server does not know which nested clip is open here.
-const MAIN_ONLY = /\/(process|pitch|freeze|scenes|sounds|stock|image|cutout|library(\/\w+)?)$/;
+const MAIN_ONLY = /\/(process|pitch|freeze|scenes|sounds|stock|image|cutout|dub|undub|library(\/\w+)?)$/;
 export async function api<T = unknown>(url: string, body?: unknown): Promise<T> {
   if (state.inside.length && body !== undefined && url.startsWith("/projects/") && MAIN_ONLY.test(url)) throw new Error("Go back to the main timeline to do this");
   const r = await fetch("/api" + url, body === undefined ? undefined : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
@@ -138,7 +138,7 @@ export function goInside(path: State["inside"]) {
   seek(at - offset());
 }
 // What belongs to the whole video goes there as it is; the rest is wrapped for the nested clip that is open.
-const WHOLE = ["project", "word", "words", "addAsset", "assetRole", "deleteAsset"];
+const WHOLE = ["project", "word", "words", "translate", "addAsset", "assetRole", "deleteAsset"];
 const wrap = (ops: Op[]): Op[] => (ops.every((o) => WHOLE.includes(o.type)) ? ops : state.inside.reduceRight<Op[]>((l, x) => [{ type: "inside", id: x.id, ops: l }], ops));
 /** Keep the clips an edit did not touch as they were, so only what changed is drawn again. */
 function settle(next: Project, old: Project): Project {

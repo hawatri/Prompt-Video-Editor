@@ -1,5 +1,7 @@
 import { Diamond } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
+import { langName } from "../../shared/scripts.ts";
+import { languagesOf } from "../../shared/translate.ts";
 import { type Animatable, type Clip, NEUTRAL, CAPTION_STYLES, FONTS, TEXT_ANIMATIONS, TEXT_STYLES, TRANSITIONS, clipEnd, isMedia, projectDuration, valueAt } from "../../shared/model.ts";
 import { RAMPS } from "../../shared/auto.ts";
 import { rampSlices } from "../../shared/ops.ts";
@@ -153,6 +155,7 @@ export function Inspector() {
         {(now === "text" || now === "video") && visual && c.kind !== "adjust" && c.trackId !== p.tracks.find((t) => t.kind === "visual")?.id ? <Behind c={c} /> : null}
         {now === "text" ? <section>
           {c.kind !== "captions" ? <Area value={c.text ?? ""} onSet={(text) => up({ text }, "Edit text")} /> : null}
+          {c.kind === "captions" && (c.lang || languagesOf(p).length) ? <div className="field"><label><span>Language</span><select value={c.lang ?? ""} onChange={(e) => up({ lang: e.target.value, name: e.target.value ? `Captions (${langName(e.target.value)})` : "Captions" }, "Caption language")}><option value="">As spoken</option>{[...new Set([...languagesOf(p), ...(c.lang ? [c.lang] : [])])].map((l) => <option key={l} value={l}>{langName(l)}</option>)}</select></label></div> : null}
           {c.kind === "motion" ? null : <>
             <Pick label="Style" value={c.textStyle ?? (c.kind === "text" ? "bold" : "highlight")} options={c.kind === "text" ? TEXT_STYLES : CAPTION_STYLES} onSet={(textStyle) => up({ textStyle }, "Text style")} />
             {c.kind === "text" ? <Pick label="Animation" value={c.animation ?? "rise"} options={TEXT_ANIMATIONS} onSet={(animation) => up({ animation }, "Text animation")} />

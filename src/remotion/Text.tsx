@@ -1,6 +1,8 @@
 import { type CSSProperties, useMemo } from "react";
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
 import { captionLines } from "../../shared/captions.ts";
+import { gap, isRtl, unspaced } from "../../shared/scripts.ts";
+import { useFonts } from "./scripts.ts";
 import type { Clip, Project } from "../../shared/model.ts";
 
 const heavy = (font: string) => (font === "Anton" || font === "Bebas Neue" ? 400 : font === "Playfair Display" || font === "Caveat" ? 700 : 800);
@@ -44,6 +46,8 @@ export const Captions = ({ clip: c, project }: { clip: Clip; project: Project })
   const f = useCurrentFrame() + c.start;
   const { fps, width, height } = useVideoConfig();
   const lines = useMemo(() => captionLines(project, c), [project, c]);
+  const all = useMemo(() => lines.map((l) => l.words.map((w) => w.t).join(" ")).join(" "), [lines]);
+  const extra = useFonts(all, c.lang ?? project.assets.find((a) => a.id === lines[0]?.words[0].assetId)?.transcript?.language, heavy(c.font ?? "Poppins"));
   const line = lines.find((l) => f >= l.from - 0.5 && f < l.to);
   if (!line) return null;
   const kind = c.textStyle ?? "highlight", font = c.font ?? "Poppins", accent = c.accent ?? "#ffd23f";
@@ -53,13 +57,14 @@ export const Captions = ({ clip: c, project }: { clip: Clip; project: Project })
   line.words.forEach((w, i) => { if (f >= w.from - 0.5) active = i; });
   return (
     <AbsoluteFill style={{ alignItems: "center", justifyContent: "center", padding: `0 ${width * 0.08}px` }}>
-      <div style={{
-        fontFamily: `"${font}", Poppins, sans-serif`, fontWeight: heavy(font), fontSize: size, lineHeight: 1.22, textAlign: "center", color: c.color ?? "#fff",
+      <div dir={isRtl(line.words.map((w) => w.t).join(" ")) ? "rtl" : undefined} style={{
+        ...(c.lang ? { textWrap: "balance" } : {}),
+        fontFamily: `"${font}", Poppins, ${extra}sans-serif`, fontWeight: heavy(font), fontSize: size, lineHeight: 1.22, textAlign: "center", color: c.color ?? "#fff",
         textShadow: kind === "box" ? undefined : `${shadow(size)}, 0 0 ${size * 0.05}px rgba(0,0,0,.8)`, transform: `scale(${0.92 + 0.08 * pop})`,
         ...(kind === "box" ? { background: "rgba(12,12,14,.86)", padding: `${size * 0.22}px ${size * 0.45}px`, borderRadius: size * 0.22 } : {}),
       }}>
         {line.words.map((w, i) => (
-          <span key={i} style={{ color: (kind === "highlight" || kind === "box") && i === active ? accent : undefined }}>{(c.uppercase ? w.t.toUpperCase() : w.t) + (i < line.words.length - 1 ? " " : "")}</span>
+          <span key={i} style={{ ...(unspaced(w.t) ? { display: "inline-block", whiteSpace: "pre" } : {}), color: (kind === "highlight" || kind === "box") && i === active ? accent : undefined }}>{(c.uppercase ? w.t.toUpperCase() : w.t) + (i < line.words.length - 1 ? gap(w.t, line.words[i + 1].t) : "")}</span>
         ))}
       </div>
     </AbsoluteFill>

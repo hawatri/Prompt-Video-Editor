@@ -18,7 +18,7 @@ export const CREW = [
 ] as const;
 /** What people see: a meme name, and the job in small letters. The roles above stay the names agents work with. */
 export const MEMES: Record<string, [name: string, task: string]> = {
-  "Lead editor": ["Gigachad", "lead editor"], Editor: ["Chill Guy", "editor"], "Thumbnail designer": ["Surprised Pikachu", "thumbnails"],
+  "Lead editor": ["Gigachad", "lead editor"], Editor: ["Chill Guy", "editor"], "Thumbnail designer": ["Surprised Pikachu", "thumbnails"], Translator: ["Confused Travolta", "translation"],
   Colourist: ["Doge", "colour"], "Motion designer": ["Nyan Cat", "titles and graphics"], "Sound designer": ["Keyboard Cat", "sound and music"], "Caption artist": ["Yapper", "captions"],
   "Effects artist": ["Dramatic Chipmunk", "effects and transitions"], "Callout designer": ["Pointing Spider-Man", "callouts"], "Continuity checker": ["This Is Fine Dog", "checks every cut"],
 };

@@ -46,7 +46,7 @@ const line: (() => void)[] = [];
 const MANY = Math.max(2, Math.min(4, Math.floor(cpus().length / 6)));
 export function renderFrame(project: Project, frame: number, longEdge = 720, format: "jpeg" | "png" = "jpeg"): Promise<Buffer> {
   const at = Math.max(0, Math.min(projectDuration(project) - 1, Math.round(frame)));
-  const key = createHash("sha1").update(JSON.stringify([at, longEdge, format, { ...project, updatedAt: 0, markers: 0, name: "", assets: project.assets.map((a) => [a.id, a.proxy, a.transcript?.words, a.people]) }])).digest("hex");
+  const key = createHash("sha1").update(JSON.stringify([at, longEdge, format, { ...project, updatedAt: 0, markers: 0, name: "", assets: project.assets.map((a) => [a.id, a.proxy, a.transcript?.words, a.people, a.translations]) }])).digest("hex");
   const had = seen.get(key);
   if (had) return had;
   const job = (async () => {
@@ -119,7 +119,7 @@ export const FORMATS = {
   gif: { ext: "gif", codec: "gif" }, wav: { ext: "wav", codec: "wav" }, mp3: { ext: "mp3", codec: "mp3" },
 } as const;
 export type Format = keyof typeof FORMATS | "srt" | "edl" | "premiere" | "resolve";
-export type ExportOptions = { format: Format; quality: "draft" | "good" | "best"; scale: number; fps?: number; range: boolean; captions: boolean; level?: boolean };
+export type ExportOptions = { format: Format; quality: "draft" | "good" | "best"; scale: number; fps?: number; range: boolean; captions: boolean; level?: boolean; lang?: string }; // lang: subtitles in a translation
 /** Is an export of this project using its kept pieces right now? */
 export const exporting = (pid: string) => listExports(pid).some((x) => x.status === "running");
 
@@ -229,7 +229,7 @@ export async function startExport(project: Project, o: ExportOptions, auto = fal
   const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
   const safe = project.name.replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, 60) || "video";
   const handoff = o.format === "premiere" || o.format === "resolve";
-  const x: Export = { id: uid("x"), name: handoff ? `${safe} for ${o.format === "premiere" ? "Premiere" : "Resolve"} ${stamp}` : `${safe} ${stamp}${{ hevc: " H265", prores: " ProRes", alpha: " transparent" }[o.format as string] ?? ""}.${o.format in FORMATS ? FORMATS[o.format as "mp4"].ext : o.format}`, status: "running", progress: 0, stage: "Preparing", folder: handoff, at: Date.now(), ...(auto ? { auto } : {}) };
+  const x: Export = { id: uid("x"), name: handoff ? `${safe} for ${o.format === "premiere" ? "Premiere" : "Resolve"} ${stamp}` : `${safe} ${stamp}${o.format === "srt" && o.lang ? `.${o.lang}` : ""}${{ hevc: " H265", prores: " ProRes", alpha: " transparent" }[o.format as string] ?? ""}.${o.format in FORMATS ? FORMATS[o.format as "mp4"].ext : o.format}`, status: "running", progress: 0, stage: "Preparing", folder: handoff, at: Date.now(), ...(auto ? { auto } : {}) };
   // two in the same second (a double click, or one by hand while one starts by itself) must not share a file
   for (let i = 2, n = x.name; listExports(project.id).some((y) => y.name === x.name); i++) x.name = n.replace(/(\.\w+)?$/, (e) => ` ${i}${e}`);
   exportsByProject.set(project.id, [x, ...listExports(project.id)]);
@@ -247,7 +247,7 @@ export async function startExport(project: Project, o: ExportOptions, auto = fal
   void (async () => {
     await mkdir(dir(project.id, "exports"), { recursive: true });
     if (o.format in FORMATS && peoplePending(project)) { tick(0, "Cutting out the person"); await peopleDone(project.id, 3_600_000, () => stopped); if (stopped) throw new Error("Cancelled"); const now = await getProject(project.id); project = { ...project, assets: project.assets.map((a) => ({ ...a, people: now.assets.find((x) => x.id === a.id)?.people })) }; }
-    if (o.format === "srt") await writeFile(out, "\ufeff" + toSrt(project), "utf8");
+    if (o.format === "srt") await writeFile(out, "\ufeff" + toSrt(project, o.lang), "utf8");
     else if (o.format === "edl") await writeFile(out, toEdl(project));
     else if (handoff) await handOff(project, out, tick, cancelSignal, () => stopped);
     else {

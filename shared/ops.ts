@@ -1,7 +1,8 @@
 import { AIMS, type Aim, BLENDS } from "./model.ts";
 import { LOOKS } from "./looks.ts";
+import { isLang, mergeSegments } from "./translate.ts";
 import {
-  type Angle, type Animatable, type Asset, type Clip, type Keyframe, type Project, type Track, type Word,
+  type Angle, type Animatable, type Asset, type Clip, type Keyframe, type Project, type Segment, type Track, type Word,
   allClips, clipEnd, hasSource, inner, isMedia, mainTrack, nestLength, sourceTime, trackKindFor, uid,
 } from "./model.ts";
 
@@ -31,6 +32,7 @@ export type Op =
   | { type: "addAsset"; asset: Asset }
   | { type: "moveTrack"; id: string; by: 1 | -1 }
   | { type: "words"; assetId: string; words: Word[] }
+  | { type: "translate"; assetId: string; lang: string; segs: (Pick<Segment, "from" | "to" | "t"> & { src?: string })[] | null } // null forgets the language
   | { type: "split"; ids: string[]; frame: number }
   | { type: "delete"; ids: string[]; ripple?: boolean }
   | { type: "cutRange"; from: number; to: number }
@@ -249,6 +251,8 @@ function checkClip(p: Project, c: Clip) {
     c[k] = c[k]!.map((v) => Math.min(1, Math.max(-1, v))) as [number, number, number];
   }
   if (c.behind !== undefined) { if (c.behind && c.kind !== "audio" && c.kind !== "adjust") c.behind = true; else delete c.behind; }
+  if (c.lang !== undefined && (c.kind !== "captions" || !c.lang)) delete c.lang;
+  if (c.lang && !isLang(c.lang)) fail(`"${c.lang}" is not a language code`);
   if (c.crop) for (const k of ["l", "t", "r", "b"] as const) c.crop[k] = Math.min(0.95, Math.max(0, Number(c.crop[k]) || 0));
   if (c.blend !== undefined && !(BLENDS as readonly string[]).includes(c.blend)) fail(`No blend mode "${c.blend}"`);
   if (c.look !== undefined && !(c.look in LOOKS)) fail(`No look "${c.look}". Available: ${Object.keys(LOOKS).join(", ")}`);
@@ -316,6 +320,7 @@ function applyOne(p: Project, op: Op): string[] {
       const c = unlocked(p, clip(p, op.id));
       const { id: _i, kind: _k, trackId, ...patch } = op.patch;
       Object.assign(c, patch);
+      if (c.dubbed !== undefined && patch.volume !== undefined && patch.dubbed === undefined) delete c.dubbed; // set by hand: that is its volume now
       if (trackId && trackId !== c.trackId) {
         if (track(p, trackId).kind !== trackKindFor(c.kind)) fail("Wrong track type for this clip");
         c.trackId = trackId;
@@ -450,6 +455,14 @@ function applyOne(p: Project, op: Op): string[] {
       const a = p.assets.find((x) => x.id === op.assetId) ?? fail("No such media");
       a.transcript = { language: a.transcript?.language ?? "", words: op.words };
       a.transcriptStatus = "done";
+      return [];
+    }
+    case "translate": {
+      const a = p.assets.find((x) => x.id === op.assetId) ?? fail("No such media");
+      if (!isLang(op.lang)) fail(`"${op.lang}" is not a language code`);
+      const all = { ...a.translations };
+      if (op.segs) try { all[op.lang] = mergeSegments(a, op.lang, op.segs); } catch (e) { fail((e as Error).message); } else delete all[op.lang];
+      if (Object.keys(all).length) a.translations = all; else delete a.translations;
       return [];
     }
     case "split": {
@@ -699,10 +712,11 @@ function applyOne(p: Project, op: Op): string[] {
       c.link ??= uid("l");
       const n = makeClip(p, {
         link: c.link, kind: "audio", assetId: c.assetId, start: c.start, duration: c.duration, srcIn: c.srcIn, speed: c.speed,
-        volume: c.volume, trackId, keyframes: kf ? { volume: structuredClone(kf) } : undefined, fadeIn: c.fadeIn, fadeOut: c.fadeOut,
+        volume: c.volume, trackId, keyframes: kf ? { volume: structuredClone(kf) } : undefined, fadeIn: c.fadeIn, fadeOut: c.fadeOut, dubbed: c.dubbed,
       });
       p.clips.push(n);
       c.volume = 0;
+      delete c.dubbed;
       if (c.keyframes) delete c.keyframes.volume;
       return [n.id];
     }
@@ -782,7 +796,7 @@ function applyOne(p: Project, op: Op): string[] {
   }
 }
 
-const MEDIA_OPS = ["words", "word", "assetRole", "deleteAsset", "inside"];
+const MEDIA_OPS = ["words", "word", "translate", "assetRole", "deleteAsset", "inside"];
 /** Apply edits to a copy. All of them succeed or none do. `quick` shares the media list with the
  *  original where no edit touches it: transcripts are long, and a drag does this on every move. */
 export function applyOps(project: Project, ops: Op[], quick = false): { project: Project; ids: string[] } {

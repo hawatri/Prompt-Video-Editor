@@ -23,6 +23,8 @@ import { insertSaved, listSaved } from "./library.ts";
 import { addSound, searchSounds } from "./sfx.ts";
 import { reframe } from "./reframe.ts";
 import { reviewProject } from "./review.ts";
+import { languageTools } from "./translate.ts";
+import { isDub } from "../shared/dub.ts";
 import { reviewText } from "../shared/review.ts";
 import { snapCut } from "./analysis.ts";
 import { hurry, levels, sourceFrame, transcribe } from "./media.ts";
@@ -44,7 +46,9 @@ const asset = (p: Project, id: string): Asset => {
 export function describe(p: Project): string {
   const s = (f: number) => n(f / p.fps).toFixed(3);
   const out = [`${p.still ? "STILL PICTURE " : ""}"${p.name}" ${p.width}x${p.height} @ ${p.fps}fps (1 frame = ${n(1 / p.fps, 4)}s), length ${p.clips.length ? s(projectDuration(p)) : 0}s`, "", "MEDIA"];
-  for (const a of [...p.assets].sort((x, y) => +!!x.role - +!!y.role))
+  const dubs = p.assets.filter(isDub).length;
+  if (dubs) out.push(`(${dubs} sounds of the dubbed voice, made by dub_voice)`);
+  for (const a of p.assets.filter((x) => !isDub(x)).sort((x, y) => +!!x.role - +!!y.role))
     out.push((a.role ? `REFERENCE, style guide only${a.aim ? `, for its ${AIMS[a.aim].toLowerCase()}` : ""}: ` : "") + (`${a.id} ${a.kind} "${a.name}" ${a.kind === "image" ? "" : n(a.duration, 2) + "s "}${a.width ? `${a.width}x${a.height} ` : ""}${a.bpm ? a.bpm + "bpm " : ""}` +
       `[${a.status}${a.kind === "video" && !a.hasAudio ? ", no sound" : ""}${a.transcriptStatus ? ", transcript " + a.transcriptStatus : ""}]`));
   if (!p.assets.length) out.push("(none imported)");
@@ -61,6 +65,8 @@ export function describe(p: Project): string {
       for (const k of ["x", "y", "rotation"] as const) if (c[k]) bits.push(`${k} ${c[k]}`);
       if (c.scale !== 1) bits.push(`scale ${c.scale}`);
       if (c.opacity !== 1) bits.push(`opacity ${c.opacity}`);
+      if (c.lang) bits.push(`language ${c.lang}`);
+      if (c.dubbed !== undefined) bits.push("turned down under the dubbed voice");
       if (c.look && c.look !== "none") bits.push(`look ${c.look} ${c.lookStrength ?? 1}`);
       if (c.behind) bits.push({ none: "behind person, but no picture is under it", waiting: "behind person (cut-out being made)", empty: "behind person, but nobody was found there", ready: "behind person" }[behindState(p, c)]);
       if (c.groupId) bits.push(`group ${c.groupId}`);
@@ -112,6 +118,7 @@ const look = {
   font: z.enum(FONTS).optional().describe("Poppins also covers Hindi/Devanagari"), font_size: z.number().optional().describe("px at project resolution"),
   text_style: z.enum([...new Set([...TEXT_STYLES, ...CAPTION_STYLES])] as [string, ...string[]]).optional().describe(`text: ${TEXT_STYLES.join(", ")}. captions: ${CAPTION_STYLES.join(", ")}`),
   animation: z.enum(TEXT_ANIMATIONS).optional(), words_per_line: z.number().int().min(1).max(12).optional(), uppercase: z.boolean().optional(),
+  language: z.string().optional().describe("captions: show this translation, e.g. hi. Empty = the words as spoken. Needs save_translations"),
 };
 type Look = { [K in keyof typeof look]?: z.infer<(typeof look)[K]> };
 const toPatch = (l: Look, fps: number): Partial<Clip> => {
@@ -124,7 +131,7 @@ const toPatch = (l: Look, fps: number): Partial<Clip> => {
     behind: l.behind_person, outline: l.outline, outlineColor: l.outline_color, blend: l.blend, flipX: l.flip_x, flipY: l.flip_y, disabled: l.disabled, crop: l.crop, mask: (l.mask === null ? undefined : l.mask) as Clip["mask"], chroma: (l.chroma === null ? undefined : l.chroma) as Clip["chroma"],
     temperature: l.temperature, tint: l.tint, hue: l.hue, vignette: l.vignette, grain: l.grain, sharpen: l.sharpen, lift: l.lift as Clip["lift"], gamma: l.gamma as Clip["gamma"], gain: l.gain as Clip["gain"],
     look: l.look, lookStrength: l.look_strength, brightness: l.brightness, contrast: l.contrast, saturation: l.saturation, blur: l.blur,
-    wordsPerLine: l.words_per_line, uppercase: l.uppercase,
+    wordsPerLine: l.words_per_line, uppercase: l.uppercase, lang: l.language,
   };
   const clean: Partial<Clip> = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
   if (l.mask === null) clean.mask = undefined;
@@ -437,6 +444,8 @@ export async function createTools(run: Run) {
   server.registerTool("check_edit", { description: "Measure the whole edit for mistakes: black frames, clipped words, stray frames, text that is gone before it can be read or runs out of the frame, text on captions, loud music under speech, missing sound, long pauses, repeats. Quick and free. Run it before you say you are done, fix the faults, and run it once more.", ...ro },
     guard(async () => { const p = await getProject(pid); return text(reviewText(p, await reviewProject(p))); }));
 
+  languageTools(server, { run, point, did, mayEdit, guard });
+
   server.registerTool("follow_person", { description: "Keep the people in view in clips whose footage is wider or taller than the video, for example 16:9 talking heads in a vertical video. Finds them in the footage and sets the framing (pan_x or pan_y), moving calmly when they move and jumping with shot changes. Do it after the cut is made; later trims keep it right. About 1s per 5s of footage.",
     inputSchema: { clips: z.array(z.string()).min(1).describe("video or image clip ids") } },
     guard(async ({ clips }) => {
@@ -660,6 +669,6 @@ The code must define \`Graphic\`, a function component. No imports. In scope: Re
       }));
   }
   // A thumbnail needs none of the tools for time and sound.
-  if (thumb) for (const t of ["get_transcript", "transcribe", "get_audio", "study_reference", "build_cut", "remove_pauses", "search_sounds", "collect_sound", "add_sound", "process_media", "auto_edit"]) made.get(t)?.disable();
+  if (thumb) for (const t of ["get_transcript", "transcribe", "get_audio", "study_reference", "build_cut", "remove_pauses", "search_sounds", "collect_sound", "add_sound", "process_media", "auto_edit", "get_phrases_to_translate", "save_translations", "list_voices", "dub_voice"]) made.get(t)?.disable();
   return server;
 }

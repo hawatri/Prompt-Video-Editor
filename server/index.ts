@@ -15,6 +15,10 @@ import { exportPrefs, publicSettings, saveSettings, settings } from "./settings.
 import { cutPeople, getPersonModel, peopleState, personReady, retryPeople } from "./people.ts";
 import { reframe } from "./reframe.ts";
 import { reviewProject } from "./review.ts";
+import { dub, dubInfo, removeDub, sample } from "./dub.ts";
+import { languageState, startTranslation } from "./translate.ts";
+import { noVoice, voiceFile, voicesFolder, voicesFor } from "./voices.ts";
+import { isLang } from "../shared/scripts.ts";
 import { addStock, searchStock } from "./stock.ts";
 import { templates, templatesFolder } from "./templates.ts";
 import { family, listRuns, onFinished, runForToken, startRun, stopAll, stopRun } from "./agents.ts";
@@ -103,7 +107,7 @@ app.post("/api/runs/:run/stop", h(async (req) => stopRun(req.params.run)));
 app.post("/api/projects/:id/runs/:run/undo", h((req) => undoRun(req.params.id, family(req.params.run))));
 app.post("/api/projects/:id/export", h(async (req) => {
   const o = exportPrefs((await settings()).export, req.body); // what the request leaves out is as chosen on the Deliver page
-  return startExport(await getProject(req.params.id), { ...o, format: o.format as Format, range: !!req.body.range });
+  return startExport(await getProject(req.params.id), { ...o, format: o.format as Format, range: !!req.body.range, ...(req.body.lang ? { lang: code(req.body.lang) } : {}) });
 }));
 app.post("/api/projects/:id/duplicate", h(async (req) => { const p = await duplicateProject(req.params.id); return { id: p.id, name: p.name }; }));
 app.post("/api/projects/:id/reveal", h(async (req) => {
@@ -116,6 +120,14 @@ app.post("/api/projects/:id/process", h((req) => processMedia(req.params.id, req
 app.post("/api/projects/:id/freeze", h((req) => freeze(req.params.id, String(req.body.clip), Number(req.body.frame), 1.5, "you")));
 app.post("/api/projects/:id/reframe", h((req) => reframe(req.params.id, (req.body.clips ?? []).map(String), "you")));
 app.get("/api/projects/:id/review", h(async (req) => reviewProject(await getProject(req.params.id))));
+const code = (x: unknown) => { if (x && !isLang(x)) throw new EditError("Choose a language"); return x ? String(x) : ""; };
+app.get("/api/projects/:id/languages", h((req) => languageState(req.params.id)));
+app.post("/api/projects/:id/translate", h((req) => startTranslation(req.params.id, code(req.body.lang), ["replace", "none"].includes(req.body.show) ? req.body.show : "under", req.body.model || undefined)));
+app.get("/api/projects/:id/dub", h(async (req) => { const info = await dubInfo(req.params.id, code(req.query.lang)), voices = await voicesFor(info.lang); return { ...info, voices, note: voices.length ? "" : noVoice(info.lang) }; }));
+app.post("/api/projects/:id/dub", h((req) => dub(req.params.id, { lang: code(req.body.lang), voice: req.body.voice ? String(req.body.voice) : undefined, level: Number(req.body.level) }, "you")));
+app.post("/api/projects/:id/undub", h((req) => removeDub(req.params.id, "you")));
+app.post("/api/projects/:id/voice", h(async (req) => ({ file: await sample(req.params.id, code(req.body.lang), String(req.body.voice)) })));
+app.get("/api/voices/:file", (req, res, next) => { try { res.sendFile(path.basename(voiceFile(req.params.file)), { root: voicesFolder }); } catch (e) { next(e); } });
 app.post("/api/projects/:id/scenes", h(async (req) => ({ cuts: await splitScenes(req.params.id, String(req.body.clip), "you") })));
 app.get("/api/projects/:id/frame/:frame", (req, res, next) => {
   const jpg = req.query.format === "jpg", small = Math.min(1280, Number(req.query.w) || 0);
