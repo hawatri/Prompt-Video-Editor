@@ -63,7 +63,8 @@ const node = path.join(stage, "runtime", exe("node"));
 for (const n of ["ffmpeg", "ffprobe"]) console.log("   " + execFileSync(path.join(stage, "bin", exe(n)), ["-version"]).toString().split("\n")[0]);
 
 say("Packages");
-if (!has("--no-modules")) run(win ? "npm.cmd" : "npm", ["ci", "--omit=dev", "--no-audit", "--no-fund"], { cwd: app, shell: win });
+// a slow moment of the network should not cost the whole build
+for (let i = 1; !has("--no-modules"); i++) try { run(win ? "npm.cmd" : "npm", ["ci", "--omit=dev", "--no-audit", "--no-fund", "--fetch-retries=5"], { cwd: app, shell: win }); break; } catch (e) { if (i === 3) throw e; console.log(`   Trying again (${i + 1} of 3)`); }
 if (arg("--browser")) cpSync(arg("--browser"), path.join(app, "node_modules", ".remotion"), { recursive: true });
 
 say("The page and the renderer");

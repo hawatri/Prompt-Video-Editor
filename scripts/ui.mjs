@@ -63,13 +63,13 @@ function kit(page, browser) {
     drag: async (x0, y0, x1, y1, steps = 8) => { await page.move(x0, y0); await page.down(); for (let i = 1; i <= steps; i++) { await page.move(x0 + ((x1 - x0) * i) / steps, y0 + ((y1 - y0) * i) / steps); await wait(16); } await page.up(); },
     key: (k) => page.key(k),
     /** Replace what is in a field and leave it. */
-    fill: async (sel, text, value) => { await t.click(sel, text); await page.key("Ctrl+A"); await page.type(String(value)); await page.key("Enter"); },
+    fill: async (sel, text, value) => { await t.click(sel, text); await t.all(); await page.type(String(value)); await page.key("Enter"); },
     /** The number field of the inspector with this label. */
     field: async (label, value) => {
       const p = await until(`the field ${label}`, () => page.js((l) => { const f = [...document.querySelectorAll(".right .field, .right .slider")].find((e) => e.querySelector("label > span")?.innerText === l)?.querySelector("input:not([type=range]), textarea"); f?.scrollIntoView({ block: "center" }); const r = f?.getBoundingClientRect(); return r && { x: r.left + r.width / 2, y: r.top + r.height / 2, v: f.value }; }, label));
       if (value === undefined) return p.v;
       await page.move(p.x, p.y); await page.down(); await page.up();
-      await page.key("Ctrl+A"); await page.type(String(value)); await page.key("Enter");
+      await t.all(); await page.type(String(value)); await page.key("Enter");
     },
     /** The saved project, as it is on disk. */
     project: () => JSON.parse(readFileSync(path.join(file("projects"), readdirSync(file("projects")).find((f) => f.endsWith(t.id)), "project.json"), "utf8")),
@@ -89,12 +89,16 @@ function kit(page, browser) {
       throw new Error(`The playhead does not reach frame ${f} (${fps} fps)`);
     },
     /** Run a command by its name, through the command search. */
-    command: async (label) => {
+    /** Select everything in the field. The key for it differs between systems. */
+    all: () => page.js(() => document.activeElement.select()),
+    command: async (label, maybe) => {
       await page.key("Ctrl+K");
       await t.see('.dialog[aria-label="Search commands"] input');
       await page.type(label);
       await until(`the command ${label}`, () => page.js((l) => [...document.querySelectorAll(".results button span")].some((e) => e.innerText === l), label), 5);
       await page.js((l) => [...document.querySelectorAll(".results button")].find((e) => e.querySelector("span").innerText === l).scrollIntoView({ block: "center" }), label);
+      // What was possible a moment ago may not be any more, such as Redo after another edit.
+      if (maybe && (await page.js((l) => [...document.querySelectorAll(".results button")].find((e) => e.querySelector("span").innerText === l).disabled, label))) { await page.key("Esc"); return false; }
       const p = await page.js((l) => { const r = [...document.querySelectorAll(".results button")].find((e) => e.querySelector("span").innerText === l).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, label);
       await page.move(p.x, p.y); await page.down(); await page.up();
       await t.gone('.dialog[aria-label="Search commands"]');
@@ -178,7 +182,7 @@ const STEPS = [
   { name: "A title", needs: START, run: async (t) => {
     await t.key("Esc"); await t.seek(10); await t.key("T");
     await t.saved("the title", (p) => p.clips.some((c) => c.kind === "text"));
-    await t.click(".right [role=tab]", "Text"); await t.click(".right textarea"); await t.key("Ctrl+A"); await t.page.type("Hello there"); await t.click(".right h2");
+    await t.click(".right [role=tab]", "Text"); await t.click(".right textarea"); await t.all(); await t.page.type("Hello there"); await t.click(".right h2");
     await t.saved("the new words", (p) => p.clips.some((c) => c.text === "Hello there"));
     await t.until("the words in the picture", () => t.js(() => /Hello/.test(document.querySelector(".screen").innerText.replace(/\s+/g, ""))));
   } },
@@ -352,7 +356,7 @@ const STEPS = [
         done.add(k);
         const bad = page.problems.length;
         try {
-          await t.command(c.label);
+          if ((await t.command(c.label, true)) === false) { done.delete(k); await t.gone(".dialog"); continue; }
           if (twice.test(c.label)) { await wait(c.label.startsWith("Record") ? 2000 : 80); await t.command(c.label); }
           if (c.label.startsWith("Record")) { await t.saved("the recording on the timeline", (p) => p.clips.some((x) => /^Voice-over/.test(x.name)), 20); await t.saved("the recording to be prepared", (p) => p.assets.every((x) => x.status !== "processing"), 30); }
           await wait(60);
