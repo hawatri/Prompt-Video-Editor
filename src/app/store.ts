@@ -7,6 +7,7 @@ import type { Run } from "../../server/agents.ts";
 import type { CacheState } from "../../server/cache.ts";
 import type { Export } from "../../server/render.ts";
 
+import type { Shot } from "./TwoUp.tsx";
 import type { PeopleState } from "../../server/people.ts";
 import type { Template } from "../../server/templates.ts";
 export type { Run, Export, Template };
@@ -31,6 +32,10 @@ type State = {
   drafts: Record<string, Draft>; // graphics being written right now, by run
   tool: "select" | "blade" | "trim"; workspace: Workspace; bin: string; layout: Layout;
   guides: boolean; loop: boolean; rate: number; follow: boolean; tall: boolean; library: number;
+  insert: boolean; // dropping on a clip pushes it aside instead of replacing it
+  curves: boolean; heights: Record<string, number>; // track heights, by project and track
+  twoUp: [Shot, Shot] | null; // the pictures on both sides of a cut being trimmed
+  source: string | null; marks: Record<string, [number, number]>; // the file being looked at, and the part marked in each, in seconds
   menu: { x: number; y: number; clip: string | null } | null;
   compose: string; // a request put into the agent box for the person to send
   welcome: boolean; dialog: "palette" | "keys" | "storage" | "settings" | "templates" | null;
@@ -46,12 +51,12 @@ let state: State = {
   project: null, draft: null, replay: null, undo: null, redo: null, undoRun: null, runs: [], exports: [], selection: [], playing: false, ripple: true, snap: true,
   pxPerSec: 80, flash: { ids: [], key: 0 }, notice: null, connected: false, uploads: [],
   drafts: {}, tool: "select", workspace: "edit", bin: "media", layout: saved("layout", { agent: 300, bin: 290, side: 290, time: 330, showAgent: true, showBin: true, showSide: true, showTime: true, showPreview: true }),
-  guides: false, loop: false, rate: 1, follow: true, tall: false, library: 0, menu: null, dialog: null, ask: null, busy: null, recording: false, cache: null, people: {}, out: {}, config: null, compose: "", welcome: true, templates: [],
+  guides: false, loop: false, rate: 1, follow: true, tall: false, library: 0, insert: true, curves: false, heights: saved("heights", {}), twoUp: null, source: null, marks: {}, menu: null, dialog: null, ask: null, busy: null, recording: false, cache: null, people: {}, out: {}, config: null, compose: "", welcome: true, templates: [],
 };
 const subs = new Set<() => void>();
 export const get = () => state;
 // What all windows of a project share.
-const SHARED = ["selection", "tool", "ripple", "snap", "playing", "loop", "rate", "guides", "follow", "workspace"] as const;
+const SHARED = ["selection", "tool", "ripple", "snap", "insert", "twoUp", "playing", "loop", "rate", "guides", "follow", "workspace"] as const;
 let echo = false;
 export const set = (patch: Partial<State>) => {
   const old = state;
@@ -100,6 +105,7 @@ export async function api<T = unknown>(url: string, body?: unknown): Promise<T> 
   return j;
 }
 export const setLayout = (l: Partial<Layout>) => { set({ layout: { ...state.layout, ...l } }); localStorage.setItem("layout", JSON.stringify(state.layout)); };
+export const setHeight = (track: string, h: number | null) => { const { [track]: _old, ...rest } = state.heights; set({ heights: h === null ? rest : { ...rest, [track]: h } }); localStorage.setItem("heights", JSON.stringify(state.heights)); };
 export const ask = (title: string, value = "") => new Promise<string | null>((done) => set({ ask: { title, value, done: (v) => { set({ ask: null }); done(v); } } }));
 /** Run something slow with a visible label. */
 export async function working<T>(label: string, p: Promise<T>) { set({ busy: label }); try { return await attempt(p); } finally { set({ busy: null }); } }
@@ -114,6 +120,8 @@ export function preview(ops: Op[], far = false) {
   if (!far) { cancelAnimationFrame(telling); telling = requestAnimationFrame(() => say({ t: "ops", ops })); }
   try { set({ draft: applyOps(state.project!, ops).project, replay: null }); } catch { /* not possible here; keep the last valid state */ }
 }
+/** Drop what a drag was showing. */
+export const cancelPreview = () => { cancelAnimationFrame(telling); set({ draft: null }); };
 let sending = Promise.resolve<unknown>(undefined);
 export function edit(ops: Op[], label: string): Promise<string[]> {
   cancelAnimationFrame(telling);
@@ -267,7 +275,7 @@ export function disconnect() {
   ws = null;
   old?.close();
   noteFrame(0);
-  set({ project: null, draft: null, replay: null, drafts: {}, cache: null, menu: null, out: {}, runs: [], exports: [], selection: [], playing: false });
+  set({ project: null, draft: null, replay: null, drafts: {}, cache: null, menu: null, out: {}, runs: [], exports: [], selection: [], playing: false, source: null, marks: {}, twoUp: null });
 }
 
 /** Import with the system's own file window (links files instead of copying them); falls back to the browser's. */

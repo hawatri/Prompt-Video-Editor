@@ -66,6 +66,9 @@ export type RGB = [number, number, number];
 export const BLENDS = ["normal", "screen", "multiply", "overlay", "soft-light", "hard-light", "lighten", "darken", "color-dodge", "color-burn", "difference", "exclusion", "hue", "saturation", "color", "luminosity"] as const;
 export type Marker = { id: string; frame: number; name: string; color: string };
 
+/** One camera of a multicam clip: its source time is the shared clock plus `at` seconds. */
+export type Angle = { assetId: string; at: number };
+
 export type Clip = {
   id: string;
   trackId: string;
@@ -108,6 +111,8 @@ export type Clip = {
   crop?: { l: number; t: number; r: number; b: number }; // fractions of the frame
   mask?: { shape: "ellipse" | "rectangle"; x: number; y: number; w: number; h: number; feather: number; round: number; invert: boolean }; // fractions; x, y from centre
   groupId?: string;
+  ramp?: string; // slices of one speed ramp share this; see "ramp" in ops.ts
+  angles?: Angle[]; // the cameras this clip can switch between
   disabled?: boolean;
   tag?: string; // colour label on the timeline
   behind?: boolean; // sits behind the people in the pictures under it, see person.ts

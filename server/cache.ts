@@ -27,7 +27,7 @@ const look = (p: Project) => [VERSION, p.width, p.height, p.fps, p.tracks.map((t
 export function pieceKey(p: Project, from: number, to: number): string {
   // a transition keeps the clip before it on screen a little longer
   const tails = new Map(p.clips.flatMap((c) => { const t = c.disabled ? null : transitionInto(p, c); return t ? [[t.prev.id, t.frames] as const] : []; }));
-  const clips = p.clips.filter((c) => c.kind !== "audio" && !c.disabled && c.start < to && clipEnd(c) + (tails.get(c.id) ?? 0) > from).map(({ volume: _v, name: _n, tag: _t, groupId: _g, fadeIn, fadeOut, ...c }) => ({ ...c, fadeIn, fadeOut }));
+  const clips = p.clips.filter((c) => c.kind !== "audio" && !c.disabled && c.start < to && clipEnd(c) + (tails.get(c.id) ?? 0) > from).map(({ volume: _v, name: _n, tag: _t, groupId: _g, ramp: _r, angles: _a, fadeIn, fadeOut, ...c }) => ({ ...c, fadeIn, fadeOut }));
   const media = p.assets.filter((a) => clips.some((c) => c.assetId === a.id)).map((a) => [a.id, a.file, a.proxy, a.mini]);
   const words = clips.filter((c) => c.kind === "captions").map((c) => captionLines(p, p.clips.find((x) => x.id === c.id)!).filter((l) => l.from < to && l.to > from));
   const people = personLayers(p).filter((x) => x.from < to && x.to > from).map((x) => [x.clip.id, x.above, x.from, x.to, x.mask, x.maskFrom]);

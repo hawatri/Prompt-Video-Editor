@@ -1,15 +1,19 @@
 import { AIMS, type Aim, BLENDS } from "./model.ts";
 import { LOOKS } from "./looks.ts";
 import {
-  type Animatable, type Asset, type Clip, type Keyframe, type Project, type Track, type Word,
+  type Angle, type Animatable, type Asset, type Clip, type Keyframe, type Project, type Track, type Word,
   clipEnd, isMedia, sourceTime, trackKindFor, uid,
 } from "./model.ts";
 
 export type Op =
-  | { type: "add"; clip: Partial<Clip> & Pick<Clip, "kind" | "start" | "duration">; insert?: boolean }
+  | { type: "add"; clip: Partial<Clip> & Pick<Clip, "kind" | "start" | "duration">; insert?: boolean | "aside" }
   | { type: "update"; id: string; patch: Partial<Clip> }
   | { type: "updateMany"; ids: string[]; patch: Partial<Clip> }
-  | { type: "move"; ids: string[]; delta: number; trackId?: string }
+  | { type: "move"; ids: string[]; delta: number; trackId?: string; lift?: number } // lift: tracks up (+) or down (-) for all of them
+  | { type: "insertMove"; ids: string[]; at: number; trackId?: string } // put clips between others; nothing is overwritten
+  | { type: "ramp"; id: string; points: { at: number; speed: number }[]; ripple?: boolean } // at: 0..1 of the footage; no points = back to normal speed
+  | { type: "multicam"; id: string; angles: Angle[]; remove: string[] }
+  | { type: "angle"; id: string; assetId: string; frame: number }
   | { type: "trim"; id: string; edge: "start" | "end"; frame: number; ripple?: boolean }
   | { type: "roll"; leftId: string; rightId: string; frame: number }
   | { type: "group"; ids: string[] }
@@ -135,6 +139,48 @@ function overwrite(p: Project, keep: Clip[]) {
   }
 }
 
+/** Make room on one track only: later clips move right just as far as they must. */
+function pushAside(p: Project, trackId: string, at: number, len: number) {
+  let free = at + len;
+  for (const c of p.clips.filter((x) => x.trackId === trackId && x.start >= at).sort((a, b) => a.start - b.start)) {
+    if (c.start >= free) break;
+    c.start = free;
+    free = clipEnd(c);
+  }
+}
+const mainTrack = (p: Project) => p.tracks.find((t) => t.kind === "visual")?.id;
+
+/** Swap two neighbouring stretches of time, [a, b) and [b, c). On other tracks only what lies wholly
+ *  inside one of them follows, and only if that does not make clips there collide. */
+function swapStretches(p: Project, trackId: string, a: number, b: number, c: number) {
+  const by = (x: Clip) => (x.start >= a && clipEnd(x) <= b ? c - b : x.start >= b && clipEnd(x) <= c ? a - b : 0);
+  for (const t of p.tracks) {
+    if (t.id !== trackId && (trackId !== mainTrack(p) || !t.sync || t.locked)) continue;
+    const on = p.clips.filter((x) => x.trackId === t.id), moved = on.map((x) => [x.start + by(x), clipEnd(x) + by(x)]).sort((x, y) => x[0] - y[0]);
+    if (t.id !== trackId && moved.some((x, i) => i > 0 && moved[i - 1][1] > x[0])) continue;
+    for (const x of on) x.start += by(x);
+  }
+  if (trackId === mainTrack(p) && p.markers) p.markers = p.markers.map((m) => ({ ...m, frame: m.frame >= a && m.frame < b ? m.frame + c - b : m.frame >= b && m.frame < c ? m.frame + a - b : m.frame })).sort((x, y) => x.frame - y.frame);
+}
+
+/** The neighbouring slices of a speed ramp that `c` belongs to, in order. */
+export function rampSlices(p: Project, c: Clip): Clip[] {
+  if (!c.ramp) return [c];
+  const all = p.clips.filter((x) => x.ramp === c.ramp && x.trackId === c.trackId && x.assetId === c.assetId).sort((a, b) => a.start - b.start);
+  const joins = (l: Clip, r: Clip) => clipEnd(l) === r.start && Math.abs(sourceTime(l, clipEnd(l), p.fps) - r.srcIn) < 0.01;
+  let i = all.indexOf(c), j = i;
+  while (i > 0 && joins(all[i - 1], all[i])) i--;
+  while (j < all.length - 1 && joins(all[j], all[j + 1])) j++;
+  return all.slice(i, j + 1);
+}
+
+/** Speed at a share (0..1) of the footage. */
+export function rampAt(points: { at: number; speed: number }[], x: number): number {
+  if (x <= points[0].at) return points[0].speed;
+  for (let i = 1; i < points.length; i++) if (x < points[i].at) { const a = points[i - 1], b = points[i]; return a.speed + (b.speed - a.speed) * ((x - a.at) / (b.at - a.at)); }
+  return points.at(-1)!.speed;
+}
+
 function checkClip(p: Project, c: Clip) {
   for (const k of ["srcIn", "speed", "volume", "fadeIn", "fadeOut", "x", "y", "scale", "rotation", "opacity"] as const)
     if (!Number.isFinite(c[k])) fail(`${k} must be a number`);
@@ -206,7 +252,7 @@ function applyOne(p: Project, op: Op): string[] {
       unlocked(p, c);
       if (op.insert) {
         for (const x of [...p.clips]) if (x.trackId === c.trackId) splitAt(p, x, c.start);
-        insertGap(p, c.start, c.duration, undefined, c.trackId);
+        if (op.insert === "aside") pushAside(p, c.trackId, c.start, c.duration); else insertGap(p, c.start, c.duration, undefined, c.trackId);
       }
       p.clips.push(c);
       overwrite(p, [c]);
@@ -230,6 +276,12 @@ function applyOne(p: Project, op: Op): string[] {
       const cs = op.ids.map((id) => unlocked(p, clip(p, id)));
       if (!cs.length) return [];
       const d = Math.max(int(op.delta), -Math.min(...cs.map((c) => c.start)));
+      if (op.lift) {
+        // Lift everything of the kind that was dragged; whatever would leave the last track stops all of them.
+        const kind = track(p, cs[0].trackId).kind, rows = p.tracks.filter((t) => t.kind === kind), up = cs.filter((c) => track(p, c.trackId).kind === kind);
+        const at = up.map((c) => rows.findIndex((t) => t.id === c.trackId)), n = Math.max(-Math.min(...at), Math.min(rows.length - 1 - Math.max(...at), int(op.lift)));
+        up.forEach((c, i) => { c.trackId = rows[at[i] + n].id; unlocked(p, c); });
+      }
       for (const c of cs) {
         c.start += d;
         if (op.trackId && cs.length === 1) {
@@ -239,6 +291,28 @@ function applyOne(p: Project, op: Op): string[] {
         }
       }
       overwrite(p, cs);
+      return op.ids;
+    }
+    case "insertMove": {
+      const cs = op.ids.map((id) => unlocked(p, clip(p, id))).sort((a, b) => a.start - b.start);
+      if (!cs.length) return [];
+      const from = cs[0].trackId, to = op.trackId ?? from, ids = new Set(op.ids);
+      if (cs.some((c) => c.trackId !== from)) fail("Clips from several tracks cannot be put between others in one go");
+      if (track(p, to).locked) fail(`Track ${to} is locked`);
+      if (track(p, to).kind !== track(p, from).kind) fail("Wrong track type for this clip");
+      const s = cs[0].start, e = clipEnd(cs.at(-1)!), at = Math.max(0, int(op.at));
+      if (p.clips.some((c) => c.trackId === from && !ids.has(c.id) && c.start < e && clipEnd(c) > s)) fail("Select clips that are next to each other");
+      const open = () => { for (const c of [...p.clips]) if (c.trackId === to && !ids.has(c.id)) splitAt(p, c, at); };
+      if (to === from) {
+        if (at >= s && at <= e) return op.ids;
+        open();
+        if (at < s) swapStretches(p, to, at, s, e); else swapStretches(p, to, s, e, at);
+        return op.ids;
+      }
+      p.clips = p.clips.filter((c) => !ids.has(c.id));
+      open();
+      if (to === mainTrack(p)) insertGap(p, at, e - s, undefined, to); else pushAside(p, to, at, e - s);
+      for (const c of cs) { c.start += at - s; c.trackId = to; p.clips.push(c); }
       return op.ids;
     }
     case "trim": {
@@ -367,6 +441,80 @@ function applyOne(p: Project, op: Op): string[] {
       if (!op.ripple) overwrite(p, [c]);
       return [c.id];
     }
+    case "ramp": {
+      const c0 = unlocked(p, clip(p, op.id));
+      if (!isMedia(c0)) fail("Only video and audio clips have a speed");
+      const old = rampSlices(p, c0), first = old[0], last = old.at(-1)!, start = first.start, end = clipEnd(last);
+      const src = first.srcIn, span = sourceTime(last, end, p.fps) - src;
+      const pts = op.points.map((x) => ({ at: Math.min(1, Math.max(0, x.at)), speed: Math.min(6, Math.max(0.2, x.speed)) })).sort((a, b) => a.at - b.at);
+      if (pts.some((x) => !Number.isFinite(x.at) || !Number.isFinite(x.speed))) fail("A speed ramp needs numbers");
+      // Steps of constant speed: fine enough to look smooth, and every part of the editor already understands them.
+      // They are cut on whole frames, evenly in time, so rounding never makes the speed wobble.
+      const N = 1000, time = [0]; // seconds on the timeline at each thousandth of the footage
+      for (let i = 1; i <= N; i++) time.push(time[i - 1] + span / N / (pts.length ? rampAt(pts, (i - 0.5) / N) : 1));
+      const at = Math.max(1, Math.round(time[N] * p.fps)), n = pts.length ? Math.max(1, Math.min(24, Math.floor(at / 4))) : 1;
+      const footage = (f: number) => { if (f >= at) return span; const t = (f / at) * time[N], i = Math.max(1, time.findIndex((x) => x > t)); return ((i - 1 + (t - time[i - 1]) / (time[i] - time[i - 1])) / N) * span; };
+      const parts: { src: number; len: number; at: number; dur: number }[] = [];
+      for (let i = 0; i < n; i++) {
+        const f = Math.round((i / n) * at), g = Math.round(((i + 1) / n) * at), len = footage(g) - footage(f), was = parts.at(-1);
+        if (was && Math.abs(was.len / was.dur - len / (g - f)) * p.fps < 0.005) { was.len += len; was.dur += g - f; } else parts.push({ src: src + footage(f), len, at: f, dur: g - f });
+      }
+      // Keyframes stay on the moment of footage they were set on.
+      const place = (f: number) => {
+        const o = old.findLast((x) => x.start - start <= f) ?? first, s = sourceTime(o, start + f, p.fps), n = parts.findLast((x) => x.src <= s + 1e-6) ?? parts[0];
+        return Math.round(n.at + ((s - n.src) / n.len) * n.dur);
+      };
+      const keys = first.keyframes && Object.fromEntries(Object.entries(first.keyframes).map(([k, v]) => [k, v!.map((x) => ({ ...x, f: place(x.f) }))])) as Clip["keyframes"];
+      const mine = new Set(old.map((x) => x.id)), id = parts.length > 1 ? uid("r") : undefined;
+      p.clips = p.clips.filter((x) => !mine.has(x.id));
+      if (op.ripple && at > end - start) insertGap(p, end, at - (end - start), undefined, first.trackId);
+      if (op.ripple && at < end - start) cutRange(p, start + at, end, first.trackId);
+      const made = parts.map((x, i): Clip => {
+        const n: Clip = { ...structuredClone(first), id: i ? uid("c") : first.id, start: start + x.at, duration: x.dur, srcIn: x.src, speed: (x.len * p.fps) / x.dur, fadeIn: i ? 0 : first.fadeIn, fadeOut: i === parts.length - 1 ? last.fadeOut : 0, keyframes: structuredClone(keys) };
+        shiftKeyframes(n, x.at);
+        if (i) { delete n.transition; delete n.transitionFrames; }
+        if (id) { n.ramp = id; n.groupId = first.ramp || !first.groupId ? id : first.groupId; } else { delete n.ramp; if (n.groupId === first.ramp) delete n.groupId; }
+        if (!n.keyframes) delete n.keyframes;
+        return n;
+      });
+      p.clips.push(...made);
+      const lengths = made.map((x) => x.duration);
+      made.forEach((x, i) => { checkClip(p, x); x.duration = lengths[i]; });
+      if (!op.ripple) overwrite(p, made);
+      return made.map((x) => x.id);
+    }
+    case "multicam": {
+      const c = unlocked(p, clip(p, op.id));
+      if (c.kind !== "video") fail("Multicam needs video clips");
+      const seen = new Set(op.angles.map((a) => a.assetId));
+      if (op.angles.length < 2 || seen.size !== op.angles.length || !seen.has(c.assetId!)) fail("Multicam needs two or more different videos");
+      for (const a of op.angles) {
+        if (!Number.isFinite(a.at)) fail("A camera has no position in time");
+        if (p.assets.find((x) => x.id === a.assetId)?.kind !== "video") fail("Multicam needs video clips");
+      }
+      for (const id of op.remove) if (id !== c.id) unlocked(p, clip(p, id));
+      p.clips = p.clips.filter((x) => x.id === c.id || !op.remove.includes(x.id));
+      c.angles = structuredClone(op.angles);
+      // One camera gives the sound throughout, so cuts are not heard.
+      if (p.assets.find((x) => x.id === c.assetId)?.hasAudio && c.volume > 0) applyOne(p, { type: "detachAudio", id: c.id });
+      return [c.id];
+    }
+    case "angle": {
+      let c = unlocked(p, clip(p, op.id));
+      const now = c.angles?.find((a) => a.assetId === c.assetId), next = c.angles?.find((a) => a.assetId === op.assetId), a = p.assets.find((x) => x.id === op.assetId);
+      if (!now || !next || !a) return fail("This clip has no such camera");
+      if (now === next) return [c.id];
+      const f = Math.max(c.start, Math.min(clipEnd(c) - 1, int(op.frame))), src = sourceTime(c, f, p.fps) - now.at + next.at;
+      if (src < -0.001 || src >= a.duration - c.speed / p.fps) fail(`${a.name} was not recording at this moment`);
+      if (f > c.start) c = splitAt(p, c, f)!;
+      const room = Math.floor(((a.duration - src) / c.speed) * p.fps + 0.02);
+      if (room < c.duration) splitAt(p, c, c.start + room); // that camera stops early: the old one takes over again
+      c.assetId = a.id;
+      c.name = a.name;
+      c.srcIn = Math.max(0, src);
+      checkClip(p, c);
+      return [c.id];
+    }
     case "closeGaps": {
       if (track(p, op.trackId).locked) fail("Track is locked");
       let at = 0;
@@ -456,6 +604,7 @@ function applyOne(p: Project, op: Op): string[] {
     case "deleteAsset": {
       p.assets = p.assets.filter((a) => a.id !== op.id);
       p.clips = p.clips.filter((c) => c.assetId !== op.id);
+      for (const c of p.clips) if (c.angles) { c.angles = c.angles.filter((a) => a.assetId !== op.id); if (c.angles.length < 2) delete c.angles; }
       return [];
     }
     default:

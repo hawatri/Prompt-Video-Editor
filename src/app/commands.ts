@@ -1,10 +1,11 @@
 // Every action in one list. The menus, right-click menu, command search, shortcut
 // sheet and keyboard all read from here, so nothing can exist in one and not another.
-import { ANIMATIONS, LAYOUTS, animation, beatFrames, duck } from "../../shared/auto.ts";
+import { ANIMATIONS, LAYOUTS, animation, beatFrames, duck, soundOffset } from "../../shared/auto.ts";
 import { fromSrt } from "../../shared/interchange.ts";
 import { gradeOf } from "../../shared/looks.ts";
 import { type Clip, TRANSITIONS, clipEnd, isMedia, projectDuration, uid } from "../../shared/model.ts";
 import type { Op } from "../../shared/ops.ts";
+import { multicamAt, toCamera } from "./Angles.tsx";
 import * as act from "./actions.ts";
 import { PANES, type Pane } from "./link.ts";
 import { type Workspace, stillFrame, bringBack, detach, api, ask, chooseFiles, edit, get, getFrame, importFiles, notify, player, redo, seek, set, setLayout, undo, working } from "./store.ts";
@@ -31,6 +32,39 @@ export function transition(name: string) {
   return edit([{ type: "updateMany", ids: cs.map((c) => c.id), patch: { transition: name, transitionFrames: cs[0].transitionFrames ?? Math.round(p.fps * 0.4) } }], `Transition: ${name}`);
 }
 export const animate = (name: string) => { const cs = sel().filter(visual); return cs.length ? edit(cs.flatMap((c) => animation(P(), c, name)), `Animate: ${name}`) : notify("Select a clip to animate"); };
+/** Trade places with the neighbour on the same track. */
+function swap(dir: 1 | -1) {
+  const cs = sel().sort((a, b) => a.start - b.start), p = P();
+  if (cs.some((c) => c.trackId !== cs[0].trackId)) return notify("Select clips on one track to move them past their neighbour");
+  const others = p.clips.filter((c) => c.trackId === cs[0].trackId && !cs.includes(c)).sort((a, b) => a.start - b.start);
+  const n = dir > 0 ? others.find((c) => c.start >= clipEnd(cs.at(-1)!)) : others.filter((c) => clipEnd(c) <= cs[0].start).at(-1);
+  if (!n) return notify(dir > 0 ? "There is no clip after this one" : "There is no clip before this one");
+  return edit([{ type: "insertMove", ids: cs.map((c) => c.id), at: dir > 0 ? clipEnd(n) : n.start }], "Swap clips");
+}
+/** Turn overlapping recordings of the same moment into one clip that can switch between them. */
+async function multicam() {
+  const p = P(), byAsset = new Map(sel().filter((c) => c.kind === "video" && c.assetId).map((c) => [c.assetId!, c])), cs = [...byAsset.values()];
+  if (cs.length < 2) return notify("Select two or more clips from different cameras first");
+  if (cs.length > 9) return notify("Up to 9 cameras work together");
+  const main = cs.reduce((a, b) => (b.duration > a.duration ? b : a)), rest = cs.filter((c) => c !== main);
+  const heard = async (id: string) => { const r = p.assets.find((a) => a.id === id)?.hasAudio ? await fetch(`/media/${p.id}/${id}.peaks`).catch(() => null) : null; return r?.ok ? new Uint8Array(await r.arrayBuffer()) : null; };
+  const job = async () => {
+    const base = await heard(main.assetId!), silent: string[] = [], clock = (c: Clip) => c.srcIn - (c.start / p.fps) * c.speed;
+    const angles = [{ assetId: main.assetId!, at: 0 }];
+    for (const c of rest) {
+      const mine = base && (await heard(c.assetId!));
+      await new Promise((r) => setTimeout(r));
+      const by = mine ? soundOffset(base, mine) : null;
+      if (by === null) silent.push(c.name);
+      angles.push({ assetId: c.assetId!, at: by ?? clock(c) - clock(main) });
+    }
+    const ids = await edit([{ type: "multicam", id: main.id, angles, remove: rest.map((c) => c.id) }], "Multicam");
+    if (!ids.length) return;
+    set({ selection: ids });
+    notify(silent.length ? `Lined up by their place on the timeline, because the sound did not match: ${silent.join(", ")}` : "Cameras lined up by their sound. Press 1 to 9 to cut between them", silent.length > 0);
+  };
+  return working("Lining up the cameras…", job());
+}
 const pick = (accept: string) => new Promise<File[]>((done) => { const i = Object.assign(document.createElement("input"), { type: "file", accept, multiple: true }); i.onchange = () => done([...i.files!]); i.click(); });
 const save = (name: string, body: string) => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([body])); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
 
@@ -123,6 +157,8 @@ export const COMMANDS: Command[] = [
   { id: "trimEnd", label: "Trim end to playhead", menu: "Clip", key: "W", run: () => act.trimToPlayhead("end") },
   { id: "nudgeL", label: "Nudge one frame left", menu: "Clip", key: ",", when: some, run: () => act.nudge(-1) },
   { id: "nudgeR", label: "Nudge one frame right", menu: "Clip", key: ".", when: some, run: () => act.nudge(1) },
+  { id: "swapL", label: "Swap with the clip before", menu: "Clip", key: "Alt+,", when: some, run: () => swap(-1) },
+  { id: "swapR", label: "Swap with the clip after", menu: "Clip", key: "Alt+.", when: some, run: () => swap(1) },
   { id: "group", label: "Group", menu: "Clip", key: "Ctrl+G", sep: true, when: () => get().selection.length > 1, run: () => edit([{ type: "group", ids: get().selection }], "Group") },
   { id: "ungroup", label: "Ungroup", menu: "Clip", key: "Ctrl+Shift+G", when: () => sel().some((c) => c.groupId), run: () => edit([{ type: "ungroup", ids: get().selection }], "Ungroup") },
   { id: "enable", label: "Turn clip on or off", menu: "Clip", key: "D", when: some, run: () => patchAll({ disabled: !sel()[0].disabled }, sel()[0].disabled ? "Turn on" : "Turn off") },
@@ -139,6 +175,8 @@ export const COMMANDS: Command[] = [
   { id: "clearKeys", label: "Remove all keyframes", menu: "Clip", when: () => sel().some((c) => c.keyframes), run: () => patchAll({ keyframes: {} }, "Remove keyframes") },
   ...Object.entries(LAYOUTS).map(([name, f], i): Command => ({ id: "layout" + i, label: name, menu: "Layout", when: () => sel().some(visual), run: () => patchAll(f(P().width, P().height), `Layout: ${name}`, visual) })),
 
+  { id: "multicam", label: "Make multicam from selected clips", menu: "Camera", when: () => new Set(sel().filter((c) => c.kind === "video").map((c) => c.assetId)).size > 1, run: multicam },
+  ...Array.from({ length: 9 }, (_, i): Command => ({ id: "cam" + (i + 1), label: `Cut to camera ${i + 1}`, menu: "Camera", key: String(i + 1), sep: !i, when: () => !!multicamAt(P(), getFrame(), get().selection)?.angles?.[i], run: () => toCamera(i) })),
   { id: "marker", label: "Add marker", menu: "Timeline", key: "M", run: () => edit([{ type: "marker", frame: getFrame() }], "Add marker") },
   { id: "markerName", label: "Add named marker…", menu: "Timeline", key: "Shift+M", run: async () => { const f = getFrame(), n = await ask("Marker name"); if (n !== null) return edit([{ type: "marker", frame: f, name: n }], "Add marker"); } },
   { id: "nextMarker", label: "Next marker", menu: "Timeline", key: "Shift+↓", run: () => jump(1) },
@@ -153,6 +191,8 @@ export const COMMANDS: Command[] = [
   { id: "addV", label: "Add video track", menu: "Timeline", run: () => edit([{ type: "addTrack", kind: "visual" }], "Add track") },
   { id: "addA", label: "Add audio track", menu: "Timeline", run: () => edit([{ type: "addTrack", kind: "audio" }], "Add track") },
   { id: "ripple", label: "Ripple on or off", menu: "Timeline", key: "R", sep: true, run: () => set({ ripple: !get().ripple }) },
+  { id: "insert", label: "Push clips aside when dropping, on or off", menu: "Timeline", key: "P", run: () => set({ insert: !get().insert }) },
+  { id: "curves", label: "Curve editor", menu: "Timeline", key: "Shift+C", run: () => { const on = !get().curves; set({ curves: on }); if (on && get().layout.time < 480) setLayout({ time: 480 }); } },
   { id: "snap", label: "Snapping on or off", menu: "Timeline", key: "N", run: () => set({ snap: !get().snap }) },
 
   { id: "text", label: "Text", menu: "Insert", key: "T", run: act.addText },
@@ -204,7 +244,7 @@ const byId = new Map(COMMANDS.map((c) => [c.id, c]));
 export function run(id: string) {
   const c = byId.get(id);
   if (!c || !get().project) return;
-  if (c.when && !c.when()) return notify("Select a clip that this applies to first");
+  if (c.when && !c.when()) return id.startsWith("cam") ? undefined : notify("Select a clip that this applies to first");
   void Promise.resolve(c.run()).catch((e: Error) => notify(e.message, true));
 }
 const names: Record<string, string> = { " ": "Space", delete: "Del", backspace: "Del", escape: "Esc", arrowdown: "↓", arrowup: "↑", "=": "+" };

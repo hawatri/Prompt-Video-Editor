@@ -1,17 +1,22 @@
 import { PaneButtons } from "./Chrome.tsx";
-import { ArrowLeftToLine, ArrowRightToLine, BookmarkPlus, Flag, Group, Mic, MousePointer2, Slice, Snowflake, Ungroup, AudioLines, Captions, Eye, EyeOff, Link2, Link2Off, Lock, Magnet, Redo2, Scissors, Trash2, Type, Undo2, Unlock, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
+import { BetweenVerticalStart, Spline, ArrowLeftToLine, ArrowRightToLine, BookmarkPlus, Flag, Group, Mic, MousePointer2, Slice, Snowflake, Ungroup, AudioLines, Captions, Eye, EyeOff, Link2, Link2Off, Lock, Magnet, Redo2, Scissors, Trash2, Type, Undo2, Unlock, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
 import { type PointerEvent as RPointerEvent, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type Asset, type Clip, type Project, type Track, clipEnd, isMedia, projectDuration, sourceTime, trackKindFor } from "../../shared/model.ts";
+import { type Asset, type Clip, type Project, type Track, clipEnd, isMedia, projectDuration, sourceTime, trackKindFor, transitionInto, valueAt } from "../../shared/model.ts";
 import { CURSOR_COLORS } from "../../shared/cursor.ts";
 import type { Op } from "../../shared/ops.ts";
 import { addAsset, addCaptions, addText, remove, split } from "./actions.ts";
 import { ELEMENTS } from "../../shared/elements.ts";
 import { addElement } from "./actions.ts";
 import { run } from "./commands.ts";
-import { api, ask, working, edit, get, getFrame, preview, redo, seek, set, shown, staged, timecode, undo, useFrame, useStore } from "./store.ts";
+import { Angles } from "./Angles.tsx";
+import { ClipParts, type OnPart, type OnPartOff, type Part, moveKeys } from "./ClipParts.tsx";
+import { Curves } from "./Curves.tsx";
+import { shotsAt } from "./TwoUp.tsx";
+import { notify, cancelPreview, setHeight, api, ask, working, edit, get, getFrame, preview, redo, seek, set, shown, staged, timecode, undo, useFrame, useStore } from "./store.ts";
 
 let HEAD = 176; // width of the track names; narrow on phones, as in styles.css
-const heightOf = (t: Track) => (t.kind === "audio" || t.id === "V1" ? 52 : 30) * (get().tall ? 1.6 : 1);
+const rowKey = (t: Track) => `${get().project!.id}:${t.id}`;
+const heightOf = (t: Track) => get().heights[rowKey(t)] ?? (t.kind === "audio" || t.id === "V1" ? 52 : 30) * (get().tall ? 1.6 : 1);
 const layout = (p: Project) => [...p.tracks.filter((t) => t.kind === "visual").reverse(), ...p.tracks.filter((t) => t.kind === "audio")];
 
 const peaks = new Map<string, Uint8Array | Promise<void>>();
@@ -71,8 +76,8 @@ function Filmstrip({ clip: c, asset: a, pid, fps, scale, from, to, height }: { c
   return <div className="strip">{cells}</div>;
 }
 
-type ClipProps = { clip: Clip; asset?: Asset; p: { id: string; fps: number }; scale: number; height: number; selected: boolean; flash: number; view: [number, number]; locked: boolean; ghost?: boolean; onDown: (e: RPointerEvent, c: Clip, zone: "start" | "end" | "body") => void };
-const ClipBox = memo(({ clip: c, asset, p, scale, height, selected, flash, view, locked, ghost, onDown }: ClipProps) => {
+type ClipProps = { clip: Clip; asset?: Asset; p: { id: string; fps: number }; scale: number; height: number; selected: boolean; flash: number; view: [number, number]; locked: boolean; ghost?: boolean; trans?: number; onPart?: OnPart; off?: OnPartOff; onDown: (e: RPointerEvent, c: Clip, zone: "start" | "end" | "body") => void };
+const ClipBox = memo(({ clip: c, asset, p, scale, height, selected, flash, view, locked, ghost, trans = 0, onPart, off, onDown }: ClipProps) => {
   const data = usePeaks(p.id, isMedia(c) ? asset : undefined);
   const left = (c.start / p.fps) * scale, width = (c.duration / p.fps) * scale;
   const from = Math.max(0, view[0] - left), to = Math.min(width, view[1] - left);
@@ -88,10 +93,10 @@ const ClipBox = memo(({ clip: c, asset, p, scale, height, selected, flash, view,
       {visible && c.kind === "video" && asset?.proxy ? <Filmstrip clip={c} asset={asset} pid={p.id} fps={p.fps} scale={scale} from={from} to={to} height={inner} /> : null}
       {visible && c.kind === "image" && asset ? <div className="strip"><i style={{ left: 0, width: "100%", backgroundImage: `url(/media/${p.id}/${asset.file})`, backgroundSize: `auto ${inner}px`, backgroundRepeat: "repeat-x" }} /></div> : null}
       {visible && data ? <Waveform clip={c} data={data} fps={p.fps} scale={scale} from={from} to={to} height={c.kind === "audio" ? inner - 14 : Math.min(18, inner)} /> : null}
-      {width > 28 ? <span className="name" style={{ marginLeft: Math.max(0, from) }}>{c.groupId ? "⛓ " : ""}{c.transition && c.transition !== "none" ? "◣ " : ""}{c.text || c.name}{c.speed !== 1 ? ` · ${c.speed}×` : ""}</span> : null}
-      {selected && c.keyframes ? Object.values(c.keyframes).flat().map((k, i) => <b key={i} className="kf" style={{ left: (k!.f / p.fps) * scale }} />) : null}
+      {width > 28 ? <span className="name" style={{ marginLeft: Math.max(0, from) }}>{c.groupId ? "⛓ " : ""}{c.transition && c.transition !== "none" ? "◣ " : ""}{c.text || c.name}{c.speed !== 1 ? ` · ${+c.speed.toFixed(2)}×` : ""}</span> : null}
       {flash ? <em key={flash} className="flash" /> : null}
       <s className="h l" style={{ width: edge }} /><s className="h r" style={{ width: edge }} />
+      {visible && !locked && onPart && off ? <ClipParts c={c} px={scale / p.fps} height={inner} from={from} to={to} sound={isMedia(c) && !!asset?.hasAudio} trans={trans} selected={selected} onPart={onPart} off={off} /> : null}
     </div>
   );
 });
@@ -202,17 +207,41 @@ export function TimelinePanel() {
     return r;
   };
 
-  const drag = (e: RPointerEvent, move: (e: PointerEvent) => void, up?: (moved: boolean) => void) => {
+  /** Follow the pointer. Near an edge the timeline scrolls along; Esc drops the whole thing. */
+  const drag = (e: RPointerEvent, move: (e: PointerEvent) => void, up?: (moved: boolean, dropped?: boolean) => void) => {
     e.preventDefault();
-    const x0 = e.clientX, y0 = e.clientY;
-    let moved = false;
-    const mv = (ev: PointerEvent) => { if (moved || Math.abs(ev.clientX - x0) + Math.abs(ev.clientY - y0) > 3) { moved = true; move(ev); } };
-    const end = () => {
-      removeEventListener("pointermove", mv); removeEventListener("pointerup", end); removeEventListener("pointercancel", end);
-      setGuide(null); setTip(null);
-      up?.(moved);
+    const x0 = e.clientX, y0 = e.clientY, el = scroller.current!;
+    let moved = false, last: PointerEvent | null = null, raf = 0;
+    const pull = (v: number, a: number, b: number) => (v < a + 34 ? Math.max(-1, (v - a - 34) / 60) : v > b - 34 ? Math.min(1, (v - b + 34) / 60) : 0);
+    const roll = () => {
+      raf = requestAnimationFrame(roll);
+      if (!moved || !last) return;
+      const r = el.getBoundingClientRect(), l = el.scrollLeft, t = el.scrollTop;
+      el.scrollLeft += pull(last.clientX, r.left + HEAD, r.right) * 22;
+      el.scrollTop += last.clientY > r.top + 24 ? pull(last.clientY, r.top + 24, r.bottom) * 8 : 0;
+      if (el.scrollLeft !== l || el.scrollTop !== t) move(last);
     };
-    addEventListener("pointermove", mv); addEventListener("pointerup", end); addEventListener("pointercancel", end);
+    const mv = (ev: PointerEvent) => { last = ev; if (moved || Math.abs(ev.clientX - x0) + Math.abs(ev.clientY - y0) > 3) { moved = true; move(ev); } };
+    const stop = (dropped: boolean) => {
+      cancelAnimationFrame(raf);
+      removeEventListener("pointermove", mv); removeEventListener("pointerup", end); removeEventListener("pointercancel", drop); removeEventListener("keydown", esc, true);
+      setGuide(null); setTip(null);
+      if (get().twoUp) set({ twoUp: null });
+      if (dropped) cancelPreview();
+      up?.(moved, dropped);
+    };
+    const end = () => stop(false), drop = () => stop(true), esc = (ev: KeyboardEvent) => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopImmediatePropagation(); drop(); } };
+    addEventListener("pointermove", mv); addEventListener("pointerup", end); addEventListener("pointercancel", drop); addEventListener("keydown", esc, true);
+    raf = requestAnimationFrame(roll);
+  };
+
+  /** Where a clip dropped over another one goes: before or after it, whichever half the pointer is on. Null if nothing is in the way. */
+  const between = (trackId: string, skip: string[], from: number, to: number, at: number): number | null => {
+    const hit = get().project!.clips.filter((c) => c.trackId === trackId && !skip.includes(c.id) && c.start < to && clipEnd(c) > from);
+    if (!hit.length) return null;
+    const under = hit.find((c) => at >= c.start && at < clipEnd(c));
+    if (under) return at < under.start + under.duration / 2 ? under.start : clipEnd(under);
+    return hit.flatMap((c) => [c.start, clipEnd(c)]).reduce((a, b) => (Math.abs(b - at) < Math.abs(a - at) ? b : a));
   };
 
   const scrub = (e: RPointerEvent) => {
@@ -224,14 +253,14 @@ export function TimelinePanel() {
     drag(e, (ev) => go(ev.clientX));
   };
 
-  const live = useRef({ scrub, frameAt, snapTo, targets, drag, setGuide });
-  live.current = { scrub, frameAt, snapTo, targets, drag, setGuide };
+  const live = useRef({ frameAt, snapTo, targets, drag, setGuide, between });
+  live.current = { frameAt, snapTo, targets, drag, setGuide, between };
   const onDown = useRef((e: RPointerEvent, c0: Clip, zone: "start" | "end" | "body") => {
     if (e.button) return;
     e.stopPropagation();
     set({ replay: null }); // hands on the timeline: show the real state now
     (document.activeElement as HTMLElement)?.blur();
-    const { frameAt, snapTo, targets, drag } = live.current, s = get(), q = s.project!;
+    const { frameAt, snapTo, targets, drag, setGuide, between } = live.current, s = get(), q = s.project!;
     const was = s.selection.includes(c0.id);
     const add = e.shiftKey || e.ctrlKey || e.metaKey;
     if (s.tool === "blade") {
@@ -247,7 +276,8 @@ export function TimelinePanel() {
     let op: Op | null = null, label = "";
     const show = (o: Op, l: string) => { op = o; label = l; preview([o]); };
     const signed = (n: number) => `${n > 0 ? "+" : ""}${n} f  (${n > 0 ? "+" : ""}${Math.round((n / q.fps) * 1000)} ms)`;
-    const done = (moved: boolean) => {
+    const done = (moved: boolean, dropped?: boolean) => {
+      if (dropped) return;
       if (op) void edit([op], label);
       else if (!moved && was) set({ selection: add ? get().selection.filter((x) => !mates.includes(x)) : mates.length > 1 && s.selection.length === mates.length ? [c0.id] : mates });
     };
@@ -263,6 +293,7 @@ export function TimelinePanel() {
         const now = shown(get()).clips.find((x) => x.id === c0.id);
         if (now) {
           seek(zone === "start" ? now.start : clipEnd(now) - 1);
+          if (c0.kind === "video" || c0.kind === "image") set({ twoUp: shotsAt(shown(get()), now, zone) });
           setTip(`${signed(now.duration - c0.duration)}   length ${timecode(now.duration, q.fps, true)}`);
         }
       }, done);
@@ -275,16 +306,73 @@ export function TimelinePanel() {
       }, done);
     } else {
       const ids = get().selection.includes(c0.id) ? get().selection : [c0.id];
-      const to = targets(new Set(ids));
+      const to = targets(new Set(ids)), mine = q.clips.filter((x) => ids.includes(x.id)), s0 = Math.min(...mine.map((x) => x.start)), e0 = Math.max(...mine.map(clipEnd));
+      const kin = q.tracks.filter((t) => t.kind === trackKindFor(c0.kind)), rowOf = (id?: string) => kin.findIndex((t) => t.id === id);
+      const block = mine.every((x) => x.trackId === c0.trackId) && !q.clips.some((x) => x.trackId === c0.trackId && !ids.includes(x.id) && x.start < e0 && clipEnd(x) > s0);
       drag(e, (ev) => {
         const start = Math.max(0, snapTo(c0.start + frameAt(ev.clientX) - f0, to, [0, c0.duration]));
         const row = document.elementsFromPoint(ev.clientX, ev.clientY).find((x) => (x as HTMLElement).dataset?.track) as HTMLElement | undefined;
         const t = get().project!.tracks.find((x) => x.id === row?.dataset.track);
-        const trackId = ids.length === 1 && t && !t.locked && t.kind === trackKindFor(c0.kind) ? t.id : undefined;
-        show({ type: "move", ids, delta: start - c0.start, trackId }, "Move");
+        const trackId = t && !t.locked && t.kind === trackKindFor(c0.kind) ? t.id : undefined, delta = Math.max(start - c0.start, -s0), pointer = frameAt(ev.clientX);
+        const at = block && get().insert !== ev.shiftKey ? between(trackId ?? c0.trackId, ids, s0 + delta, e0 + delta, pointer) : null;
+        if (at !== null) {
+          setGuide(at);
+          if ((trackId ?? c0.trackId) === c0.trackId && at >= s0 && at <= e0) { op = null; cancelPreview(); }
+          else show({ type: "insertMove", ids, at, trackId }, "Move between clips");
+          setTip(`Between clips at ${timecode(at, q.fps, true)}. Hold Shift to replace instead`);
+          return;
+        }
+        show(ids.length === 1 ? { type: "move", ids, delta, trackId } : { type: "move", ids, delta, lift: trackId ? rowOf(trackId) - rowOf(c0.trackId) : 0 }, "Move");
         setTip(`${signed(start - c0.start)}   at ${timecode(start, q.fps, true)}`);
       }, done);
     }
+  }).current;
+
+  // Grabbing something on a clip: a fade, the volume line, a keyframe or a transition.
+  const onPart = useRef<OnPart>((e, c, part, height) => {
+    if (e.button || get().tool === "blade") return;
+    e.stopPropagation();
+    set({ replay: null, ...(get().selection.includes(c.id) ? {} : { selection: [c.id] }) });
+    (document.activeElement as HTMLElement)?.blur();
+    const { frameAt, drag, snapTo, targets } = live.current, { fps } = get().project!, x0 = frameAt(e.clientX), y0 = e.clientY, to = targets(new Set([c.id]));
+    let op: Op | null = null, label = "";
+    const show = (patch: Partial<Clip>, l: string) => { op = { type: "update", id: c.id, patch }; label = l; preview([op]); };
+    const sec = (f: number) => `${(f / fps).toFixed(2)} s`, level = (v: number) => (Math.abs(v - 1) < 0.03 ? 1 : Math.round(Math.max(0, Math.min(2, v)) * 100) / 100);
+    drag(e, (ev) => {
+      const f = Math.round(frameAt(ev.clientX)) - c.start, up = ((y0 - ev.clientY) / (height - 2)) * 2, within = (v: number, b = c.duration) => Math.max(0, Math.min(b, Math.round(v)));
+      if (part.kind === "fadeIn") { const n = within(f, c.duration - c.fadeOut); show({ fadeIn: n }, "Fade in"); setTip(`Fade in ${sec(n)}`); }
+      else if (part.kind === "fadeOut") { const n = within(c.duration - f, c.duration - c.fadeIn); show({ fadeOut: n }, "Fade out"); setTip(`Fade out ${sec(n)}`); }
+      else if (part.kind === "transition") {
+        show({ transitionFrames: Math.max(1, within(f)) }, "Transition length");
+        const q = shown(get()), now = q.clips.find((x) => x.id === c.id)!, real = transitionInto(q, now)?.frames ?? 0;
+        setTip(`Transition ${sec(real)}${real < now.transitionFrames! ? ", as long as the clip before has spare footage" : ""}`);
+      } else if (part.kind === "volume") {
+        const ks = c.keyframes?.volume, v = level(c.volume + up);
+        if (ks?.length) { show({ keyframes: { ...c.keyframes, volume: ks.map((k) => ({ ...k, v: Math.max(0, Math.min(2, k.v + up)) })) } }, "Volume"); setTip(`Volume ${up >= 0 ? "+" : ""}${Math.round(up * 100)}%`); }
+        else { show({ volume: v }, "Volume"); setTip(`Volume ${Math.round(v * 100)}%`); }
+      } else if (part.kind === "volumeKey") {
+        const ks = c.keyframes!.volume!, k = ks.find((x) => x.f === part.f)!, g = ev.shiftKey ? k.f : within(k.f + frameAt(ev.clientX) - x0), v = level(k.v + up);
+        show({ keyframes: { ...c.keyframes, volume: [...ks.filter((x) => x !== k && x.f !== g), { ...k, f: g, v }] } }, "Move volume point"); setTip(`Volume ${Math.round(v * 100)}% at ${sec(g)}`);
+      } else {
+        const g = within(snapTo(c.start + part.f + frameAt(ev.clientX) - x0, to) - c.start);
+        show({ keyframes: moveKeys(c, part.f, g, isMedia(c) && !!get().project!.assets.find((a) => a.id === c.assetId)?.hasAudio) }, "Move keyframe"); setTip(`Keyframe at ${sec(g)}`);
+        seek(Math.min(clipEnd(c) - 1, c.start + g));
+      }
+    }, (moved, dropped) => {
+      if (dropped) return;
+      if (op) void edit([op], label);
+      else if (!moved && (part.kind === "keys" || part.kind === "volumeKey")) seek(Math.min(clipEnd(c) - 1, c.start + part.f));
+    });
+  }).current;
+  /** Double-click: take it away, or add a point to the volume line. */
+  const offPart = useRef<OnPartOff>((c, part: Part, at = 0) => {
+    const save = (patch: Partial<Clip>, l: string) => void edit([{ type: "update", id: c.id, patch }], l), ks = c.keyframes?.volume ?? [];
+    if (part.kind === "fadeIn") { if (c.fadeIn) save({ fadeIn: 0 }, "Remove fade in"); }
+    else if (part.kind === "fadeOut") { if (c.fadeOut) save({ fadeOut: 0 }, "Remove fade out"); }
+    else if (part.kind === "transition") save({ transition: "none" }, "Remove transition");
+    else if (part.kind === "volume") { const f = Math.max(0, Math.min(c.duration, at)); save({ keyframes: { ...c.keyframes, volume: [...ks.filter((k) => k.f !== f), { f, v: valueAt(c, "volume", f), ease: "linear" }] } }, "Add volume point"); }
+    else if (part.kind === "volumeKey") { const left = ks.filter((k) => k.f !== part.f); save({ keyframes: { ...c.keyframes, volume: left }, ...(left.length ? {} : { volume: ks[0].v }) }, "Remove volume point"); }
+    else save({ keyframes: moveKeys(c, part.f, null, isMedia(c) && !!get().project!.assets.find((a) => a.id === c.assetId)?.hasAudio) }, "Remove keyframe");
   }).current;
 
   // Drag across empty space to box-select; a plain click just moves the playhead.
@@ -292,17 +380,29 @@ export function TimelinePanel() {
   const lane = (e: RPointerEvent) => {
     if (e.button) return;
     (document.activeElement as HTMLElement)?.blur();
-    const keep = e.shiftKey || e.ctrlKey ? get().selection : [], x0 = e.clientX, y0 = e.clientY, el = scroller.current!, all = [...el.querySelectorAll<HTMLElement>("[data-clip]")].map((n) => [n.dataset.clip!, n.getBoundingClientRect()] as const);
+    const keep = e.shiftKey || e.ctrlKey ? get().selection : [], x0 = e.clientX, y0 = e.clientY, el = scroller.current!, sx = el.scrollLeft, sy = el.scrollTop, all = [...el.querySelectorAll<HTMLElement>("[data-clip]")].map((n) => [n.dataset.clip!, n.getBoundingClientRect()] as const);
     set({ selection: keep });
     drag(e, (ev) => {
-      const o = el.getBoundingClientRect(), a = Math.min(x0, ev.clientX), b = Math.max(x0, ev.clientX), t = Math.min(y0, ev.clientY), d = Math.max(y0, ev.clientY);
-      setBox({ x: a - o.left + el.scrollLeft, y: t - o.top + el.scrollTop, w: b - a, h: d - t });
+      // everything is measured as it was before the timeline scrolled
+      const o = el.getBoundingClientRect(), ex = ev.clientX + el.scrollLeft - sx, ey = ev.clientY + el.scrollTop - sy, a = Math.min(x0, ex), b = Math.max(x0, ex), t = Math.min(y0, ey), d = Math.max(y0, ey);
+      setBox({ x: a - o.left + sx, y: t - o.top + sy, w: b - a, h: d - t });
       const hit = all.filter(([, q]) => q.right > a && q.left < b && q.bottom > t && q.top < d).map(([id]) => id), cs = get().project!.clips, gs = new Set(cs.filter((c) => hit.includes(c.id)).map((c) => c.groupId).filter(Boolean));
       set({ selection: [...new Set([...keep, ...hit, ...cs.filter((c) => c.groupId && gs.has(c.groupId)).map((c) => c.id)])] });
-    }, (moved) => { setBox(null); if (!moved) seek(snapTo(frameAt(x0), targets(new Set(), false))); setGuide(null); });
+    }, (moved, dropped) => { setBox(null); if (!moved && !dropped) seek(snapTo(frameAt(x0), targets(new Set(), false))); setGuide(null); });
   };
   const tool = useStore((s) => s.tool), drafts = useStore((s) => s.drafts);
-  useStore((s) => s.tall); // row heights depend on it
+  useStore((s) => s.tall); useStore((s) => s.heights); // row heights depend on them
+  const insert = useStore((s) => s.insert), curves = useStore((s) => s.curves);
+  /** Where something dragged in from the side would land. */
+  const landing = (e: React.DragEvent, frames = 1) => {
+    const row = ((e.target as HTMLElement).closest("[data-track]") as HTMLElement | null)?.dataset.track, t = p.tracks.find((x) => x.id === row), push = get().insert !== e.shiftKey;
+    const free = Math.max(0, snapTo(frameAt(e.clientX), targets(new Set()))), at = push && t ? between(t.id, [], free, free + frames, frameAt(e.clientX)) ?? free : free;
+    return { t, at, push };
+  };
+  const cutNear = (e: React.DragEvent) => {
+    const { t } = landing(e), f = frameAt(e.clientX);
+    return p.clips.filter((c) => c.kind !== "audio" && (!t || c.trackId === t.id) && p.clips.some((x) => x.trackId === c.trackId && clipEnd(x) === c.start)).sort((a, b) => Math.abs(a.start - f) - Math.abs(b.start - f))[0];
+  };
 
   return (
     <section className={`timeline${replaying ? " replaying" : ""}${tool === "blade" ? " blade" : ""}`} style={{ "--flash": flashColor } as React.CSSProperties} aria-label="Timeline">
@@ -325,6 +425,8 @@ export function TimelinePanel() {
         <hr />
         <Btn on={ripple} label="Ripple: trims pull the rest of the timeline along" k="R, hold Shift to invert" onClick={() => set({ ripple: !ripple })}>{ripple ? <Link2 /> : <Link2Off />}<span>Ripple</span></Btn>
         <Btn on={snap} label="Snap to cuts, playhead and beats" k="N" onClick={() => set({ snap: !snap })}><Magnet /><span>Snap</span></Btn>
+        <Btn on={insert} label={insert ? "Insert: dropping on a clip pushes it aside" : "Overwrite: dropping on a clip replaces it"} k="P, hold Shift to invert" onClick={() => set({ insert: !insert })}><BetweenVerticalStart /><span>Insert</span></Btn>
+        <Btn on={curves} label="Curve editor" k="Shift+C" onClick={() => run("curves")}><Spline /><span>Curves</span></Btn>
         <hr />
         <Btn label="Add text" onClick={addText}><Type /><span>Text</span></Btn>
         <Btn label="Add captions from speech" onClick={addCaptions}><Captions /><span>Captions</span></Btn>
@@ -335,26 +437,34 @@ export function TimelinePanel() {
         <Btn label="Zoom in" k="+" onClick={() => set({ pxPerSec: Math.min(1200, scale * 1.4) })}><ZoomIn /></Btn>
         <span className="end-btns"><PaneButtons pane="time" /></span>
       </div>
+      <Angles />
       <div className="scroller" ref={scroller} onScroll={measure}
-        onDragOver={(e) => { if (e.dataTransfer.types.some((t) => t.startsWith("text/") && t !== "text/plain")) e.preventDefault(); }}
+        onDragOver={(e) => { if (!e.dataTransfer.types.some((t) => t.startsWith("text/") && t !== "text/plain")) return; e.preventDefault(); setGuide(e.dataTransfer.types.includes("text/transition") ? cutNear(e)?.start ?? null : landing(e).at); }}
+        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setGuide(null); }}
         onDrop={(e) => {
-          const at = Math.max(0, snapTo(frameAt(e.clientX), targets(new Set()))), el = ELEMENTS.find((x) => x.name === e.dataTransfer.getData("text/element")), item = e.dataTransfer.getData("text/saved");
+          const tr = e.dataTransfer.getData("text/transition");
+          if (tr) {
+            e.preventDefault();
+            const c = cutNear(e);
+            setGuide(null);
+            if (c) { set({ selection: [c.id] }); void edit([{ type: "update", id: c.id, patch: { transition: tr, transitionFrames: c.transitionFrames ?? Math.round(p.fps * 0.4) } }], `Transition: ${tr}`); } else notify("A transition needs two clips that touch on this track");
+            return;
+          }
+          const a = p.assets.find((x) => x.id === e.dataTransfer.getData("text/asset")), mark = a && get().marks[a.id];
+          const { at, t, push } = landing(e, a ? (a.kind === "image" ? p.fps * 3 : Math.floor((mark ? mark[1] - mark[0] : a.duration) * p.fps)) : 1), el = ELEMENTS.find((x) => x.name === e.dataTransfer.getData("text/element")), item = e.dataTransfer.getData("text/saved");
           setGuide(null);
-          if (el) { e.preventDefault(); void addElement(el, at); return; }
+          if (el) { e.preventDefault(); void addElement(el, at, t?.kind === "visual" ? t.id : undefined, push); return; }
           if (item) { e.preventDefault(); void working("Adding…", api(`/projects/${p.id}/library/${item}`, { frame: at })); return; }
-          const a = p.assets.find((x) => x.id === e.dataTransfer.getData("text/asset"));
           if (!a) return;
           e.preventDefault();
-          const t = p.tracks.find((x) => x.id === ((e.target as HTMLElement).closest("[data-track]") as HTMLElement | null)?.dataset.track);
-          void addAsset(a, Math.max(0, snapTo(frameAt(e.clientX), targets(new Set()))), t && t.kind === (a.kind === "audio" ? "audio" : "visual") ? t.id : undefined);
-          setGuide(null);
+          void addAsset(a, at, t && t.kind === (a.kind === "audio" ? "audio" : "visual") ? t.id : undefined, push);
         }}>
         <div className="content" style={{ width: width + HEAD }}>
           <div className="corner" />
           <div className="ruler" onPointerDown={scrub}><div className="marks"><Ruler fps={p.fps} scale={scale} view={view} width={width} />{p.inPoint != null || p.outPoint != null ? <div className="inout" style={{ left: ((p.inPoint ?? 0) / p.fps) * scale, width: (((p.outPoint ?? projectDuration(p)) - (p.inPoint ?? 0)) / p.fps) * scale }} /> : null}
             <CacheBar scale={scale} fps={p.fps} />
             {(p.markers ?? []).map((m) => <button key={m.id} className="flag" title={`${m.name || "Marker"} (${timecode(m.frame, p.fps, true)}). Drag to move, double-click to remove`} aria-label={m.name || "Marker"} style={{ left: (m.frame / p.fps) * scale, background: m.color }}
-              onDoubleClick={() => edit([{ type: "editMarker", id: m.id, patch: null }], "Remove marker")} onPointerDown={(e) => { e.stopPropagation(); let to = m.frame; drag(e, (ev) => { to = Math.max(0, Math.round(frameAt(ev.clientX))); preview([{ type: "editMarker", id: m.id, patch: { frame: to } }]); }, (moved) => { if (moved) void edit([{ type: "editMarker", id: m.id, patch: { frame: to } }], "Move marker"); else seek(m.frame); }); }} />)}</div></div>
+              onDoubleClick={() => edit([{ type: "editMarker", id: m.id, patch: null }], "Remove marker")} onPointerDown={(e) => { e.stopPropagation(); let to = m.frame; drag(e, (ev) => { to = Math.max(0, Math.round(frameAt(ev.clientX))); preview([{ type: "editMarker", id: m.id, patch: { frame: to } }]); }, (moved, dropped) => { if (dropped) return; if (moved) void edit([{ type: "editMarker", id: m.id, patch: { frame: to } }], "Move marker"); else seek(m.frame); }); }} />)}</div></div>
           {rows.map((t) => (
             <div key={t.id} className={`row ${t.kind}${t.hidden || t.muted ? " off" : ""}`} style={{ height: heightOf(t) }}>
               <header>
@@ -364,11 +474,12 @@ export function TimelinePanel() {
                   ? <Btn label={t.hidden ? "Show" : "Hide"} onClick={() => edit([{ type: "track", id: t.id, patch: { hidden: !t.hidden } }], t.hidden ? "Show track" : "Hide track")}>{t.hidden ? <EyeOff /> : <Eye />}</Btn>
                   : <><button type="button" className={`solo${t.solo ? " on" : ""}`} aria-pressed={!!t.solo} title="Solo" aria-label={`Solo ${t.name}`} onClick={() => edit([{ type: "track", id: t.id, patch: { solo: !t.solo } }], "Solo track")}>S</button><Btn label={t.muted ? "Unmute" : "Mute"} onClick={() => edit([{ type: "track", id: t.id, patch: { muted: !t.muted } }], t.muted ? "Unmute track" : "Mute track")}>{t.muted ? <VolumeX /> : <Volume2 />}</Btn></>}
                 <Btn label={t.locked ? "Unlock" : "Lock"} onClick={() => edit([{ type: "track", id: t.id, patch: { locked: !t.locked } }], t.locked ? "Unlock track" : "Lock track")}>{t.locked ? <Lock /> : <Unlock />}</Btn>
+                <i className="grow" title="Drag to change the height of this track, double-click for the normal height" onDoubleClick={() => setHeight(rowKey(t), null)} onPointerDown={(e) => { if (e.button) return; e.stopPropagation(); const h = heightOf(t), y = e.clientY; drag(e, (ev) => setHeight(rowKey(t), Math.max(24, Math.min(220, Math.round(h + ev.clientY - y)))), (_m, dropped) => { if (dropped) setHeight(rowKey(t), h); }); }} />
               </header>
               <div className="lane" data-track={t.id} onPointerDown={lane} onContextMenu={(e) => { e.preventDefault(); set({ menu: { x: e.clientX, y: e.clientY, clip: null } }); }}>
                 {p.clips.filter((c) => c.trackId === t.id).map((c) => (
                   <ClipBox key={c.id} clip={c} asset={p.assets.find((a) => a.id === c.assetId)} p={p} scale={scale} height={heightOf(t)} view={view} locked={!!t.locked}
-                    selected={selection.includes(c.id)} flash={flash.ids.includes(c.id) ? flash.key : 0} onDown={onDown} />
+                    selected={selection.includes(c.id)} flash={flash.ids.includes(c.id) ? flash.key : 0} onDown={onDown} onPart={onPart} off={offPart} trans={c.transition && c.transition !== "none" ? transitionInto(p, c)?.frames ?? 0 : 0} />
                 ))}
                 {Object.values(drafts).map(({ draft: d }) => d && d.trackId === t.id ? <ClipBox key={d.id} clip={d} p={p} scale={scale} height={heightOf(t)} view={view} locked ghost selected={false} flash={0} onDown={() => {}} /> : null)}
                 {t.kind === "audio" ? p.clips.filter((c) => c.trackId === t.id).map((c) => <Beats key={c.id} c={c} p={p} scale={scale} view={view} />) : null}
@@ -381,6 +492,7 @@ export function TimelinePanel() {
           {!p.clips.length ? <p className="blank"><AudioLines />Add a clip from Media, or ask the agent to make a first cut.</p> : null}
         </div>
       </div>
+      {curves ? <Curves /> : null}
     </section>
   );
 }

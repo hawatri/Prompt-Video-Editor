@@ -187,6 +187,18 @@ The styles come from [reels-edit](https://github.com/ryansimmpson/reels-edit), w
 
 ## A tour of the editor
 
+### Editing by hand
+The agents and you work on the same timeline, and every edit can be undone.
+- **Drop between clips.** With **Insert** on, a clip dropped on another one pushes it aside. Hold <kbd>Shift</kbd> to replace instead. <kbd>Alt</kbd>+<kbd>,</kbd> and <kbd>Alt</kbd>+<kbd>.</kbd> swap a clip with its neighbour.
+- **Volume and fades on the clip.** Drag the line up or down, double-click it to add points, and pull the round handles for fades.
+- **Keyframes.** Drag the diamonds on a selected clip, or open the curve editor with <kbd>Shift</kbd>+<kbd>C</kbd>.
+- **Trim before adding.** The scissors next to a file in Media let you play it and mark the part to use.
+- **Transitions.** Drag one from Effects onto a cut, then pull its edge to make it longer.
+- **Trimming** shows the last frame before the cut and the first one after it. <kbd>Esc</kbd> cancels any drag, and the timeline scrolls when you reach its edge.
+- **Tracks.** Drag the bottom edge of a track's name to resize it. Several selected clips can move to another track together.
+- **Speed ramps.** In the Inspector, under Time.
+- **Multicam.** Select clips from different cameras and choose Camera, Make multicam. They are lined up by their sound; press <kbd>1</kbd> to <kbd>9</kbd> to cut between them.
+
 ### Colour
 Shadows, midtones and highlights wheels, ready-made looks, ten adjustments with keyframes, and scopes that show the real picture.
 

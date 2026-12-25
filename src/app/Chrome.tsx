@@ -5,7 +5,7 @@ import { COMMANDS, type Command, run } from "./commands.ts";
 import { PANES, type Pane, solo } from "./link.ts";
 import { type Layout, PANE_KEY, type Workspace, api, attempt, bringBack, detach, edit, get, redo, set, setLayout, undo, useStore } from "./store.ts";
 
-const MENUS = ["File", "Edit", "Clip", "Timeline", "Insert", "Transition", "Animate", "Layout", "Audio", "Play", "View", "Help"];
+const MENUS = ["File", "Edit", "Clip", "Timeline", "Insert", "Transition", "Camera", "Animate", "Layout", "Audio", "Play", "View", "Help"];
 
 const Items = ({ list, onPick }: { list: Command[]; onPick: () => void }) => <>{list.map((c) => <div key={c.id}>{c.sep ? <hr /> : null}
   <button role="menuitem" disabled={c.when ? !c.when() : false} onClick={() => { onPick(); run(c.id); }}><span>{c.label}</span>{c.key ? <kbd>{c.key}</kbd> : null}</button></div>)}</>;
@@ -26,7 +26,7 @@ export function TopBar() {
     <header className="top">
       {p.still ? <a href={`#${p.still.of ?? ""}`} className="icon" title="Back to the video"><ChevronLeft />Video</a> : <a href="#" className="icon" aria-label="All projects" title="All projects"><ChevronLeft /></a>}
       <span className="quick"><button className="icon" aria-label="Undo" onClick={undo}><Undo2 /></button><button className="icon" aria-label="Redo" onClick={redo}><Redo2 /></button></span>
-      <nav ref={bar} role="menubar">{MENUS.filter((m) => !p.still || !["Timeline", "Transition", "Animate", "Audio", "Play"].includes(m)).map((m) => (
+      <nav ref={bar} role="menubar">{MENUS.filter((m) => !p.still || !["Timeline", "Transition", "Camera", "Animate", "Audio", "Play"].includes(m)).map((m) => (
         <div key={m}><button role="menuitem" aria-haspopup="menu" aria-expanded={open === m} onClick={() => setOpen(open === m ? null : m)} onPointerEnter={() => open && setOpen(m)}>{m}</button>
           {open === m ? <div className="menu" role="menu"><Items list={COMMANDS.filter((c) => c.menu === m || (m === "Edit" && c.menu === "Tools"))} onPick={() => setOpen(null)} /></div> : null}</div>
       ))}</nav>

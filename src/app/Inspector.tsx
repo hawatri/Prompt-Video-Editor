@@ -1,6 +1,8 @@
 import { Diamond } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { type Animatable, type Clip, NEUTRAL, CAPTION_STYLES, FONTS, TEXT_ANIMATIONS, TEXT_STYLES, TRANSITIONS, clipEnd, isMedia, projectDuration, valueAt } from "../../shared/model.ts";
+import { RAMPS } from "../../shared/auto.ts";
+import { rampSlices } from "../../shared/ops.ts";
 import { EFFECTS, LOOKS, NEUTRAL_GRADE, gradeOf, lookFilter } from "../../shared/looks.ts";
 import type { Op } from "../../shared/ops.ts";
 import { BLENDS } from "../../shared/model.ts";
@@ -8,7 +10,7 @@ import { COMMANDS, run } from "./commands.ts";
 import { behindState, personNeeds } from "../../shared/person.ts";
 import { setBehind, slip } from "./actions.ts";
 import { LookFilter } from "../remotion/Look.tsx";
-import { api, attempt, edit, getFrame, preview, seek, shown, timecode, useFrame, useStore } from "./store.ts";
+import { api, attempt, edit, getFrame, preview, seek, set, shown, timecode, useFrame, useStore } from "./store.ts";
 import { Layers, cutOutSelected } from "./Still.tsx";
 
 function Num({ label, value, step = 1, unit, digits = 2, onSet, extra }: { label: string; value: number; step?: number; unit?: string; digits?: number; onSet: (v: number) => void; extra?: ReactNode }) {
@@ -111,6 +113,16 @@ export function ADJUST({ clips, compact }: { clips: Clip[]; compact?: boolean })
   );
 }
 
+/** Let the speed glide. Also shown for the slices a ramp is made of. */
+function Ramp({ clips }: { clips: Clip[] }) {
+  const ripple = useStore((s) => s.ripple), c = clips[0], [v, setV] = useState([1, 3, 1]);
+  const go = (points: { at: number; speed: number }[], label: string) => void edit([{ type: "ramp", id: c.id, points, ripple }], label).then((ids) => { if (ids.length) set({ selection: ids }); });
+  return <section><h3>Speed ramp</h3><div className="chips">{Object.entries(RAMPS).map(([k, r]) => <button key={k} onClick={() => go(r, `Speed ramp: ${k}`)}>{k}</button>)}</div>
+    {["Start", "Middle", "End"].map((l, i) => <Num key={l} label={l} unit="×" step={0.1} value={v[i]} onSet={(x) => setV(v.map((o, j) => (j === i ? Math.max(0.2, Math.min(6, x)) : o)))} />)}
+    <div className="row2"><button onClick={() => go([{ at: 0, speed: v[0] }, { at: 0.5, speed: v[1] }, { at: 1, speed: v[2] }], "Speed ramp")}>Apply this curve</button>{c.ramp ? <button onClick={() => go([], "Remove speed ramp")}>Remove ramp</button> : null}</div>
+    <p className="dim">The clip becomes a group of short slices, so the whole edit keeps working on it. Sound changes pitch with the speed.</p></section>;
+}
+
 export function Inspector() {
   const p = useStore(shown), selection = useStore((s) => s.selection), ripple = useStore((s) => s.ripple);
   const [tab, setTab] = useState("video");
@@ -118,7 +130,7 @@ export function Inspector() {
   if (p.still && !cs.length) return <div className="panel"><Layers /></div>;
   if (cs.length !== 1) {
     const many = cs.filter((x) => x.kind !== "audio");
-    return cs.length ? <div className="panel"><h2>{cs.length} clips selected</h2><div className="row2"><button onClick={() => run("group")}>Group</button><button onClick={() => run("ungroup")}>Ungroup</button><button onClick={() => run("saveItem")}>Save to library</button></div>{many.length ? <ADJUST clips={many} /> : null}</div> : <ProjectPanel />;
+    return cs.length ? <div className="panel"><h2>{cs.length} clips selected</h2><div className="row2"><button onClick={() => run("group")}>Group</button><button onClick={() => run("ungroup")}>Ungroup</button><button onClick={() => run("saveItem")}>Save to library</button></div>{cs[0].ramp && cs.every((x) => x.ramp === cs[0].ramp) && rampSlices(p, cs[0]).length > 1 ? <Ramp clips={cs} /> : null}{many.length ? <ADJUST clips={many} /> : null}</div> : <ProjectPanel />;
   }
   const c = cs[0], { fps } = p, a = p.assets.find((x) => x.id === c.assetId);
   const up = (patch: Partial<Clip>, label: string) => void edit([{ type: "update", id: c.id, patch }], label);
@@ -189,7 +201,7 @@ export function Inspector() {
             <div className="chips">{[0.25, 0.5, 1, 1.5, 2, 4].map((s) => <button key={s} aria-pressed={c.speed === s} onClick={() => one({ type: "speed", id: c.id, speed: s, ripple }, "Speed")}>{s}×</button>)}</div>
             <Num label="Source in" unit="s" digits={3} step={0.001} value={c.srcIn} onSet={(srcIn) => up({ srcIn }, "Slip")} />
             <div className="slip" role="group" aria-label="Slip content"><span>Slip</span>{[-10, -1, 1, 10].map((n) => <button key={n} title={`Shift the content ${Math.abs(n)} ms ${n > 0 ? "later" : "earlier"} without moving the clip`} onClick={() => slip(n / 1000)}>{n > 0 ? "+" : "−"}{Math.abs(n)} ms</button>)}</div></> : null}</section>
-          <section><h3>Fades</h3><Num label="Fade in" unit="fr" digits={0} value={c.fadeIn} onSet={(fadeIn) => up({ fadeIn }, "Fade in")} /><Num label="Fade out" unit="fr" digits={0} value={c.fadeOut} onSet={(fadeOut) => up({ fadeOut }, "Fade out")} /></section></> : null}
+          <section><h3>Fades</h3><Num label="Fade in" unit="fr" digits={0} value={c.fadeIn} onSet={(fadeIn) => up({ fadeIn }, "Fade in")} /><Num label="Fade out" unit="fr" digits={0} value={c.fadeOut} onSet={(fadeOut) => up({ fadeOut }, "Fade out")} /></section>{isMedia(c) ? <Ramp clips={[c]} /> : null}</> : null}
       </div>
     </>
   );

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { clipShowing, stepFor } from "./cursor.ts";
 import { cssEffects, lookFilter } from "./looks.ts";
-import { duck } from "./auto.ts";
+import { duck, soundOffset } from "./auto.ts";
 import { fromSrt, toSrt } from "./interchange.ts";
 import { captionLines, timelineWords } from "./captions.ts";
 import { type Project, clipEnd, newProject, sourceTime, valueAt } from "./model.ts";
@@ -201,4 +201,73 @@ test("thumbnails: everything lasts the whole picture, outlines are clamped and d
   const o = run(q, { type: "update", id: "t1", patch: { outline: 999, outlineColor: "#ff0000" } });
   assert.equal(get(o, "t1").outline, 60);
   assert.match(cssEffects(get(o, "t1"), 0), /drop-shadow\(.*#ff0000/);
+});
+
+test("clips can be put between others, and nothing is lost", () => {
+  const p = run(base(), { type: "insertMove", ids: ["c"], at: 90 });
+  assert.deepEqual(["a", "c", "b"].map((id) => get(p, id).start), [0, 90, 180]);
+  assert.equal(get(p, "t").start, 110, "the title follows the clip it sits on");
+  assert.equal(get(p, "mus").start, 0);
+  noOverlap(p);
+  const q = run(base(), { type: "insertMove", ids: ["a"], at: 270 });
+  assert.deepEqual(["b", "c", "a"].map((id) => get(q, id).start), [0, 90, 180]);
+  const r = run(base(), { type: "insertMove", ids: ["a"], at: 225 }); // in the middle of c
+  assert.equal(r.clips.filter((c) => c.trackId === "V1").reduce((n, c) => n + c.duration, 0), 270);
+  noOverlap(r);
+  const s = run(base(), { type: "move", ids: ["b"], delta: 0, trackId: "V2" }, { type: "insertMove", ids: ["b"], at: 0, trackId: "V1" });
+  assert.deepEqual(["b", "a", "c"].map((id) => get(s, id).start), [0, 90, 270]);
+  noOverlap(s);
+});
+
+test("adding aside pushes only as far as needed, on one track", () => {
+  const p = run(base(), { type: "add", clip: { id: "t2", kind: "text", text: "x", start: 190, duration: 30 }, insert: "aside" });
+  assert.equal(get(p, "t").start, 220);
+  assert.equal(get(p, "c").start, 180);
+});
+
+test("several clips change track together and stop at the edge", () => {
+  const p = run(base(), { type: "move", ids: ["a", "b"], delta: 0, lift: 1 });
+  assert.deepEqual([get(p, "a").trackId, get(p, "b").trackId, get(p, "c").trackId], ["V2", "V2", "V1"]);
+  assert.equal(get(run(base(), { type: "move", ids: ["a", "t"], delta: 0, lift: 5 }), "a").trackId, "V2");
+});
+
+test("a speed ramp covers the same footage without holes and can be undone", () => {
+  for (const ripple of [true, false]) {
+    const b0 = run(base(), { type: "update", id: "a", patch: { keyframes: { scale: [{ f: 0, v: 1 }, { f: 45, v: 2 }] } } });
+    const p = run(b0, { type: "ramp", id: "a", points: [{ at: 0, speed: 1 }, { at: 1, speed: 3 }], ripple });
+    const cs = p.clips.filter((c) => c.ramp).sort((x, y) => x.start - y.start);
+    assert.ok(cs.length > 4);
+    cs.forEach((c, i) => { if (i) { assert.equal(c.start, clipEnd(cs[i - 1])); assert.ok(Math.abs(sourceTime(cs[i - 1], c.start, 30) - c.srcIn) < 1e-6); assert.ok(c.speed > cs[i - 1].speed); } });
+    const end = clipEnd(cs.at(-1)!);
+    assert.ok(Math.abs(sourceTime(cs.at(-1)!, end, 30) - 3) < 1e-6);
+    assert.ok(end < 90);
+    assert.equal(get(p, "b").start, ripple ? end : 90);
+    noOverlap(p);
+    const half = cs.find((c) => sourceTime(c, clipEnd(c), 30) >= 1.5)!, at = Math.round(((1.5 - half.srcIn) / half.speed) * 30);
+    assert.ok(Math.abs(valueAt(half, "scale", at) - 2) < 0.01, "keyframes stay on their footage");
+    const back = run(p, { type: "ramp", id: cs[3].id, points: [], ripple });
+    assert.equal(back.clips.filter((c) => c.ramp).length, 0);
+    assert.deepEqual([get(back, "a").duration, get(back, "a").speed, get(back, "a").groupId, get(back, "a").keyframes!.scale![1].f], [90, 1, undefined, 45]);
+  }
+});
+
+test("multicam: cameras switch in time, sound stays, a short camera hands back", () => {
+  const p0 = base();
+  p0.assets.push({ id: "w", name: "wide.mp4", kind: "video", file: "w.mp4", duration: 4, hasAudio: true, status: "ready" });
+  const p = run(p0, { type: "add", clip: { id: "w1", kind: "video", assetId: "w", start: 0, duration: 60, trackId: "V2" } }, { type: "multicam", id: "a", angles: [{ assetId: "v", at: 0 }, { assetId: "w", at: 2 }], remove: ["w1"] });
+  assert.ok(!p.clips.some((c) => c.id === "w1"));
+  assert.equal(get(p, "a").volume, 0);
+  assert.ok(p.clips.some((c) => c.kind === "audio" && c.assetId === "v" && c.duration === 90));
+  const q = run(p, { type: "angle", id: "a", assetId: "w", frame: 30 }), cs = q.clips.filter((c) => c.trackId === "V1" && c.start < 90).sort((x, y) => x.start - y.start);
+  assert.deepEqual(cs.map((c) => [c.assetId, c.start, c.duration, c.srcIn]), [["v", 0, 30, 0], ["w", 30, 30, 3], ["v", 60, 30, 2]]);
+  assert.throws(() => run(p, { type: "angle", id: "a", assetId: "w", frame: 80 }));
+});
+
+test("cameras are lined up by their sound", () => {
+  let s = 7;
+  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const scene = Uint8Array.from({ length: 6000 }, () => (rnd() < 0.04 ? 200 : 20) + rnd() * 20);
+  const a = scene.slice(0, 5000), b = scene.slice(730, 5600).map((v) => v * 0.5 + rnd() * 6);
+  assert.ok(Math.abs(soundOffset(a, b)! + 7.3) < 0.021);
+  assert.equal(soundOffset(a, Uint8Array.from({ length: 4000 }, () => rnd() * 60)), null);
 });

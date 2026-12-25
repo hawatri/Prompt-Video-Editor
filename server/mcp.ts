@@ -134,6 +134,8 @@ const EditOp = z.discriminatedUnion("op", [
   z.object({ op: z.literal("trim"), id: z.string(), edge: z.enum(["start", "end"]), to: sec.describe("new timeline time of that edge"), ripple: z.boolean().describe("true closes/opens the gap") }),
   z.object({ op: z.literal("slip"), id: z.string(), by: sec.describe("shift the content under fixed edges; positive = later part of the source") }),
   z.object({ op: z.literal("move"), id: z.string(), to: sec.describe("new start"), track: z.string().optional() }),
+  z.object({ op: z.literal("insert_move"), ids: z.array(z.string()), to: sec.describe("timeline time to put them at, best on a cut"), track: z.string().optional() }).describe("reorder: put clips between others without overwriting anything"),
+  z.object({ op: z.literal("ramp"), id: z.string(), points: z.array(z.object({ at: z.number().min(0).max(1).describe("share of the clip's footage"), speed: z.number().min(0.2).max(6) })), ripple: z.boolean() }).describe("speed ramp: speed glides between the points. No points = normal speed again. Replaces the clip with a group of short slices"),
   z.object({ op: z.literal("split"), id: z.string(), at: sec }),
   z.object({ op: z.literal("roll"), left: z.string(), right: z.string(), to: sec }).describe("move the cut between two touching clips"),
   z.object({ op: z.literal("delete"), ids: z.array(z.string()), ripple: z.boolean() }),
@@ -174,6 +176,8 @@ function toOp(p: Project, e: z.infer<typeof EditOp>): Op {
     case "trim": return { type: "trim", id: e.id, edge: e.edge, frame: f(e.to), ripple: e.ripple };
     case "slip": return { type: "update", id: e.id, patch: { srcIn: clip(e.id).srcIn + e.by } };
     case "move": return { type: "move", ids: [e.id], delta: f(e.to) - clip(e.id).start, trackId: e.track };
+    case "insert_move": return { type: "insertMove", ids: e.ids, at: f(e.to), trackId: e.track };
+    case "ramp": return { type: "ramp", id: e.id, points: e.points, ripple: e.ripple };
     case "split": return { type: "split", ids: [e.id], frame: f(e.at) };
     case "roll": return { type: "roll", leftId: e.left, rightId: e.right, frame: f(e.to) };
     case "delete": return { type: "delete", ids: e.ids, ripple: e.ripple };

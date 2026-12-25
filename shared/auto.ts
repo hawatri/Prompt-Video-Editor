@@ -65,3 +65,39 @@ export const LAYOUTS: Record<string, (W: number, H: number) => Partial<Clip>> = 
   "Corner bottom right": (W, H) => ({ x: W * 0.31, y: H * 0.31, scale: 0.32, crop: { l: 0, t: 0, r: 0, b: 0 } }),
   "Corner bottom left": (W, H) => ({ x: -W * 0.31, y: H * 0.31, scale: 0.32, crop: { l: 0, t: 0, r: 0, b: 0 } }),
 };
+
+/** Speed ramps to start from. `at` is a share of the footage. */
+export const RAMPS: Record<string, { at: number; speed: number }[]> = {
+  "Speed up": [{ at: 0, speed: 1 }, { at: 1, speed: 3 }],
+  "Slow down": [{ at: 0, speed: 3 }, { at: 1, speed: 1 }],
+  "Hero moment": [{ at: 0, speed: 2.5 }, { at: 0.35, speed: 0.5 }, { at: 0.65, speed: 0.5 }, { at: 1, speed: 2.5 }],
+  "Rush through": [{ at: 0, speed: 1 }, { at: 0.3, speed: 4 }, { at: 0.7, speed: 4 }, { at: 1, speed: 1 }],
+};
+
+/** How many seconds later the same sound comes in `b` than in `a`, from their loudness (100 values a second).
+ *  Null when the two do not clearly match. */
+export function soundOffset(a: Uint8Array, b: Uint8Array): number | null {
+  // Rises in loudness match between microphones; the level itself does not.
+  const rises = (x: Uint8Array, step: number) => {
+    const n = Math.floor(x.length / step), l = Array.from({ length: n }, (_, i) => { let s = 0; for (let k = 0; k < step; k++) s += x[i * step + k]; return Math.log(1 + s / step); });
+    const r = l.map((v, i) => (i ? Math.max(0, v - l[i - 1]) : 0)), mean = r.reduce((s, v) => s + v, 0) / Math.max(1, n);
+    return Float32Array.from(r, (v) => v - mean);
+  };
+  const best = (x: Float32Array, y: Float32Array, from: number, to: number, least: number) => {
+    let top = { lag: 0, score: 0, n: 1 };
+    for (let lag = from; lag <= to; lag++) {
+      let xy = 0, xx = 0, yy = 0;
+      const i0 = Math.max(0, -lag), i1 = Math.min(x.length, y.length - lag);
+      if (i1 - i0 < least) continue;
+      for (let i = i0; i < i1; i++) { const u = x[i], v = y[i + lag]; xy += u * v; xx += u * u; yy += v * v; }
+      const score = xx && yy ? xy / Math.sqrt(xx * yy) : 0;
+      if (score > top.score) top = { lag, score, n: i1 - i0 };
+    }
+    return top;
+  };
+  const step = Math.max(5, Math.ceil(Math.max(a.length, b.length) / 12000)), ca = rises(a, step), cb = rises(b, step), least = Math.max(10, Math.min(ca.length, cb.length) * 0.25);
+  const coarse = best(ca, cb, -ca.length, cb.length, least);
+  if (coarse.score < Math.max(0.2, 5 / Math.sqrt(coarse.n))) return null; // chance alone can look a little alike
+  const c = coarse.lag * step;
+  return best(rises(a, 1), rises(b, 1), c - 2 * step, c + 2 * step, 50).lag / 100;
+}

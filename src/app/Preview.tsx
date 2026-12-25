@@ -10,6 +10,7 @@ import { Clock } from "./Clock.tsx";
 import { type Transport, edit, get, getFrame, isLight, noteFrame, notify, player, preview, seek, set, shown, smoothFile, stillFrame, useStore } from "./store.ts";
 
 import { PaneButtons } from "./Chrome.tsx";
+import { TwoUp } from "./TwoUp.tsx";
 import { StillBar } from "./Still.tsx";
 
 const Live = lazy(() => import("./Live.tsx"));
@@ -159,6 +160,7 @@ export function Preview({ onImport, phone }: { onImport: () => void; phone?: boo
           <video ref={film} className="film" src={smooth ?? loaded ?? undefined} preload="auto" playsInline style={{ visibility: front || (!wantLive && ready) ? undefined : "hidden" }} onLoadedData={(e) => { if (e.currentTarget.paused) e.currentTarget.currentTime = (getFrame() + 0.5) / get().project!.fps; setLoaded(smoothNow.current); }} />
           {wantLive ? <div className="live" style={{ visibility: front && !still ? "hidden" : undefined }}><Suspense fallback={null}><Live p={p} drafts={drafts} bind={bind} rate={rate} loop={loop} /></Suspense></div>
             : !front && !ready && p.clips.length ? <img className="live" alt="" src={`/api/projects/${p.id}/frame/${rest}?w=960&v=${p.updatedAt}`} /> : null}
+          <TwoUp />
           {guides ? <div className="guides"><i /><i /><b /><b /></div> : null}
           {Object.entries(draftMap).slice(-1).map(([id, d]) => <pre key={id} className="writing" style={{ "--c": writer } as React.CSSProperties}><b>{d.draft?.name ?? "Graphic"}, line {d.lines}</b>{d.tail}</pre>)}
           {p.clips.length || drafts.length ? <div className="hit" onPointerDown={down} style={{ touchAction: "none" }} /> : <div className="empty">
