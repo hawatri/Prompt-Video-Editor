@@ -81,7 +81,20 @@ function kit(page, browser) {
     saved: (what, f, s) => until(what, () => { const p = t.project(); return f(p) && p; }, s),
     clip: (kind, n = 0) => t.project().clips.filter((c) => c.kind === kind).sort((a, b) => a.start - b.start)[n],
     /** Click a clip on the timeline, away from its edges. */
-    pick: async (c, o) => { const p = await t.see(`[data-clip="${c.id}"]`); return t.click(`[data-clip="${c.id}"]`, undefined, { x: Math.min(p.width / 2, 30), y: p.height * 0.62, ...o }); },
+    pick: async (c, o) => {
+      const sel = `[data-clip="${c.id}"]`, p = await t.see(sel), at = { x: Math.min(p.width / 2, 30), y: p.height * 0.62, ...o };
+      // The names of the tracks lie over the start of a scrolled timeline: bring the exact spot out from under them.
+      await until(`the clip ${c.id} to be in reach`, () => page.js((sel, x, y) => {
+        const e = document.querySelector(sel), r = e?.getBoundingClientRect(); if (!r) return false;
+        const px = r.left + (x < 0 ? r.width : 0) + x, over = document.elementFromPoint(px, r.top + y);
+        if (over && e.contains(over)) return true;
+        const s = document.querySelector(".timeline .scroller"), b = s.getBoundingClientRect();
+        if (px < b.left + b.width / 2) s.scrollLeft -= 200; else s.scrollLeft += 200;
+        e.scrollIntoView({ block: "nearest", inline: "nearest" });
+        return false;
+      }, sel, at.x, at.y));
+      return t.click(sel, undefined, at);
+    },
     /** Where the playhead is: the clock says it, or in a window without one its place over the clips. */
     frame: () => page.js(() => { const k = document.querySelector(".clock span"); if (k) return +k.innerText.split(" / ")[0]; const c = document.querySelector("[data-clip]"), n = +/\((\d+) frames\)/.exec(c.title)[1]; return Math.round((document.querySelector(".playhead").getBoundingClientRect().left - document.querySelector(".lane").getBoundingClientRect().left) / (c.getBoundingClientRect().width / n)); }),
     /** Put the playhead on a frame with the ruler, then step to it exactly. */
@@ -103,7 +116,18 @@ function kit(page, browser) {
       await page.js((l) => [...document.querySelectorAll(".results button")].find((e) => e.querySelector("span").innerText === l).scrollIntoView({ block: "center" }), label);
       // What was possible a moment ago may not be any more, such as Redo after another edit.
       if (maybe && (await page.js((l) => [...document.querySelectorAll(".results button")].find((e) => e.querySelector("span").innerText === l).disabled, label))) { await page.key("Esc"); return false; }
-      const p = await page.js((l) => { const r = [...document.querySelectorAll(".results button")].find((e) => e.querySelector("span").innerText === l).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, label);
+      // On a slow machine the list is still getting shorter: click once the row is possible, rests in one place and is really under the mouse.
+      let was = "";
+      const p = await until(`the command ${label} to be ready`, async () => {
+        const r = await page.js((l) => {
+          const b = [...document.querySelectorAll(".results button")].find((e) => e.querySelector("span").innerText === l), q = document.querySelector('.dialog[aria-label="Search commands"] input');
+          if (!b || b.disabled || q.value !== l) return null;
+          const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+          return b.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+        }, label), now = JSON.stringify(r), rests = !!r && now === was;
+        was = now;
+        return rests && r;
+      });
       await page.move(p.x, p.y); await page.down(); await page.up();
       await t.gone('.dialog[aria-label="Search commands"]');
     },
@@ -493,7 +517,7 @@ const STEPS = [
     if (!t.clip("text")) { await t.key("T"); await t.saved("a title", (p) => p.clips.some((c) => c.kind === "text")); }
     const v = t.clip("video"), ids = { video: [v.id], sound: [t.clip("audio").id], title: [t.clip("text").id], "two videos": t.project().clips.filter((c) => c.kind === "video").slice(0, 2).map((c) => c.id) };
     const read = async () => { await t.key("Ctrl+K"); await t.see(".results button"); const l = await t.js(() => [...document.querySelectorAll(".results button")].map((b) => ({ menu: b.querySelector("small").innerText, label: b.querySelector("span").innerText, off: b.disabled }))); await t.key("Esc"); await t.gone(".dialog"); return l; };
-    const choose = async (list) => { await t.key("Esc"); await t.key("Esc"); if (parts > 1) await t.key("Shift+Z"); for (const [i, id] of list.entries()) { if (i) { const p = await t.see(`[data-clip="${id}"]`); await page.js((id) => document.querySelector(`[data-clip="${id}"]`).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, shiftKey: true, button: 0, pointerType: "mouse", clientX: 1 })), id); await page.js(() => window.dispatchEvent(new PointerEvent("pointerup"))); void p; } else await t.pick({ id }); } };
+    const choose = async (list) => { await t.key("Esc"); await t.key("Esc"); await t.key("Shift+Z"); for (const [i, id] of list.entries()) { if (i) { const p = await t.see(`[data-clip="${id}"]`); await page.js((id) => document.querySelector(`[data-clip="${id}"]`).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, shiftKey: true, button: 0, pointerType: "mouse", clientX: 1 })), id); await page.js(() => window.dispatchEvent(new PointerEvent("pointerup"))); void p; } else await t.pick({ id }); } };
     /** Close whatever a command left open and go back to how it was. */
     const tidy = async (n) => {
       for (let i = 0; i < 6; i++) {
@@ -526,7 +550,7 @@ const STEPS = [
         const bad = page.problems.length;
         try {
           if ((await t.command(c.label, true)) === false) { done.delete(k); await t.gone(".dialog"); continue; }
-          if (twice.test(c.label)) { await wait(c.label.startsWith("Record voice") ? 2000 : 80); await t.command(c.label); }
+          if (twice.test(c.label)) { if (c.label.startsWith("Record voice")) await t.see('[aria-label="Pause"]'); await wait(c.label.startsWith("Record voice") ? 1500 : 80); await t.command(c.label); }
           if (c.label.startsWith("Record voice")) { await t.saved("the recording on the timeline", (p) => p.clips.some((x) => /^Voice-over/.test(x.name)), 20); await t.saved("the recording to be prepared", (p) => p.assets.every((x) => x.status !== "processing"), 30); }
           await wait(60);
           const said = await t.js(() => { const n = document.querySelector(".notice.bad"), s = n?.innerText; n?.querySelector("button").click(); return s; });

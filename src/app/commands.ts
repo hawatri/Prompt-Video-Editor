@@ -89,22 +89,27 @@ async function record() {
     const f = getFrame();
     if (f > at && t0) lead = Math.max(0, (performance.now() - t0) / 1000 - (f - at) / fps); else requestAnimationFrame(watch);
   };
-  r.onstart = () => { t0 = performance.now(); };
+  // A microphone can need a second to wake up. The film waits for it, or the voice would land too early.
+  r.onstart = () => {
+    if (recorder !== r || r.state !== "recording") return;
+    t0 = performance.now();
+    set({ recording: true });
+    player.current?.play();
+    watch();
+  };
   r.ondataavailable = (e) => parts.push(e.data);
   r.onstop = async () => {
     recorder = null;
     set({ recording: false });
     player.current?.pause();
     stream.getTracks().forEach((t) => t.stop());
+    if (!parts.some((p) => p.size)) return notify("Nothing was recorded: it was stopped before the microphone was ready.", true);
     const [a] = await importFiles([new File(parts, `Voice-over ${new Date().toLocaleTimeString().replace(/:/g, ".")}.webm`)]);
     if (!a) return;
     const srcIn = Math.min(lead, Math.max(0, a.duration - 0.1));
     set({ selection: await edit([{ type: "add", clip: { id: uid("c"), kind: "audio", assetId: a.id, trackId: "A1", start: at, srcIn, duration: Math.max(1, Math.floor((a.duration - srcIn) * fps)) } }], "Voice-over") });
   };
   r.start();
-  set({ recording: true });
-  player.current?.play();
-  watch();
 }
 const page = (w: Workspace) => () => set({ workspace: w, ...(w === "audio" ? { bin: "sounds" } : {}) });
 const jump = (dir: 1 | -1) => { const f = getFrame(), ms = (P().markers ?? []).map((m) => m.frame), t = dir > 0 ? ms.find((m) => m > f) : ms.filter((m) => m < f).at(-1); if (t !== undefined) seek(t); };

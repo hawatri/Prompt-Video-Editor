@@ -368,6 +368,9 @@ export async function importFiles(files: Iterable<File>, role?: "reference"): Pr
     } catch (e) { notify((e as Error).message, true); }
     set({ uploads: state.uploads.filter((y) => y !== u) });
   }
+  // The answer can be here before the project that has the files in it. Edits are tried on that project first, so wait for it.
+  const known = () => { const l = (state.root ?? state.project)?.assets ?? []; return out.every((a) => l.some((x) => x.id === a.id)); };
+  for (let i = 0; i < 100 && !known(); i++) await new Promise((r) => setTimeout(r, 50));
   return out;
 }
 
