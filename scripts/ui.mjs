@@ -140,7 +140,9 @@ function kit(page, browser) {
     calm: (s = 60) => until("the work to finish", () => page.js(() => !document.querySelector(".state .spin")), s),
     history: async () => (await get(`/api/projects/${t.id}/history`)).json(),
     /** Take back everything done since `n` steps were on the list. */
-    back: async (n) => { const h = await t.history(); if (h.done.length !== n) await get(`/api/projects/${t.id}/history`, { to: n }); },
+    back: async (n) => { const h = await t.history(); if (h.done.length !== n) await get(`/api/projects/${t.id}/history`, { to: n }); await t.written(); },
+    /** Wait until the file on disk, which the steps read, is as new as what the editor holds. */
+    written: () => until("the project to be written", async () => t.project().updatedAt >= (await (await get(`/api/projects/${t.id}/size`)).json()).updatedAt),
     fits: async (what) => { const r = await page.js(sideways); if (r.wide > 0 || r.out.length) throw new Error(`${what} is wider than the window${r.wide > 0 ? ` by ${r.wide} px` : ""}: ${r.out.join(", ")}`); },
     note: (s) => console.log(`        ${s}`),
   };
