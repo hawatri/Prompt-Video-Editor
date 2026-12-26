@@ -1,5 +1,9 @@
 // Processing that has to be baked into a file: sound clean-up, reverse, stabilising.
 // Each makes a new media file and points the clip at it; the original is never changed.
+import { mkdtemp, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { PYTHON } from "./python.ts";
 import { copyFile, link, rm } from "node:fs/promises";
 import { type Asset, type Clip, sourceTime, uid } from "../shared/model.ts";
 import { type Op, EditError, rampSlices } from "../shared/ops.ts";
@@ -23,11 +27,13 @@ const AUDIO: Record<string, [label: string, filter: string]> = {
   echo: ["Echo", "aecho=0.8:0.7:260|420:0.35|0.2"],
   room: ["Room reverb", "aecho=0.85:0.75:23|37|53|71|97:0.32|0.28|0.24|0.18|0.12"],
   deep: ["Deeper voice", "asetrate=48000*0.86,aresample=48000,atempo=1/0.86"],
+  onlyvoice: ["Keep only the voice", ""],
+  onlymusic: ["Take the voice out", ""],
   high: ["Higher voice", "asetrate=48000*1.18,aresample=48000,atempo=1/1.18"],
 };
 export const PROCESSES: Record<string, { label: string; kind: "audio" | "video" }> = {
   ...Object.fromEntries(Object.entries(AUDIO).map(([k, [label]]) => [k, { label, kind: "audio" as const }])),
-  reverse: { label: "Reverse", kind: "video" }, stabilize: { label: "Stabilise", kind: "video" }, smooth: { label: "Smooth slow motion (half speed)", kind: "video" },
+  reverse: { label: "Reverse", kind: "video" }, stabilize: { label: "Stabilise", kind: "video" }, cleanpicture: { label: "Reduce picture noise", kind: "video" }, deflicker: { label: "Even out flicker", kind: "video" }, smooth: { label: "Smooth slow motion (half speed)", kind: "video" },
 };
 
 async function make(pid: string, a: Asset, effect: string): Promise<Asset> {
@@ -37,7 +43,17 @@ async function make(pid: string, a: Asset, effect: string): Promise<Asset> {
   const file = id + (video ? ".mp4" : ".m4a"), part = "part-" + file, out = mediaPath(pid, part);
   const v = ["-c:v", "libx264", "-preset", "fast", "-crf", "16", "-pix_fmt", "yuv420p"], au = ["-c:a", "aac", "-b:a", "256k", "-ar", "48000"];
   const base = ["-v", "error", "-y", "-i", src, "-map", "0:v:0?", "-map", "0:a:0?"];
-  if (AUDIO[effect]) await exec("ffmpeg", ["-v", "error", "-y", "-i", src, ...(video ? ["-map", "0:v:0", "-c:v", "copy"] : []), "-map", "0:a:0", "-af", `aresample=48000,${AUDIO[effect][1].replace("1/0.86", "1.162791").replace("1/1.18", "0.847458")}`, ...au, "-t", String(a.duration), out]);
+  if (effect === "onlyvoice" || effect === "onlymusic") {
+    // Demucs splits a mix. It is large, so it is only used where the person installed it.
+    const work = await mkdtemp(path.join(tmpdir(), "cve-split-"));
+    try {
+      await exec(PYTHON, ["-m", "demucs", "--two-stems", "vocals", "-o", work, src]).catch((e: Error) => { throw new EditError(/No module named/.test(e.message) ? `Splitting voice and music needs Demucs (about 300 MB). Install it with: ${PYTHON} -m pip install demucs` : `The sound could not be split: ${e.message.slice(-200)}`); });
+      const stem = (await readdir(work, { recursive: true })).find((f) => path.basename(f) === (effect === "onlyvoice" ? "vocals.wav" : "no_vocals.wav"));
+      if (!stem) throw new EditError("The sound could not be split");
+      await exec("ffmpeg", ["-v", "error", "-y", "-i", src, "-i", path.join(work, stem), ...(video ? ["-map", "0:v:0", "-c:v", "copy"] : []), "-map", "1:a:0", ...au, out]);
+    } finally { await rm(work, { recursive: true, force: true }).catch(() => {}); }
+  } else if (effect === "cleanpicture" || effect === "deflicker") await exec("ffmpeg", [...base, "-vf", effect === "deflicker" ? "deflicker=size=9:mode=pm" : "hqdn3d=3:2.2:5:4,unsharp=3:3:0.3", ...v, ...(a.hasAudio ? ["-c:a", "aac", "-b:a", "320k"] : []), out]);
+  else if (AUDIO[effect]) await exec("ffmpeg", ["-v", "error", "-y", "-i", src, ...(video ? ["-map", "0:v:0", "-c:v", "copy"] : []), "-map", "0:a:0", "-af", `aresample=48000,${AUDIO[effect][1].replace("1/0.86", "1.162791").replace("1/1.18", "0.847458")}`, ...au, "-t", String(a.duration), out]);
   else if (effect === "reverse") {
     if (a.duration > 180) throw new EditError("Reverse works on files up to 3 minutes. Export the part you need first.");
     await exec("ffmpeg", [...base, ...(video ? ["-vf", "reverse", ...v] : []), ...(a.hasAudio ? ["-af", "areverse", ...au] : []), out]);
@@ -64,7 +80,7 @@ export async function process(pid: string, clipIds: string[], effect: string, au
     const c = p.clips.find((x) => x.id === id), a = p.assets.find((x) => x.id === c?.assetId);
     if (!c || !a || a.kind === "image") throw new EditError("Choose a video or audio clip");
     if (AUDIO[effect] && !a.hasAudio) throw new EditError(`${a.name} has no sound`);
-    if (["stabilize", "smooth"].includes(effect) && a.kind !== "video") throw new EditError(`${info.label} needs a video clip`);
+    if (["stabilize", "smooth", "cleanpicture", "deflicker"].includes(effect) && a.kind !== "video") throw new EditError(`${info.label} needs a video clip`);
     picked.push([c, a]);
   }
   const ready = new Map<string, Asset>();

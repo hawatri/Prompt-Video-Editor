@@ -1,0 +1,7 @@
+// {"name":"Calendar day","group":"Callouts","seconds":4,"text":"Friday","color":"#ffffff","accent":"#ff6a3d"}
+const controls = { month: { type: "text", label: "Month", value: "MARCH" }, day: { type: "number", label: "Day", value: 14, min: 1, max: 31, step: 1 } };
+const at = (f, a, b, from, to, easing) => interpolate(f, [a, b], [from, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing });
+const out = Easing.out(Easing.cubic), inn = Easing.in(Easing.cubic);
+const Graphic = ({ duration: d, width: W, height: H, text, color, accent, params }) => { const f = useCurrentFrame(), u = Math.min(W, H) / 100, end = at(f, d - 9, d - 1, 1, 0, inn);
+  const n = Math.max(1, Math.round(at(f, 4, 26, Math.max(1, params.day - 6), params.day, out)));
+  return <AbsoluteFill style={{ alignItems: "center", justifyContent: "center", fontFamily: "Inter", color, opacity: end }}><div style={{ width: 46 * u, borderRadius: 4 * u, overflow: "hidden", background: "#fff", color: "#17181a", textAlign: "center", transform: `scale(${at(f, 0, 14, 0.7, 1, Easing.out(Easing.back(1.5)))}) rotate(${at(f, 26, 34, 0, -3, out)}deg)`, opacity: at(f, 0, 6, 0, 1) }}><div style={{ background: accent, color: "#fff", fontWeight: 800, fontSize: 6 * u, padding: 2 * u }}>{params.month}</div><div style={{ fontWeight: 800, fontSize: 30 * u, lineHeight: 1.15, fontVariantNumeric: "tabular-nums" }}>{n}</div><div style={{ fontSize: 4.6 * u, fontWeight: 600, paddingBottom: 3 * u }}>{text}</div></div></AbsoluteFill>; };

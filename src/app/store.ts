@@ -9,10 +9,12 @@ import type { Export } from "../../server/render.ts";
 
 import type { Shot } from "./TwoUp.tsx";
 import type { PeopleState } from "../../server/people.ts";
+import type { Pointer } from "./PictureTools.tsx";
+import type { Graphic } from "../../server/graphics.ts";
 import type { Template } from "../../server/templates.ts";
 export type { Run, Export, Template };
 export type Draft = { draft: Clip | null; tail: string; lines: number; replaces?: string };
-export type Workspace = "edit" | "colour" | "audio" | "thumbs" | "deliver";
+export type Workspace = "edit" | "colour" | "audio" | "thumbs" | "deliver" | "board";
 export type Layout = { agent: number; bin: number; side: number; time: number; showAgent: boolean; showBin: boolean; showSide: boolean; showTime: boolean; showPreview: boolean };
 const saved = <T extends object>(key: string, d: T): T => { try { return { ...d, ...JSON.parse(localStorage.getItem(key) ?? "{}") }; } catch { return d; } };
 export type Config = { settings: Awaited<ReturnType<typeof import("../../server/settings.ts").publicSettings>>; engines: import("../../server/engines.ts").EngineInfo[]; makers: { id: string; name: string }[]; cutout: boolean; person: boolean; power: { cores: number; memory: number } };
@@ -42,7 +44,12 @@ type State = {
   source: string | null; marks: Record<string, [number, number]>; // the file being looked at, and the part marked in each, in seconds
   menu: { x: number; y: number; clip: string | null; track?: string } | null;
   compose: string; // a request put into the agent box for the person to send
-  welcome: boolean; dialog: "palette" | "keys" | "storage" | "settings" | "templates" | "check" | "shorts" | "openings" | "translate" | "dub" | "cleanup" | "speakers" | null;
+  welcome: boolean; dialog: "palette" | "keys" | "storage" | "settings" | "templates" | "check" | "shorts" | "openings" | "translate" | "dub" | "cleanup" | "speakers" | "versions" | "phone" | "many" | "brands" | "post" | "say" | "make" | "shortcuts" | "record" | "site" | null;
+  pointer: Pointer; // what the pointer does on the picture
+  queue: { id: string; prompt: string; at: number }[]; // requests that wait for the agents
+  tasks: { id: string; label: string; progress: number | null; error?: string; stop?: boolean }[]; // slow work in the background
+  elements: Graphic[] | null; // ready-made graphics
+  making: { prompt: string; shot?: string; card?: { x: number; y: number } } | null;
   templates: Template[]; // editing styles that can be picked or mentioned
   out: Partial<Record<Pane, boolean>>; // panes that are in windows of their own
   config: Config | null;
@@ -57,7 +64,7 @@ let state: State = {
   project: null, draft: null, replay: null, undo: null, redo: null, undoRun: null, runs: [], exports: [], selection: [], playing: false, ripple: true, snap: true,
   pxPerSec: 80, flash: { ids: [], key: 0 }, notice: null, connected: false, uploads: [],
   drafts: {}, tool: "select", workspace: "edit", bin: "media", layout: saved("layout", { agent: 300, bin: 290, side: 290, time: 330, showAgent: true, showBin: true, showSide: true, showTime: true, showPreview: true }),
-  guides: false, loop: false, rate: 1, follow: true, tall: false, library: 0, insert: true, curves: false, heights: saved("heights", {}), twoUp: null, source: null, marks: {}, menu: null, dialog: null, ask: null, busy: null, recording: false, cache: null, troubles: [], people: {}, out: {}, config: null, compose: "", welcome: true, templates: [],
+  guides: false, loop: false, rate: 1, follow: true, tall: false, library: 0, insert: true, curves: false, heights: saved("heights", {}), twoUp: null, source: null, marks: {}, menu: null, dialog: null, ask: null, busy: null, recording: false, cache: null, troubles: [], people: {}, pointer: "select", queue: [], tasks: [], elements: null, making: null, out: {}, config: null, compose: "", welcome: true, templates: [],
 };
 const subs = new Set<() => void>();
 export const get = () => state;
@@ -104,7 +111,7 @@ export function notify(text: string, bad = false) {
 }
 
 // These work on the main timeline only; the server does not know which nested clip is open here.
-const MAIN_ONLY = /\/(process|pitch|freeze|scenes|sounds|stock|image|cutout|dub|undub|library(\/\w+)?)$/;
+const MAIN_ONLY = /\/(process|pitch|freeze|scenes|sounds|stock|image|cutout|say|fit-music|grade|track|open-timeline|make|dub|undub|library(\/\w+)?)$/;
 export async function api<T = unknown>(url: string, body?: unknown): Promise<T> {
   if (state.inside.length && body !== undefined && url.startsWith("/projects/") && MAIN_ONLY.test(url)) throw new Error("Go back to the main timeline to do this");
   const r = await fetch("/api" + url, body === undefined ? undefined : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
@@ -120,6 +127,7 @@ export const ask = (title: string, value = "") => new Promise<string | null>((do
 export async function working<T>(label: string, p: Promise<T>) { set({ busy: label }); try { return await attempt(p); } finally { set({ busy: null }); } }
 export const attempt = <T,>(p: Promise<T>) => p.catch((e: Error) => { notify(e.message, true); return undefined; });
 const pid = () => state.project!.id;
+export const loadElements = () => api<Graphic[]>("/elements").then((elements) => set({ elements }), () => {});
 export const loadTemplates = () => api<Template[]>("/templates").then((templates) => set({ templates }), () => {});
 export const setTemplates = (templates: string[]) => edit([{ type: "project", patch: { templates } }], templates.length ? "Choose template" : "Remove template");
 
@@ -139,7 +147,7 @@ export function goInside(path: State["inside"]) {
   seek(at - offset());
 }
 // What belongs to the whole video goes there as it is; the rest is wrapped for the nested clip that is open.
-const WHOLE = ["project", "word", "words", "translate", "speakers", "addAsset", "assetRole", "deleteAsset"];
+const WHOLE = ["project", "word", "words", "translate", "speakers", "addAsset", "assetRole", "deleteAsset", "mark", "unmark", "shot", "card", "font"];
 const wrap = (ops: Op[]): Op[] => (ops.every((o) => WHOLE.includes(o.type)) ? ops : state.inside.reduceRight<Op[]>((l, x) => [{ type: "inside", id: x.id, ops: l }], ops));
 /** Keep the clips an edit did not touch as they were, so only what changed is drawn again. */
 function settle(next: Project, old: Project): Project {
@@ -303,6 +311,8 @@ export function connect(id: string) {
     else if (m.type === "people") { const bad = Object.values((m.people ?? {}) as PeopleState).find((x) => x.error); if (bad && !Object.values(state.people).some((x) => x.error)) notify(bad.error!, true); set({ people: m.people ?? {} }); }
     else if (m.type === "library") set({ library: state.library + 1 });
     else if (m.type === "cursor") walk(m.runId, m.steps);
+    else if (m.type === "queue") set({ queue: m.queue });
+    else if (m.type === "task") { const t = m.task; set({ tasks: [...state.tasks.filter((x) => x.id !== t.id), ...(t.progress === null && !t.error ? [] : [t])] }); if (t.error) { notify(`${t.label}: ${t.error}`, true); setTimeout(() => set({ tasks: state.tasks.filter((x) => x.id !== t.id) }), 8000); } }
     else if (m.type === "runs") set({ runs: m.runs });
     else if (m.type === "run") set({ runs: state.runs.some((r) => r.id === m.run.id) ? state.runs.map((r) => (r.id === m.run.id ? m.run : r)) : [...state.runs, m.run] });
     else if (m.type === "exports") set({ exports: m.exports });
@@ -323,7 +333,7 @@ export function disconnect() {
   ws = null;
   old?.close();
   noteFrame(0);
-  set({ project: null, root: null, inside: [], keys: null, draft: null, replay: null, drafts: {}, cache: null, troubles: [], menu: null, out: {}, runs: [], exports: [], selection: [], playing: false, source: null, marks: {}, twoUp: null });
+  set({ project: null, root: null, inside: [], keys: null, draft: null, replay: null, drafts: {}, cache: null, troubles: [], menu: null, out: {}, runs: [], exports: [], queue: [], tasks: [], pointer: "select", selection: [], playing: false, source: null, marks: {}, twoUp: null });
 }
 
 /** Import with the system's own file window (links files instead of copying them); falls back to the browser's. */

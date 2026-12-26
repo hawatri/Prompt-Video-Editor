@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 // The extra tools of a thumbnail: its layers, and ways to bring pictures in and out.
 import { ArrowDown, ArrowUp, Captions, Eye, EyeOff, Film, Image, Scissors, Shapes, Sparkles, Trash2, Type } from "lucide-react";
 import { useState } from "react";

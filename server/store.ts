@@ -123,15 +123,16 @@ function coverOf(p: Project): string | null {
   return null;
 }
 /** Videos, or with `stills` the thumbnails that belong to them. */
-export async function listProjects(stills = false) {
-  const out: { id: string; name: string; updatedAt: number; of?: string; from?: Project["from"]; width: number; height: number; seconds: number; cover: string | null; damaged?: boolean }[] = [];
+export async function listProjects(what: boolean | "trial" = false) {
+  const stills = what === true, trials = what === "trial";
+  const out: { id: string; name: string; updatedAt: number; of?: string; trial?: string; from?: Project["from"]; width: number; height: number; seconds: number; cover: string | null; damaged?: boolean }[] = [];
   for (const f of await readdir(PROJECTS).catch(() => [] as string[])) {
     const id = idOf(f) ?? f;
     let p = open.get(id)?.project ?? null, bad = false;
     if (!p) { const r = await peek<Project>(path.join(PROJECTS, f, "project.json"), sound, age).catch((): Found<Project> => ({ value: null, state: "damaged" })); p = r.value; bad = r.state === "damaged"; }
     // One damaged file must neither hide itself nor the others.
-    if (bad && !stills && idOf(f)) out.push({ id, name: f.slice(0, -id.length).trim() || id, updatedAt: (await stat(path.join(PROJECTS, f)).catch(() => null))?.mtimeMs ?? 0, width: 0, height: 0, seconds: 0, cover: null, damaged: true });
-    if (p && !!p.still === stills) out.push({ id: p.id, name: p.name, updatedAt: p.updatedAt, of: p.still?.of, from: p.from, width: p.width, height: p.height, seconds: p.clips?.length ? projectDuration(p) / p.fps : 0, cover: p.from && p.clips?.length ? `/api/projects/${p.id}/cover?v=${p.updatedAt}` : coverOf(p) });
+    if (bad && !stills && !trials && idOf(f)) out.push({ id, name: f.slice(0, -id.length).trim() || id, updatedAt: (await stat(path.join(PROJECTS, f)).catch(() => null))?.mtimeMs ?? 0, width: 0, height: 0, seconds: 0, cover: null, damaged: true });
+    if (p && !!p.trial === trials && !!p.still === stills) out.push({ id: p.id, trial: p.trial, name: p.name, updatedAt: p.updatedAt, of: p.still?.of, from: p.from, width: p.width, height: p.height, seconds: p.clips?.length ? projectDuration(p) / p.fps : 0, cover: p.from && p.clips?.length ? `/api/projects/${p.id}/cover?v=${p.updatedAt}` : coverOf(p) });
   }
   return out.sort((a, b) => b.updatedAt - a.updatedAt);
 }
@@ -163,6 +164,11 @@ export const snapshot = async (id: string) => {
   return { type: "project", project: o.project, undo: last?.label ?? null, redo: next?.label ?? null, undoRun: last?.runId ?? null };
 };
 
+const applied = new Set<(id: string, ops: Op[], label: string, runId: string | undefined, before: Project) => void>();
+/** Told about every edit, with the operations it was made of. */
+export const onCommit = (l: (id: string, ops: Op[], label: string, runId: string | undefined, before: Project) => void) => void applied.add(l);
+/** This project is a copy an agent tries things on; it is never listed. */
+export async function markTrial(id: string, of: string) { const o = await get(id); o.project = { ...o.project, trial: of }; void save(id, o); }
 const byHand = new Set<(id: string) => void>();
 /** Told after every change the person makes, undo included. */
 export const onHand = (l: (id: string) => void) => void byHand.add(l);
@@ -186,6 +192,7 @@ export async function commit(id: string, ops: Op[], label: string, author: Autho
   if (o.undo.length > 300) o.undo.shift();
   o.redo = [];
   await publish(id, o, next.ids, author, label, runId, ops);
+  applied.forEach((l) => l(id, ops, label, runId, before));
   return r;
 }
 

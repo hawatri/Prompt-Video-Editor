@@ -1,0 +1,6 @@
+// {"name":"Voice wave","group":"Overlays","seconds":6,"text":"","color":"#ffffff","accent":"#ff6a3d"}
+const controls = { bars: { type: "number", label: "Bars", value: 36, min: 8, max: 80, step: 1 }, size: { type: "number", label: "Height", value: 18, min: 4, max: 50 } };
+const at = (f, a, b, from, to, easing) => interpolate(f, [a, b], [from, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing });
+const out = Easing.out(Easing.cubic), inn = Easing.in(Easing.cubic);
+const Graphic = ({ duration: d, width: W, height: H, text, color, accent, params }) => { const f = useCurrentFrame(), u = Math.min(W, H) / 100, end = at(f, d - 9, d - 1, 1, 0, inn);
+  return <AbsoluteFill style={{ alignItems: "center", justifyContent: "center", opacity: end * at(f, 0, 8, 0, 1) }}><div style={{ display: "flex", alignItems: "center", gap: "0.9%", width: "76%", height: params.size * u * 2 }}>{Array.from({ length: params.bars }, (_, i) => { const w = Math.sin((i / (params.bars - 1)) * Math.PI), v = 0.5 + 0.5 * Math.sin(f * 0.31 + i * 0.9) * Math.sin(f * 0.17 + i * 1.7 + random("w" + i) * 6); return <i key={i} style={{ flex: 1, height: `${8 + 92 * w * v}%`, borderRadius: 99, background: i / params.bars < f / d ? accent : color }} />; })}</div></AbsoluteFill>; };

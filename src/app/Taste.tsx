@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 // What the agents have learned from the person's own changes, and the rules the person wrote.
 import { Check, Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";

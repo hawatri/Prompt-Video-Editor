@@ -32,16 +32,19 @@ async function write(t: Taste) { const old = await load(); now = Promise.resolve
 function pairs(entries: readonly Entry[], end: Project, rootOf: (run?: string) => string): TasteStep[] {
   return entries.map((e, i) => ({ before: e.before, after: entries[i + 1]?.before ?? end, at: e.at ?? 0, ...(e.author === "agent" ? { root: rootOf(e.runId) } : {}) }));
 }
+const refused = new Map<string, TasteStep[]>();
+/** A proposed change the person did not want. */
+export function refuse(pid: string, s: TasteStep) { refused.set(pid, [...(refused.get(pid) ?? []), s].slice(-60)); }
 /** Compare what the agents made in this project with what it is now. */
 export async function learn(pid: string): Promise<void> {
   const t = await load();
   if (!t.on) return;
   const { project, undo, redo } = await trail(pid);
-  if (project.still || ![...undo, ...redo].some((e) => e.author === "agent")) return;
+  if (project.still || (!refused.has(pid) && ![...undo, ...redo].some((e) => e.author === "agent"))) return;
   const parent = new Map((await listRuns(pid)).map((r) => [r.id, r.parentId])), rootOf = (run = "?") => parent.get(run) ?? run;
   // Undone steps hold the state after them; the one before is the step undone later, or the project as it is.
   const back = [...redo].reverse(), taken = back.map((e, i): TasteStep => ({ before: back[i - 1]?.before ?? project, after: e.before, at: e.at ?? 0, ...(e.author === "agent" ? { root: rootOf(e.runId) } : {}) }));
-  const { seen, whole } = observe(project, pairs(undo, project, rootOf), taken, undo.length > 290), fresh = await load();
+  const { seen, whole } = observe(project, pairs(undo, project, rootOf), [...taken, ...(refused.get(pid) ?? [])], undo.length > 290), fresh = await load();
   const next = remember(fresh.seen, seen, pid, whole);
   if (fresh.on && JSON.stringify(next) !== JSON.stringify(fresh.seen)) await write({ ...fresh, seen: next });
 }

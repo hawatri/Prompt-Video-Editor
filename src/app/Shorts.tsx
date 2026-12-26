@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 // Projects made from this one: shorts cut out of a long video, and other openings to compare side by side.
 import { CircleAlert, CircleCheck, Download, FolderOpen, LoaderCircle, Play, Share, Sparkles, Square, Trash2 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";

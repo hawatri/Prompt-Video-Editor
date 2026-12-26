@@ -15,6 +15,7 @@ export function builds(runs: Run[], waiting: Set<string>): string[] {
 
 const waiting = new Map<string, Set<string>>(), timers = new Map<string, NodeJS.Timeout>();
 export async function autoExport(r: Run) {
+  if (r.home) return; // a proposal: nothing was edited yet
   const pid = r.projectId;
   if (!waiting.has(pid)) waiting.set(pid, new Set());
   waiting.get(pid)!.add(r.parentId ?? r.id);

@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 // B-roll: real stock clips and photos, pictures drawn by AI, or let the agents choose.
 import { LoaderCircle, Plus, Search, Sparkles } from "lucide-react";
 import { useRef, useState } from "react";

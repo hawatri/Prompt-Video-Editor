@@ -1,5 +1,6 @@
 // What the person chose once for the whole editor: which AI works, and their own keys.
 // Kept in one file on this computer. Keys are never sent back to the browser.
+import { randomBytes } from "node:crypto";
 import { chmod, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { EditError } from "../shared/ops.ts";
@@ -16,24 +17,24 @@ export const PROVIDERS = {
   custom: { label: "Other (OpenAI-compatible, or a local model)", base: "http://localhost:11434/v1", key: "custom" },
 } as const;
 export type Provider = keyof typeof PROVIDERS;
-export const KEYS = ["anthropic", "openai", "openrouter", "google", "custom", "pexels", "pixabay", "freesound"] as const;
+export const KEYS = ["anthropic", "openai", "openrouter", "google", "custom", "pexels", "pixabay", "freesound", "fal", "uploadpost"] as const;
 export type KeyName = (typeof KEYS)[number];
 /** How exports are made, by hand and by themselves. `auto`: export the whole video each time the agents finish an edit. */
-export type ExportPrefs = { auto: boolean; newest: boolean; format: string; quality: "draft" | "good" | "best"; scale: number; captions: boolean; level: boolean };
-export const EXPORT_FORMATS = ["mp4", "hevc", "webm", "prores", "alpha", "gif", "wav", "mp3", "srt", "edl", "premiere", "resolve"], SCALES = [0.25, 0.5, 0.75, 1, 1.5, 2];
-const EXPORT: ExportPrefs = { auto: false, newest: false, format: "mp4", quality: "best", scale: 1, captions: true, level: false };
+export type ExportPrefs = { auto: boolean; newest: boolean; format: string; quality: "draft" | "good" | "best"; scale: number; captions: boolean; level: boolean; looks: boolean };
+export const EXPORT_FORMATS = ["mp4", "hevc", "hdr", "webm", "prores", "alpha", "gif", "wav", "mp3", "srt", "edl", "premiere", "resolve", "finalcut", "capcut", "vtt"], SCALES = [0.25, 0.5, 0.75, 1, 1.5, 2];
+const EXPORT: ExportPrefs = { auto: false, newest: false, format: "mp4", quality: "best", scale: 1, captions: true, level: false, looks: true };
 export function exportPrefs(old: ExportPrefs, patch: Record<string, unknown>): ExportPrefs {
   const o = { ...old };
-  for (const k of ["auto", "newest", "captions", "level"] as const) if (typeof patch[k] === "boolean") o[k] = patch[k];
+  for (const k of ["auto", "newest", "captions", "level", "looks"] as const) if (typeof patch[k] === "boolean") o[k] = patch[k];
   if (EXPORT_FORMATS.includes(patch.format as string)) o.format = patch.format as string;
   if (["draft", "good", "best"].includes(patch.quality as string)) o.quality = patch.quality as ExportPrefs["quality"];
   if (SCALES.includes(patch.scale as number)) o.scale = patch.scale as number;
   return o;
 }
-export type Settings = { asked: boolean; engine: EngineId | null; provider: Provider; customBase: string; models: Partial<Record<string, string>>; light: "auto" | "on" | "off"; export: ExportPrefs; keys: Partial<Record<KeyName, string>> };
+export type Settings = { asked: boolean; engine: EngineId | null; provider: Provider; customBase: string; models: Partial<Record<string, string>>; light: "auto" | "on" | "off"; export: ExportPrefs; terms: string[]; guests: { on: boolean; key: string }; keys: Partial<Record<KeyName, string>> };
 
 export const FILE = process.env.EDITOR_SETTINGS ?? path.join(PROJECTS, "..", "settings.json");
-const EMPTY: Settings = { asked: false, engine: null, provider: "anthropic", customBase: PROVIDERS.custom.base, models: {}, light: "auto", export: EXPORT, keys: {} };
+const EMPTY: Settings = { asked: false, engine: null, provider: "anthropic", customBase: PROVIDERS.custom.base, models: {}, light: "auto", export: EXPORT, terms: [], guests: { on: false, key: "" }, keys: {} };
 let now: Promise<Settings> | undefined;
 export const settings = (): Promise<Settings> => (now ??= (async () => {
   const r = await readSafe<Settings>(FILE), j = r.value;
@@ -41,7 +42,7 @@ export const settings = (): Promise<Settings> => (now ??= (async () => {
   if (r.state === "restored") note("The settings file was damaged, so your last good settings were restored.");
   return { ...EMPTY, ...j, export: { ...EXPORT, ...j?.export } };
 })().catch((e) => { now = undefined; throw e; }));
-const ENV: Partial<Record<KeyName, string>> = { anthropic: "ANTHROPIC_API_KEY", openai: "OPENAI_API_KEY", openrouter: "OPENROUTER_API_KEY", google: "GEMINI_API_KEY", pexels: "PEXELS_API_KEY", pixabay: "PIXABAY_API_KEY", freesound: "FREESOUND_API_KEY" };
+const ENV: Partial<Record<KeyName, string>> = { anthropic: "ANTHROPIC_API_KEY", openai: "OPENAI_API_KEY", openrouter: "OPENROUTER_API_KEY", google: "GEMINI_API_KEY", pexels: "PEXELS_API_KEY", pixabay: "PIXABAY_API_KEY", freesound: "FREESOUND_API_KEY", fal: "FAL_KEY", uploadpost: "UPLOAD_POST_API_KEY" };
 /** A key typed into Settings, or one already set on this computer. */
 export const keyFor = async (k: KeyName) => (await settings()).keys[k] || (ENV[k] ? process.env[ENV[k]!] : undefined) || undefined;
 
@@ -65,6 +66,8 @@ export async function saveSettings(patch: Record<string, unknown>) {
   }
   if (["auto", "on", "off"].includes(patch.light as string)) s.light = patch.light as Settings["light"];
   if (patch.export && typeof patch.export === "object") s.export = exportPrefs(s.export, patch.export as Record<string, unknown>);
+  if (typeof patch.guests === "boolean" || patch.guests === "new") { const on = patch.guests === "new" ? true : patch.guests as boolean; s.guests = { on, key: patch.guests === "new" || !s.guests.key ? randomBytes(18).toString("base64url") : s.guests.key }; }
+  if (Array.isArray(patch.terms)) s.terms = [...new Set(patch.terms.map((x) => String(x).trim().slice(0, 60)).filter(Boolean))].slice(0, 200);
   if (patch.models && typeof patch.models === "object") for (const [k, v] of Object.entries(patch.models)) if (/^[\w:./@#-]{0,120}$/.test(String(v))) s.models[k] = String(v);
   if (patch.keys && typeof patch.keys === "object") for (const [k, v] of Object.entries(patch.keys)) if (KEYS.includes(k as KeyName)) {
     const key = String(v).trim();

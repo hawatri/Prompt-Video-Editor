@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 // Look at a file and mark the part to use, before it goes on the timeline.
 import { Pause, Play, X } from "lucide-react";
 import { type PointerEvent as RPointerEvent, useEffect, useRef, useState } from "react";

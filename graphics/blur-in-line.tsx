@@ -1,0 +1,6 @@
+// {"name":"Blur-in line","group":"Titles","seconds":4,"text":"Some things take time.","color":"#ffffff","accent":"#ffffff"}
+const controls = { font: { type: "font", label: "Font", value: "Playfair Display" }, size: { type: "number", label: "Size", value: 9, min: 3, max: 24 } };
+const at = (f, a, b, from, to, easing) => interpolate(f, [a, b], [from, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing });
+const out = Easing.out(Easing.cubic), inn = Easing.in(Easing.cubic), io = Easing.inOut(Easing.cubic);
+const Graphic = ({ duration: d, width: W, height: H, text, color, params }) => { const f = useCurrentFrame(), u = Math.min(W, H) / 100;
+  return <AbsoluteFill style={{ alignItems: "center", justifyContent: "center", padding: 8 * u, textAlign: "center", opacity: at(f, d - 12, d - 1, 1, 0) }}><div style={{ fontFamily: params.font, fontSize: params.size * u, lineHeight: 1.15, color, textShadow: "0 0 .5em rgba(0,0,0,.45)" }}>{text.split(" ").map((w, i) => { const k = at(f, i * 4, i * 4 + 16, 0, 1, out); return <span key={i} style={{ display: "inline-block", whiteSpace: "pre", opacity: k, filter: k < 1 ? `blur(${(1 - k) * 1.6 * u}px)` : undefined }}>{w + " "}</span>; })}</div></AbsoluteFill>; };

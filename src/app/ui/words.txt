@@ -1,0 +1,298 @@
+English|Español|中文|हिन्दी|Français|Deutsch|Português|বাংলা
+File|Archivo|文件|फ़ाइल|Fichier|Datei|Arquivo|ফাইল
+Edit|Editar|编辑|संपादन|Édition|Bearbeiten|Editar|সম্পাদনা
+Clip|Clip|片段|क्लिप|Clip|Clip|Clipe|ক্লিপ
+Timeline|Línea de tiempo|时间线|टाइमलाइन|Timeline|Timeline|Linha do tempo|টাইমলাইন
+Insert|Insertar|插入|जोड़ें|Insertion|Einfügen|Inserir|যোগ করুন
+Transition|Transición|转场|ट्रांज़िशन|Transition|Übergang|Transição|ট্রানজিশন
+Camera|Cámara|相机|कैमरा|Caméra|Kamera|Câmera|ক্যামেরা
+Animate|Animar|动画|ऐनिमेट|Animer|Animieren|Animar|অ্যানিমেট
+Layout|Disposición|布局|लेआउट|Disposition|Anordnung|Layout|বিন্যাস
+Audio|Audio|音频|ऑडियो|Audio|Audio|Áudio|অডিও
+Play|Reproducir|播放|चलाएँ|Lecture|Abspielen|Reproduzir|চালান
+View|Ver|视图|देखें|Affichage|Ansicht|Exibir|দেখুন
+Tools|Herramientas|工具|टूल|Outils|Werkzeuge|Ferramentas|টুল
+Help|Ayuda|帮助|मदद|Aide|Hilfe|Ajuda|সাহায্য
+Colour|Color|调色|रंग|Couleur|Farbe|Cor|রং
+Thumbnails|Miniaturas|封面|थंबनेल|Miniatures|Vorschaubilder|Miniaturas|থাম্বনেইল
+Deliver|Entregar|导出|निर्यात|Export|Ausgabe|Entregar|এক্সপোর্ট পাতা
+Agent|Agente|智能体|एजेंट|Agent|Agent|Agente|এজেন্ট
+Media|Medios|素材|मीडिया|Médias|Medien|Mídia|মিডিয়া
+Inspector|Inspector|检查器|इंस्पेक्टर|Inspecteur|Inspektor|Inspetor|ইন্সপেক্টর
+Preview|Vista previa|预览|प्रीव्यू|Aperçu|Vorschau|Prévia|প্রিভিউ
+B-roll|B-roll|空镜|बी-रोल|B-roll|B-Roll|B-roll|বি-রোল
+Titles|Títulos|标题|शीर्षक|Titres|Titel|Títulos|শিরোনাম
+Effects|Efectos|特效|इफ़ेक्ट|Effets|Effekte|Efeitos|ইফেক্ট
+Sounds|Sonidos|音效|ध्वनियाँ|Sons|Klänge|Sons|শব্দ
+Saved|Guardados|收藏|सहेजे गए|Enregistrés|Gespeichert|Salvos|সংরক্ষিত
+Transcript|Transcripción|文字稿|ट्रांसक्रिप्ट|Transcription|Transkript|Transcrição|ট্রান্সক্রিপ্ট
+Markers|Marcadores|标记|मार्कर|Repères|Marker|Marcadores|মার্কার
+Plan|Plan|分镜|योजना|Plan|Plan|Plano|পরিকল্পনা
+Comments|Comentarios|批注|टिप्पणियाँ|Commentaires|Kommentare|Comentários|মন্তব্য
+History|Historial|历史|इतिहास|Historique|Verlauf|Histórico|ইতিহাস
+Video|Vídeo|视频|वीडियो|Vidéo|Video|Vídeo|ভিডিও
+Text|Texto|文字|टेक्स्ट|Texte|Text|Texto|লেখা
+Settings|Ajustes|设置|सेटिंग|Réglages|Einstellungen|Configurações|সেটিংস
+Motion|Movimiento|运动|गति|Mouvement|Bewegung|Movimento|গতি
+All|Todo|全部|सभी|Tout|Alle|Tudo|সব
+Image|Imagen|图片|चित्र|Image|Bild|Imagem|ছবি
+Search commands|Buscar comandos|搜索命令|कमांड खोजें|Rechercher une commande|Befehle suchen|Buscar comandos|কমান্ড খুঁজুন
+Search media|Buscar medios|搜索素材|मीडिया खोजें|Rechercher un média|Medien suchen|Buscar mídia|মিডিয়া খুঁজুন
+Import files|Importar archivos|导入文件|फ़ाइलें लाएँ|Importer des fichiers|Dateien importieren|Importar arquivos|ফাইল আনুন
+Find a moment: hands on a keyboard|Busca un momento: manos en un teclado|查找画面：键盘上的手|कोई पल खोजें: कीबोर्ड पर हाथ|Trouver un moment : des mains sur un clavier|Moment finden: Hände auf einer Tastatur|Ache um momento: mãos num teclado|মুহূর্ত খুঁজুন: কিবোর্ডে হাত
+In the picture|En la imagen|画面里|तस्वीर में|Dans l'image|Im Bild|Na imagem|ছবিতে
+In what is said|En lo que se dice|说的话里|बोली गई बातों में|Dans ce qui est dit|Im Gesprochenen|No que é dito|বলা কথায়
+Said in all projects|Dicho en todos los proyectos|所有项目的话|सभी प्रोजेक्ट में बोला गया|Dit dans tous les projets|In allen Projekten gesagt|Dito em todos os projetos|সব প্রজেক্টে বলা
+1. Style|1. Estilo|1. 风格|1. शैली|1. Style|1. Stil|1. Estilo|১. স্টাইল
+2. Your clips|2. Tus clips|2. 你的素材|2. आपके क्लिप|2. Vos clips|2. Deine Clips|2. Seus clipes|২. আপনার ক্লিপ
+3. Say what you want|3. Di lo que quieres|3. 说出你想要的|3. बताइए क्या चाहिए|3. Dites ce que vous voulez|3. Sag, was du willst|3. Diga o que você quer|৩. কী চান বলুন
+Style|Estilo|风格|शैली|Style|Stil|Estilo|স্টাইল
+Your clips|Tus clips|你的素材|आपके क्लिप|Vos clips|Deine Clips|Seus clipes|আপনার ক্লিপ
+Choose a template|Elegir una plantilla|选择模板|टेम्पलेट चुनें|Choisir un modèle|Vorlage wählen|Escolher um modelo|টেমপ্লেট বাছুন
+Template|Plantilla|模板|टेम्पलेट|Modèle|Vorlage|Modelo|টেমপ্লেট
+Drop your footage, music and images|Suelta aquí tu material, música e imágenes|把视频、音乐和图片拖到这里|अपना फ़ुटेज, संगीत और चित्र यहाँ छोड़ें|Déposez vos vidéos, musiques et images|Videos, Musik und Bilder hier ablegen|Solte aqui vídeos, músicas e imagens|আপনার ভিডিও, গান ও ছবি এখানে ছাড়ুন
+Optional. Drop one or more videos whose style you like|Opcional. Suelta uno o más vídeos cuyo estilo te guste|可选。拖入你喜欢其风格的视频|वैकल्पिक। जिनकी शैली पसंद हो वे वीडियो यहाँ छोड़ें|Facultatif. Déposez une ou plusieurs vidéos dont vous aimez le style|Optional. Lege Videos ab, deren Stil dir gefällt|Opcional. Solte vídeos de cujo estilo você goste|ঐচ্ছিক। যেসব ভিডিওর স্টাইল ভালো লাগে সেগুলো ছাড়ুন
+Make a rough cut: keep the best takes and remove the pauses|Haz un primer corte: deja las mejores tomas y quita las pausas|粗剪：保留最好的镜头，去掉停顿|कच्चा कट बनाएँ: सबसे अच्छे टेक रखें और ठहराव हटाएँ|Fais un premier montage : garde les meilleures prises et enlève les pauses|Mach einen Rohschnitt: die besten Takes behalten, Pausen entfernen|Faça um primeiro corte: mantenha as melhores tomadas e tire as pausas|খসড়া কাট বানাও: সেরা টেক রাখো, বিরতি বাদ দাও
+Add captions with the spoken word highlighted|Añade subtítulos con la palabra hablada resaltada|添加字幕并高亮正在说的词|कैप्शन जोड़ें, बोला जा रहा शब्द उभारें|Ajoute des sous-titres avec le mot prononcé en couleur|Untertitel mit hervorgehobenem gesprochenem Wort hinzufügen|Adicione legendas com a palavra falada em destaque|ক্যাপশন যোগ করো, বলা শব্দ হাইলাইট করো
+Tighten the pacing, it feels slow|Acelera el ritmo, se siente lento|节奏太慢，剪紧一点|रफ़्तार कसें, धीमा लगता है|Resserre le rythme, c'est lent|Straffe das Tempo, es wirkt langsam|Acelere o ritmo, está lento|গতি বাড়াও, ধীর লাগছে
+Cut the shots to the beat of the music|Corta los planos al ritmo de la música|按音乐节拍剪辑|शॉट संगीत की ताल पर काटें|Coupe les plans sur le rythme de la musique|Schneide die Aufnahmen im Takt der Musik|Corte as cenas na batida da música|গানের তালে শট কাটো
+Design an animated title for the first 2 seconds|Diseña un título animado para los 2 primeros segundos|为前 2 秒设计动画标题|पहले 2 सेकंड के लिए ऐनिमेटेड शीर्षक बनाएँ|Crée un titre animé pour les 2 premières secondes|Gestalte einen animierten Titel für die ersten 2 Sekunden|Crie um título animado para os 2 primeiros segundos|প্রথম ২ সেকেন্ডের জন্য অ্যানিমেটেড শিরোনাম বানাও
+What should the agents do? Type @ to use a template or name a file|¿Qué deben hacer los agentes? Escribe @ para usar una plantilla o un archivo|让智能体做什么？输入 @ 选择模板或文件|एजेंट क्या करें? टेम्पलेट या फ़ाइल के लिए @ लिखें|Que doivent faire les agents ? Tapez @ pour un modèle ou un fichier|Was sollen die Agenten tun? Mit @ eine Vorlage oder Datei nennen|O que os agentes devem fazer? Digite @ para um modelo ou arquivo|এজেন্টরা কী করবে? টেমপ্লেট বা ফাইলের জন্য @ লিখুন
+Export when done|Exportar al terminar|完成后导出|पूरा होने पर निर्यात करें|Exporter à la fin|Danach exportieren|Exportar ao terminar|শেষে এক্সপোর্ট করুন
+Show me the changes first|Muéstrame los cambios primero|先给我看改动|पहले बदलाव दिखाएँ|Montre-moi d'abord les changements|Änderungen erst zeigen|Mostre as mudanças primeiro|আগে পরিবর্তন দেখান
+Your changes|Tus cambios|你的修改|आपके बदलाव|Vos changements|Deine Änderungen|Suas mudanças|আপনার পরিবর্তন
+Next|Siguiente|接下来|अगला|Ensuite|Als Nächstes|Próximo|পরবর্তী
+Stop|Parar|停止|रोकें|Arrêter|Stopp|Parar|থামান
+Stopped|Parado|已停止|रुका|Arrêté|Gestoppt|Parado|থেমেছে
+Continue|Continuar|继续|जारी रखें|Continuer|Weiter|Continuar|চালিয়ে যান
+Undo this edit|Deshacer esta edición|撤销这次编辑|यह संपादन वापस लें|Annuler cette modification|Diese Änderung rückgängig machen|Desfazer esta edição|এই সম্পাদনা ফেরান
+Done|Listo|完成|हो गया|Terminé|Fertig|Pronto|শেষ
+Cancel|Cancelar|取消|रद्द करें|Annuler|Abbrechen|Cancelar|বাতিল
+Close|Cerrar|关闭|बंद करें|Fermer|Schließen|Fechar|বন্ধ করুন
+Project|Proyecto|项目|प्रोजेक्ट|Projet|Projekt|Projeto|প্রজেক্ট
+Format|Formato|画幅|फ़ॉर्मेट|Format|Format|Formato|ফরম্যাট
+Frame rate|Fotogramas por segundo|帧率|फ़्रेम दर|Images par seconde|Bildrate|Quadros por segundo|ফ্রেম রেট
+Names and terms|Nombres y términos|名称和术语|नाम और शब्द|Noms et termes|Namen und Begriffe|Nomes e termos|নাম ও শব্দ
+Quick actions|Acciones rápidas|快捷操作|झटपट काम|Actions rapides|Schnellaktionen|Ações rápidas|দ্রুত কাজ
+Captions|Subtítulos|字幕|कैप्शन|Sous-titres|Untertitel|Legendas|ক্যাপশন
+Graphics|Gráficos|图形|ग्राफ़िक|Graphismes|Grafiken|Gráficos|গ্রাফিক
+Main|Principal|主轨|मुख्य|Principale|Haupt|Principal|মূল
+Music|Música|音乐|संगीत|Musique|Musik|Música|সঙ্গীত
+Voice / SFX|Voz / efectos|人声/音效|आवाज़ / SFX|Voix / bruitages|Stimme / Effekte|Voz / efeitos|কণ্ঠ / SFX
+Fit|Ajustar|适合|फ़िट|Ajuster|Einpassen|Ajustar|ফিট
+Position|Posición|位置|स्थिति|Position|Position|Posição|অবস্থান
+Scale|Escala|缩放|आकार|Échelle|Größe|Escala|স্কেল
+Rotation|Rotación|旋转|घुमाव|Rotation|Drehung|Rotação|ঘূর্ণন
+Opacity|Opacidad|不透明度|अपारदर्शिता|Opacité|Deckkraft|Opacidade|অস্বচ্ছতা
+Speed|Velocidad|速度|गति|Vitesse|Tempo|Velocidade|গতিবেগ
+Volume|Volumen|音量|वॉल्यूम|Volume|Lautstärke|Volume|ভলিউম
+Font|Fuente|字体|फ़ॉन्ट|Police|Schrift|Fonte|ফন্ট
+Size|Tamaño|大小|आकार|Taille|Größe|Tamanho|আকার
+Color|Color|颜色|रंग|Couleur|Farbe|Cor|রং
+Accent|Acento|强调色|उभार रंग|Accent|Akzent|Destaque|অ্যাকসেন্ট
+Animation|Animación|动画|ऐनिमेशन|Animation|Animation|Animação|অ্যানিমেশন
+Crop|Recorte|裁剪|क्रॉप|Recadrage|Zuschnitt|Corte|ক্রপ
+Mask|Máscara|蒙版|मास्क|Masque|Maske|Máscara|মাস্ক
+Width|Ancho|宽|चौड़ाई|Largeur|Breite|Largura|প্রস্থ
+Height|Alto|高|ऊँचाई|Hauteur|Höhe|Altura|উচ্চতা
+Feather|Difuminado|羽化|पंख|Contour progressif|Weiche Kante|Suavizar borda|ফেদার
+Brightness|Brillo|亮度|चमक|Luminosité|Helligkeit|Brilho|উজ্জ্বলতা
+Contrast|Contraste|对比度|कंट्रास्ट|Contraste|Kontrast|Contraste|কনট্রাস্ট
+Saturation|Saturación|饱和度|संतृप्ति|Saturation|Sättigung|Saturação|স্যাচুরেশন
+Temperature|Temperatura|色温|तापमान|Température|Temperatur|Temperatura|তাপমাত্রা
+Tint|Matiz|色调|टिंट|Teinte|Tönung|Matiz|টিন্ট
+Hue|Tono|色相|ह्यू|Nuance|Farbton|Tom|হিউ
+Lightness|Luminosidad|明度|हल्कापन|Clarté|Helligkeit|Luminosidade|আলোকতা
+Shadows|Sombras|阴影|छाया|Ombres|Schatten|Sombras|ছায়া
+Highlights|Luces|高光|हाइलाइट|Hautes lumières|Lichter|Realces|হাইলাইট
+Curves|Curvas|曲线|कर्व|Courbes|Kurven|Curvas|কার্ভ
+One colour at a time|Un color a la vez|单独调色|एक-एक रंग|Une couleur à la fois|Einzelne Farben|Uma cor por vez|একটি করে রং
+Automatic|Automático|自动|स्वचालित|Automatique|Automatisch|Automático|স্বয়ংক্রিয়
+Strength|Intensidad|强度|तीव्रता|Intensité|Stärke|Intensidade|তীব্রতা
+Effect|Efecto|特效|इफ़ेक्ट|Effet|Effekt|Efeito|ইফেক্ট
+Hide a part|Ocultar una parte|遮住一部分|हिस्सा छिपाएँ|Masquer une partie|Teil verbergen|Esconder uma parte|অংশ লুকান
+Draw over it|Dibujar encima|在上面框选|उस पर बनाएँ|Dessiner dessus|Darüber zeichnen|Desenhar por cima|ওপরে আঁকুন
+Track|Seguir|跟踪|ट्रैक|Suivi|Verfolgen|Rastrear|ট্র্যাক
+Motion blur|Desenfoque de movimiento|运动模糊|मोशन ब्लर|Flou de mouvement|Bewegungsunschärfe|Desfoque de movimento|মোশন ব্লার
+Sound|Sonido|声音|ध्वनि|Son|Ton|Som|শব্দ
+Noise|Ruido|噪声|शोर|Bruit|Rauschen|Ruído|নয়েজ
+Echo|Eco|回声|गूँज|Écho|Echo|Eco|প্রতিধ্বনি
+Bass|Graves|低音|बेस|Graves|Bass|Graves|বেস
+Middle|Medios|中音|मध्य|Médiums|Mitten|Médios|মধ্যম
+Treble|Agudos|高音|ट्रेबल|Aigus|Höhen|Agudos|ট্রেবল
+Pitch|Tono|音高|पिच|Hauteur du son|Tonhöhe|Tom da voz|পিচ
+None|Ninguno|无|कोई नहीं|Aucun|Keine|Nenhum|কোনোটি নয়
+Select|Seleccionar|选择|चुनें|Sélectionner|Auswählen|Selecionar|নির্বাচন
+Point|Señalar|指出|इंगित करें|Montrer|Zeigen|Apontar|দেখিয়ে দিন
+Comment|Comentar|批注|टिप्पणी|Commenter|Kommentieren|Comentar|মন্তব্য করুন
+New video|Nuevo vídeo|新视频|नया वीडियो|Nouvelle vidéo|Neues Video|Novo vídeo|নতুন ভিডিও
+Create|Crear|创建|बनाएँ|Créer|Erstellen|Criar|তৈরি করুন
+Name|Nombre|名称|नाम|Nom|Name|Nome|নাম
+Projects|Proyectos|项目|प्रोजेक्ट|Projets|Projekte|Projetos|প্রজেক্টসমূহ
+Your projects|Tus proyectos|你的项目|आपके प्रोजेक्ट|Vos projets|Deine Projekte|Seus projetos|আপনার প্রজেক্ট
+Open a project file|Abrir un archivo de proyecto|打开项目文件|प्रोजेक्ट फ़ाइल खोलें|Ouvrir un fichier de projet|Projektdatei öffnen|Abrir um arquivo de projeto|প্রজেক্ট ফাইল খুলুন
+Export|Exportar|导出|निर्यात|Exporter|Exportieren|Exportar|এক্সপোর্ট
+Export…|Exportar…|导出…|निर्यात…|Exporter…|Exportieren…|Exportar…|এক্সপোর্ট…
+Quality|Calidad|质量|गुणवत्ता|Qualité|Qualität|Qualidade|মান
+Draft|Borrador|草稿|ड्राफ़्ट|Brouillon|Entwurf|Rascunho|খসড়া
+Good|Buena|良好|अच्छी|Bonne|Gut|Boa|ভালো
+Best|La mejor|最佳|सर्वोत्तम|La meilleure|Beste|A melhor|সেরা
+All projects|Todos los proyectos|所有项目|सभी प्रोजेक्ट|Tous les projets|Alle Projekte|Todos os projetos|সব প্রজেক্ট
+Import media…|Importar medios…|导入素材…|मीडिया लाएँ…|Importer des médias…|Medien importieren…|Importar mídia…|মিডিয়া আনুন…
+Choose a template…|Elegir una plantilla…|选择模板…|टेम्पलेट चुनें…|Choisir un modèle…|Vorlage wählen…|Escolher um modelo…|টেমপ্লেট বাছুন…
+Versions…|Versiones…|版本…|संस्करण…|Versions…|Versionen…|Versões…|সংস্করণ…
+Files from your phone…|Archivos de tu teléfono…|从手机传文件…|फ़ोन से फ़ाइलें…|Fichiers de votre téléphone…|Dateien vom Handy…|Arquivos do celular…|ফোন থেকে ফাইল…
+Many videos from a table…|Muchos vídeos desde una tabla…|用表格批量生成视频…|तालिका से कई वीडियो…|Plusieurs vidéos à partir d'un tableau…|Viele Videos aus einer Tabelle…|Vários vídeos de uma tabela…|তালিকা থেকে অনেক ভিডিও…
+Brand kits…|Kits de marca…|品牌套件…|ब्रांड किट…|Kits de marque…|Marken-Kits…|Kits de marca…|ব্র্যান্ড কিট…
+Post the video…|Publicar el vídeo…|发布视频…|वीडियो पोस्ट करें…|Publier la vidéo…|Video posten…|Publicar o vídeo…|ভিডিও পোস্ট করুন…
+Save the project as one file|Guardar el proyecto en un archivo|把项目存为一个文件|प्रोजेक्ट एक फ़ाइल में सहेजें|Enregistrer le projet en un fichier|Projekt als eine Datei sichern|Salvar o projeto em um arquivo|প্রজেক্ট এক ফাইলে রাখুন
+Open a timeline of Premiere, Resolve or Final Cut…|Abrir una línea de tiempo de Premiere, Resolve o Final Cut…|打开 Premiere、Resolve 或 Final Cut 的时间线…|Premiere, Resolve या Final Cut की टाइमलाइन खोलें…|Ouvrir une timeline de Premiere, Resolve ou Final Cut…|Timeline aus Premiere, Resolve oder Final Cut öffnen…|Abrir uma linha do tempo do Premiere, Resolve ou Final Cut…|Premiere, Resolve বা Final Cut-এর টাইমলাইন খুলুন…
+Save current frame as PNG|Guardar el fotograma como PNG|将当前画面存为 PNG|मौजूदा फ़्रेम PNG में सहेजें|Enregistrer l'image en PNG|Aktuelles Bild als PNG sichern|Salvar o quadro como PNG|বর্তমান ফ্রেম PNG করুন
+Check the edit for mistakes|Buscar errores en la edición|检查剪辑错误|संपादन की ग़लतियाँ जाँचें|Vérifier le montage|Schnitt auf Fehler prüfen|Verificar erros na edição|সম্পাদনার ভুল দেখুন
+Settings, AI and keys…|Ajustes, IA y claves…|设置、AI 和密钥…|सेटिंग, AI और कुंजियाँ…|Réglages, IA et clés…|Einstellungen, KI und Schlüssel…|Configurações, IA e chaves…|সেটিংস, AI ও কী…
+Shorts from this video…|Vídeos cortos de este vídeo…|从此视频做短片…|इस वीडियो से शॉर्ट्स…|Shorts à partir de cette vidéo…|Shorts aus diesem Video…|Vídeos curtos deste vídeo…|এই ভিডিও থেকে শর্টস…
+Try other openings…|Probar otros comienzos…|试试别的开头…|दूसरी शुरुआत आज़माएँ…|Essayer d'autres débuts…|Andere Anfänge ausprobieren…|Testar outras aberturas…|অন্য শুরু চেষ্টা করুন…
+Storage…|Almacenamiento…|存储…|स्टोरेज…|Stockage…|Speicher…|Armazenamento…|স্টোরেজ…
+Undo|Deshacer|撤销|वापस लें|Annuler l'action|Rückgängig|Desfazer|ফেরান
+Redo|Rehacer|重做|फिर करें|Rétablir|Wiederholen|Refazer|আবার করুন
+Cut|Cortar|剪切|काटें|Couper|Ausschneiden|Recortar|কাটুন
+Copy|Copiar|复制|कॉपी|Copier|Kopieren|Copiar|কপি
+Paste at playhead|Pegar en el cabezal|粘贴到播放头|प्लेहेड पर चिपकाएँ|Coller à la tête de lecture|Am Abspielkopf einfügen|Colar no cursor|প্লেহেডে পেস্ট করুন
+Select all|Seleccionar todo|全选|सब चुनें|Tout sélectionner|Alles auswählen|Selecionar tudo|সব নির্বাচন
+Deselect|Deseleccionar|取消选择|चयन हटाएँ|Désélectionner|Auswahl aufheben|Limpar seleção|নির্বাচন সরান
+Duplicate after|Duplicar detrás|在后面复制一份|आगे प्रतिलिपि बनाएँ|Dupliquer après|Dahinter duplizieren|Duplicar depois|পরে প্রতিলিপি
+Delete, leave gap|Borrar, dejar hueco|删除，留空|हटाएँ, जगह छोड़ें|Supprimer, laisser un vide|Löschen, Lücke lassen|Apagar, deixar espaço|মুছুন, ফাঁক রাখুন
+Delete and close gap|Borrar y cerrar hueco|删除并补上|हटाएँ और जगह भरें|Supprimer et refermer|Löschen und Lücke schließen|Apagar e fechar espaço|মুছে ফাঁক বন্ধ করুন
+Point at a change|Señalar un cambio|指出要改的地方|बदलाव दिखाएँ|Montrer un changement|Auf eine Änderung zeigen|Apontar uma mudança|পরিবর্তন দেখিয়ে দিন
+Comment on the picture|Comentar en la imagen|在画面上批注|तस्वीर पर टिप्पणी|Commenter l'image|Bild kommentieren|Comentar na imagem|ছবিতে মন্তব্য
+Split at playhead|Dividir en el cabezal|在播放头处分割|प्लेहेड पर बाँटें|Couper à la tête de lecture|Am Abspielkopf teilen|Dividir no cursor|প্লেহেডে ভাগ করুন
+Trim start to playhead|Recortar inicio hasta el cabezal|裁掉播放头之前|शुरुआत प्लेहेड तक काटें|Rogner le début|Anfang bis Abspielkopf kürzen|Aparar início até o cursor|শুরু প্লেহেড পর্যন্ত ছাঁটুন
+Trim end to playhead|Recortar final hasta el cabezal|裁掉播放头之后|अंत प्लेहेड तक काटें|Rogner la fin|Ende bis Abspielkopf kürzen|Aparar fim até o cursor|শেষ প্লেহেড পর্যন্ত ছাঁটুন
+Rename…|Renombrar…|重命名…|नाम बदलें…|Renommer…|Umbenennen…|Renomear…|নাম বদলান…
+Replace footage…|Reemplazar material…|替换素材…|फ़ुटेज बदलें…|Remplacer la vidéo…|Material ersetzen…|Trocar o vídeo…|ফুটেজ বদলান…
+Reverse|Invertir|倒放|उल्टा|Inverser|Rückwärts|Inverter|উল্টো
+Smooth slow motion|Cámara lenta suave|平滑慢动作|मुलायम स्लो मोशन|Ralenti fluide|Weiche Zeitlupe|Câmera lenta suave|মসৃণ স্লো মোশন
+Stabilise|Estabilizar|稳定画面|स्थिर करें|Stabiliser|Stabilisieren|Estabilizar|স্থির করুন
+Automatic colour|Color automático|自动调色|स्वचालित रंग|Couleur automatique|Automatische Farbe|Cor automática|স্বয়ংক্রিয় রং
+Follow something in the picture|Seguir algo en la imagen|跟踪画面中的东西|तस्वीर में किसी चीज़ का पीछा|Suivre un élément de l'image|Etwas im Bild verfolgen|Seguir algo na imagem|ছবির কিছু অনুসরণ করুন
+Hide a part of the picture|Ocultar una parte de la imagen|遮住画面的一部分|तस्वीर का हिस्सा छिपाएँ|Masquer une partie de l'image|Teil des Bildes verbergen|Esconder parte da imagem|ছবির অংশ লুকান
+Draw a mask|Dibujar una máscara|画蒙版|मास्क बनाएँ|Dessiner un masque|Maske zeichnen|Desenhar uma máscara|মাস্ক আঁকুন
+Fit onto a screen by four corners|Ajustar a una pantalla por cuatro esquinas|按四角贴到屏幕上|चार कोनों से स्क्रीन पर बैठाएँ|Placer sur un écran par ses quatre coins|An vier Ecken auf einen Bildschirm legen|Encaixar numa tela pelos quatro cantos|চার কোণে স্ক্রিনে বসান
+Keep the person in frame|Mantener a la persona en cuadro|让人物保持在画面中|व्यक्ति को फ़्रेम में रखें|Garder la personne dans le cadre|Person im Bild halten|Manter a pessoa no quadro|ব্যক্তিকে ফ্রেমে রাখুন
+Group|Agrupar|编组|समूह|Grouper|Gruppieren|Agrupar|গ্রুপ
+Ungroup|Desagrupar|取消编组|समूह हटाएँ|Dissocier|Gruppierung aufheben|Desagrupar|গ্রুপ ভাঙুন
+Add video track|Añadir pista de vídeo|添加视频轨|वीडियो ट्रैक जोड़ें|Ajouter une piste vidéo|Videospur hinzufügen|Adicionar faixa de vídeo|ভিডিও ট্র্যাক যোগ করুন
+Add audio track|Añadir pista de audio|添加音频轨|ऑडियो ट्रैक जोड़ें|Ajouter une piste audio|Audiospur hinzufügen|Adicionar faixa de áudio|অডিও ট্র্যাক যোগ করুন
+Add marker|Añadir marcador|添加标记|मार्कर जोड़ें|Ajouter un repère|Marker setzen|Adicionar marcador|মার্কার যোগ করুন
+Mark in|Marcar entrada|标记入点|शुरुआत चिह्नित करें|Point d'entrée|In-Punkt|Marcar entrada|শুরু চিহ্নিত করুন
+Mark out|Marcar salida|标记出点|अंत चिह्नित करें|Point de sortie|Out-Punkt|Marcar saída|শেষ চিহ্নিত করুন
+New empty timeline|Nueva línea de tiempo vacía|新建空时间线|नई खाली टाइमलाइन|Nouvelle timeline vide|Neue leere Timeline|Nova linha do tempo vazia|নতুন খালি টাইমলাইন
+Adjustment layer|Capa de ajuste|调整图层|समायोजन परत|Calque d'effets|Einstellungsebene|Camada de ajuste|অ্যাডজাস্টমেন্ট লেয়ার
+Captions from speech|Subtítulos del habla|由语音生成字幕|बोली से कैप्शन|Sous-titres depuis la voix|Untertitel aus Sprache|Legendas a partir da fala|কথা থেকে ক্যাপশন
+Translate captions…|Traducir subtítulos…|翻译字幕…|कैप्शन का अनुवाद…|Traduire les sous-titres…|Untertitel übersetzen…|Traduzir legendas…|ক্যাপশন অনুবাদ…
+Titles, callouts and shapes…|Títulos, llamadas y formas…|标题、标注和形状…|शीर्षक, कॉलआउट और आकार…|Titres, annotations et formes…|Titel, Hinweise und Formen…|Títulos, chamadas e formas…|শিরোনাম, কলআউট ও আকৃতি…
+Titles, callouts and shapes|Títulos, llamadas y formas|标题、标注和形状|शीर्षक, कॉलआउट और आकार|Titres, annotations et formes|Titel, Hinweise und Formen|Títulos, chamadas e formas|শিরোনাম, কলআউট ও আকৃতি
+Sound effects…|Efectos de sonido…|音效…|ध्वनि प्रभाव…|Effets sonores…|Soundeffekte…|Efeitos sonoros…|সাউন্ড ইফেক্ট…
+Sound effects|Efectos de sonido|音效|ध्वनि प्रभाव|Effets sonores|Soundeffekte|Efeitos sonoros|সাউন্ড ইফেক্ট
+Plan of shots|Plan de planos|分镜计划|शॉट की योजना|Plan des séquences|Plan der Aufnahmen|Plano de cenas|শটের পরিকল্পনা
+Lottie animation…|Animación Lottie…|Lottie 动画…|Lottie ऐनिमेशन…|Animation Lottie…|Lottie-Animation…|Animação Lottie…|Lottie অ্যানিমেশন…
+Make a clip or music with AI…|Crear un clip o música con IA…|用 AI 生成片段或音乐…|AI से क्लिप या संगीत बनाएँ…|Créer un clip ou une musique par IA…|Clip oder Musik mit KI erstellen…|Criar clipe ou música com IA…|AI দিয়ে ক্লিপ বা গান বানান…
+Record voice-over|Grabar voz en off|录制旁白|वॉइस-ओवर रिकॉर्ड करें|Enregistrer une voix off|Sprecherstimme aufnehmen|Gravar narração|ভয়েস-ওভার রেকর্ড করুন
+Voice-over from text…|Voz en off desde texto…|文字转旁白…|टेक्स्ट से वॉइस-ओवर…|Voix off à partir d'un texte…|Sprecherstimme aus Text…|Narração a partir de texto…|লেখা থেকে ভয়েস-ওভার…
+Lower music while someone speaks|Bajar la música cuando alguien habla|有人说话时降低音乐|बोलते समय संगीत धीमा करें|Baisser la musique quand on parle|Musik bei Sprache absenken|Baixar a música quando alguém fala|কথার সময় গান কমান
+Fit music to the picture|Ajustar la música a la imagen|让音乐贴合画面|संगीत को तस्वीर से मिलाएँ|Adapter la musique à l'image|Musik ans Bild anpassen|Ajustar a música à imagem|গান ছবির সঙ্গে মেলান
+Clean up speech…|Limpiar el habla…|清理口语…|बोली साफ़ करें…|Nettoyer la parole…|Sprache bereinigen…|Limpar a fala…|কথা পরিষ্কার করুন…
+Who is speaking…|Quién habla…|谁在说话…|कौन बोल रहा है…|Qui parle…|Wer spricht…|Quem está falando…|কে কথা বলছে…
+Dub the voice…|Doblar la voz…|配音…|आवाज़ डब करें…|Doubler la voix…|Stimme synchronisieren…|Dublar a voz…|কণ্ঠ ডাব করুন…
+Detach audio from video|Separar audio del vídeo|分离音频|वीडियो से ऑडियो अलग करें|Séparer le son de la vidéo|Ton vom Video trennen|Separar áudio do vídeo|ভিডিও থেকে অডিও আলাদা করুন
+Play or pause|Reproducir o pausar|播放或暂停|चलाएँ या रोकें|Lire ou mettre en pause|Abspielen oder Pause|Reproduzir ou pausar|চালান বা থামান
+Full screen preview|Vista previa a pantalla completa|全屏预览|पूरी स्क्रीन प्रीव्यू|Aperçu plein écran|Vorschau im Vollbild|Prévia em tela cheia|পূর্ণ পর্দায় প্রিভিউ
+Safe areas and thirds|Zonas seguras y tercios|安全区和三分线|सुरक्षित क्षेत्र और तिहाई|Zones sûres et tiers|Sichere Bereiche und Drittel|Áreas seguras e terços|নিরাপদ এলাকা ও তৃতীয়াংশ
+Zoom timeline in|Acercar la línea de tiempo|放大时间线|टाइमलाइन बड़ी करें|Agrandir la timeline|Timeline vergrößern|Ampliar a linha do tempo|টাইমলাইন বড় করুন
+Zoom timeline out|Alejar la línea de tiempo|缩小时间线|टाइमलाइन छोटी करें|Réduire la timeline|Timeline verkleinern|Reduzir a linha do tempo|টাইমলাইন ছোট করুন
+Fit timeline|Ajustar la línea de tiempo|时间线适合窗口|टाइमलाइन फ़िट करें|Ajuster la timeline|Timeline einpassen|Ajustar a linha do tempo|টাইমলাইন ফিট করুন
+Agent panel|Panel del agente|智能体面板|एजेंट पैनल|Panneau de l'agent|Agentenbereich|Painel do agente|এজেন্ট প্যানেল
+Media panel|Panel de medios|素材面板|मीडिया पैनल|Panneau des médias|Medienbereich|Painel de mídia|মিডিয়া প্যানেল
+Preview panel|Panel de vista previa|预览面板|प्रीव्यू पैनल|Panneau d'aperçu|Vorschaubereich|Painel de prévia|প্রিভিউ প্যানেল
+Timeline panel|Panel de línea de tiempo|时间线面板|टाइमलाइन पैनल|Panneau de la timeline|Timeline-Bereich|Painel da linha do tempo|টাইমলাইন প্যানেল
+Reset the panels|Restablecer paneles|重置面板|पैनल रीसेट करें|Réinitialiser les panneaux|Bereiche zurücksetzen|Restaurar os painéis|প্যানেল রিসেট করুন
+Search every command|Buscar todos los comandos|搜索所有命令|हर कमांड खोजें|Rechercher toutes les commandes|Alle Befehle durchsuchen|Buscar todos os comandos|সব কমান্ড খুঁজুন
+Keyboard shortcuts|Atajos de teclado|键盘快捷键|कीबोर्ड शॉर्टकट|Raccourcis clavier|Tastenkürzel|Atalhos do teclado|কিবোর্ড শর্টকাট
+Change keyboard shortcuts…|Cambiar atajos de teclado…|更改快捷键…|कीबोर्ड शॉर्टकट बदलें…|Modifier les raccourcis…|Tastenkürzel ändern…|Alterar atalhos…|শর্টকাট বদলান…
+This device|Este dispositivo|此设备|यह डिवाइस|Cet appareil|Dieses Gerät|Este dispositivo|এই ডিভাইস
+Language|Idioma|语言|भाषा|Langue|Sprache|Idioma|ভাষা
+Models on this computer|Modelos en este ordenador|本机模型|इस कंप्यूटर के मॉडल|Modèles sur cet ordinateur|Modelle auf diesem Computer|Modelos neste computador|এই কম্পিউটারের মডেল
+Your own AI programs|Tus propios programas de IA|你自己的 AI 程序|आपके अपने AI प्रोग्राम|Vos propres programmes d'IA|Deine eigenen KI-Programme|Seus próprios programas de IA|আপনার নিজের AI প্রোগ্রাম
+Install|Instalar|安装|इंस्टॉल|Installer|Installieren|Instalar|ইনস্টল
+Installed|Instalado|已安装|इंस्टॉल है|Installé|Installiert|Instalado|ইনস্টল আছে
+{} clips on {} tracks|{} clips en {} pistas|{} 个片段，{} 条轨道|{} क्लिप, {} ट्रैक पर|{} clips sur {} pistes|{} Clips auf {} Spuren|{} clipes em {} faixas|{} ক্লিপ, {} ট্র্যাকে
+{} agent working|{} agente trabajando|{} 个智能体在工作|{} एजेंट काम पर|{} agent au travail|{} Agent arbeitet|{} agente trabalhando|{} এজেন্ট কাজ করছে
+{} agents working|{} agentes trabajando|{} 个智能体在工作|{} एजेंट काम पर|{} agents au travail|{} Agenten arbeiten|{} agentes trabalhando|{} এজেন্ট কাজ করছে
+Board|Tablero|创意板|बोर्ड|Tableau|Tafel|Quadro|বোর্ড
+Board for ideas|Tablero de ideas|创意板|विचारों का बोर्ड|Tableau d'idées|Ideentafel|Quadro de ideias|ভাবনার বোর্ড
+Note|Nota|便签|नोट|Note|Notiz|Nota|নোট
+Heading|Encabezado|标题|शीर्षक पंक्ति|Titre de section|Überschrift|Cabeçalho|শিরোলেখ
+Files|Archivos|文件|फ़ाइलें|Fichiers|Dateien|Arquivos|ফাইলসমূহ
+Make with AI|Crear con IA|用 AI 生成|AI से बनाएँ|Créer par IA|Mit KI erstellen|Criar com IA|AI দিয়ে বানান
+Line up|Alinear|排整齐|पंक्ति में लगाएँ|Aligner|Anordnen|Alinhar|সাজান
+Ask agents|Preguntar a los agentes|交给智能体|एजेंट से कहें|Demander aux agents|Agenten fragen|Pedir aos agentes|এজেন্টদের বলুন
+To the plan|Al plan|加入分镜|योजना में|Vers le plan|In den Plan|Para o plano|পরিকল্পনায়
+To the timeline|A la línea de tiempo|放到时间线|टाइमलाइन पर|Vers la timeline|Auf die Timeline|Para a linha do tempo|টাইমলাইনে
+A free place for ideas|Un lugar libre para ideas|自由放置想法的地方|विचारों के लिए खुली जगह|Un espace libre pour les idées|Ein freier Platz für Ideen|Um lugar livre para ideias|ভাবনার জন্য খোলা জায়গা
+Record|Grabar|录制|रिकॉर्ड|Enregistrer|Aufnehmen|Gravar|রেকর্ড
+Record screen and camera…|Grabar pantalla y cámara…|录制屏幕和摄像头…|स्क्रीन और कैमरा रिकॉर्ड करें…|Enregistrer l'écran et la caméra…|Bildschirm und Kamera aufnehmen…|Gravar tela e câmera…|স্ক্রিন ও ক্যামেরা রেকর্ড…
+Start recording|Empezar a grabar|开始录制|रिकॉर्डिंग शुरू करें|Commencer l'enregistrement|Aufnahme starten|Começar a gravar|রেকর্ড শুরু
+Finish|Terminar|完成录制|समाप्त|Terminer|Beenden|Concluir|সমাপ্ত
+Microphone|Micrófono|麦克风|माइक्रोफ़ोन|Micro|Mikrofon|Microfone|মাইক্রোফোন
+Screen, a window or a tab|Pantalla, ventana o pestaña|屏幕、窗口或标签页|स्क्रीन, विंडो या टैब|Écran, fenêtre ou onglet|Bildschirm, Fenster oder Tab|Tela, janela ou aba|স্ক্রিন, উইন্ডো বা ট্যাব
+Video from a website…|Vídeo desde una web…|从网站做视频…|वेबसाइट से वीडियो…|Vidéo à partir d'un site…|Video aus einer Website…|Vídeo a partir de um site…|ওয়েবসাইট থেকে ভিডিও…
+Address|Dirección|网址|पता|Adresse|Adresse|Endereço|ঠিকানা
+Make small video sharper|Hacer más nítido un vídeo pequeño|提升小视频清晰度|छोटे वीडियो को साफ़ करें|Rendre plus nette une petite vidéo|Kleines Video schärfer machen|Deixar vídeo pequeno mais nítido|ছোট ভিডিও স্পষ্ট করুন
+Shape|Forma|形状|आकृति|Forme|Form|Forma|আকৃতি
+Blend|Fusión|混合|मिश्रण|Fusion|Mischen|Mesclagem|ব্লেন্ড
+Transform|Transformar|变换|रूपांतर|Transformer|Transformieren|Transformar|রূপান্তর
+Reset|Restablecer|重置|रीसेट|Réinitialiser|Zurücksetzen|Redefinir|রিসেট
+Left|Izquierda|左|बाएँ|Gauche|Links|Esquerda|বাম
+Right|Derecha|右|दाएँ|Droite|Rechts|Direita|ডান
+Top|Arriba|上|ऊपर|Haut|Oben|Topo|উপর
+Bottom|Abajo|下|नीचे|Bas|Unten|Base|নিচ
+Level|Nivel|电平|स्तर|Niveau|Pegel|Nível|মাত্রা
+Fade in|Fundido de entrada|淡入|फ़ेड इन|Fondu d'entrée|Einblenden|Surgir|ফেড ইন
+Fade out|Fundido de salida|淡出|फ़ेड आउट|Fondu de sortie|Ausblenden|Sumir|ফেড আউট
+Time|Tiempo|时间|समय|Temps|Zeit|Tempo|সময়
+Spacing|Espaciado|间距|अंतराल|Espacement|Abstand|Espaçamento|ব্যবধান
+Words|Palabras|词数|शब्द|Mots|Wörter|Palavras|শব্দসংখ্যা
+Look|Estilo de color|风格|लुक|Rendu|Look|Visual|লুক
+Vignette|Viñeta|暗角|विनेट|Vignettage|Vignette|Vinheta|ভিনিয়েট
+Grain|Grano|颗粒|ग्रेन|Grain|Körnung|Grão|গ্রেইন
+Midtones|Tonos medios|中间调|मध्य टोन|Tons moyens|Mitteltöne|Tons médios|মধ্য টোন
+Waveform|Forma de onda|波形|वेवफ़ॉर्म|Forme d'onde|Wellenform|Forma de onda|ওয়েভফর্ম
+Transcribe|Transcribir|转写|ट्रांसक्राइब करें|Transcrire|Transkribieren|Transcrever|ট্রান্সক্রাইব
+Titles, 3D and shapes|Títulos, 3D y formas|标题、3D 和形状|शीर्षक, 3D और आकार|Titres, 3D et formes|Titel, 3D und Formen|Títulos, 3D e formas|শিরোনাম, 3D ও আকৃতি
+My graphics|Mis gráficos|我的图形|मेरे ग्राफ़िक|Mes graphismes|Meine Grafiken|Meus gráficos|আমার গ্রাফিক
+Lower thirds|Rótulos|人名条|लोअर थर्ड|Bandeaux|Bauchbinden|Tarjas|লোয়ার থার্ড
+Data|Datos|数据|डेटा|Données|Daten|Dados|তথ্য
+Lists|Listas|列表|सूचियाँ|Listes|Listen|Listas|তালিকা
+Screens|Pantallas|屏幕|स्क्रीन|Écrans|Bildschirme|Telas|স্ক্রিন
+Callouts|Llamadas|标注|कॉलआउट|Annotations|Hinweise|Chamadas|কলআউট
+Endings|Finales|片尾|समापन|Fins|Abspänne|Encerramentos|সমাপ্তি
+Overlays|Superposiciones|叠加|ओवरले|Superpositions|Überlagerungen|Sobreposições|ওভারলে
+Shapes|Formas|图形形状|आकार समूह|Formes|Formen|Formas|আকৃতিসমূহ
+Backgrounds|Fondos|背景|पृष्ठभूमि|Arrière-plans|Hintergründe|Fundos|পটভূমি
+Take over all|Aceptar todo|全部采用|सब अपनाएँ|Tout reprendre|Alle übernehmen|Aceitar tudo|সব নিন
+Discard|Descartar|放弃|छोड़ें|Abandonner|Verwerfen|Descartar|বাদ দিন
+Now|Ahora|现在|अभी|Maintenant|Jetzt|Agora|এখন
+With all changes|Con todos los cambios|包含全部改动|सभी बदलावों के साथ|Avec tous les changements|Mit allen Änderungen|Com todas as mudanças|সব পরিবর্তনসহ
+Shot|Plano|镜头|शॉट|Plan de tournage|Aufnahme|Cena|শট
+Keep this version|Guardar esta versión|保存此版本|यह संस्करण रखें|Garder cette version|Diese Version behalten|Guardar esta versão|এই সংস্করণ রাখুন
+Bring back|Recuperar|恢复|वापस लाएँ|Restaurer|Zurückholen|Restaurar|ফিরিয়ে আনুন
+Versions|Versiones|版本|संस्करण|Versions|Versionen|Versões|সংস্করণসমূহ
+Brand kits|Kits de marca|品牌套件|ब्रांड किट|Kits de marque|Marken-Kits|Kits de marca|ব্র্যান্ড কিট
+Use in this project|Usar en este proyecto|用于此项目|इस प्रोजेक्ट में उपयोग करें|Utiliser dans ce projet|In diesem Projekt nutzen|Usar neste projeto|এই প্রজেক্টে ব্যবহার করুন
+Copied|Copiado|已复制|कॉपी हो गया|Copié|Kopiert|Copiado|কপি হয়েছে
+Auto|Auto|自动|ऑटो|Auto|Auto|Auto|অটো
+1 agent|1 agente|1 个智能体|1 एजेंट|1 agent|1 Agent|1 agente|১ এজেন্ট
+Recent|Recientes|最近|हाल के|Récents|Zuletzt|Recentes|সাম্প্রতিক
+Size and place|Tamaño y lugar|大小和位置|आकार और स्थान|Taille et place|Größe und Ort|Tamanho e lugar|আকার ও স্থান
+Delete|Borrar|删除|हटाएँ|Supprimer|Löschen|Apagar|মুছুন
+Save|Guardar|保存|सहेजें|Enregistrer le travail|Speichern|Salvar|সংরক্ষণ

@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 import { PaneButtons } from "./Chrome.tsx";
 import { BetweenVerticalStart, ChevronLeft, Link, MoveHorizontal, Spline, Unlink, ArrowLeftToLine, ArrowRightToLine, BookmarkPlus, Flag, Group, Mic, MousePointer2, Slice, Snowflake, Ungroup, AudioLines, Captions, Eye, EyeOff, Link2, Link2Off, Lock, Magnet, Redo2, Scissors, Trash2, Type, Undo2, Unlock, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
 import { type PointerEvent as RPointerEvent, memo, useEffect, useMemo, useLayoutEffect, useRef, useState } from "react";
@@ -6,7 +7,6 @@ import { CURSOR_COLORS } from "../../shared/cursor.ts";
 import { type Op, drift, mates } from "../../shared/ops.ts";
 import { Overview } from "./Overview.tsx";
 import { together, addAsset, addCaptions, addText, remove, split } from "./actions.ts";
-import { ELEMENTS } from "../../shared/elements.ts";
 import { addElement } from "./actions.ts";
 import { run } from "./commands.ts";
 import { Angles } from "./Angles.tsx";
@@ -134,6 +134,15 @@ function CacheBar({ scale, fps }: { scale: number; fps: number }) {
 const Btn = ({ on, label, k, children, ...r }: { on?: boolean; label: string; k?: string } & React.ButtonHTMLAttributes<HTMLButtonElement>) =>
   <button type="button" className={`icon${on ? " on" : ""}`} aria-pressed={on} aria-label={label} title={k ? `${label} (${k})` : label} {...r}>{children}</button>;
 
+/** The timelines of this project, when there is more than one. */
+const MAIN = { id: "main", name: "Main" };
+function Sheets() {
+  const others = useStore((s) => s.project!.sheets), now = useStore((s) => s.project!.sheet) ?? MAIN, open = (id: string, name: string) => void edit([{ type: "sheet", do: "open", id }], `Open ${name}`).then(() => set({ selection: [] }));
+  if (!others?.length) return null;
+  const all = [now, ...others].sort((a, b) => (a.id === "main" ? -1 : b.id === "main" ? 1 : a.id < b.id ? -1 : 1));
+  return <nav className="sheets" role="tablist" aria-label="Timelines">{all.map((s) => <button key={s.id} role="tab" aria-selected={s.id === now.id} title={s.id === now.id ? "Double-click to rename" : `Open ${s.name}`} onClick={() => s.id !== now.id && open(s.id, s.name)} onDoubleClick={async () => { const n = await ask("Name of the timeline", s.name); if (n?.trim()) void edit([{ type: "sheet", do: "rename", id: s.id, name: n }], "Rename the timeline"); }}>{s.name}</button>)}
+    {others.length ? <select aria-label="Remove a timeline" value="" onChange={(e) => { const s = others.find((x) => x.id === e.target.value); if (s) void edit([{ type: "sheet", do: "remove", id: s.id }], `Remove timeline ${s.name}`); }}><option value="" disabled>Remove…</option>{others.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select> : null}</nav>;
+}
 export function TimelinePanel() {
   HEAD = document.documentElement.clientWidth < 700 ? 74 : 176;
   const p = useStore(staged), replaying = useStore((s) => !!s.replay && !s.draft), selection = useStore((s) => s.selection), scale = useStore((s) => s.pxPerSec);
@@ -494,6 +503,7 @@ export function TimelinePanel() {
         <Btn label="Zoom in" k="+" onClick={() => set({ pxPerSec: Math.min(1200, scale * 1.4) })}><ZoomIn /></Btn>
         <span className="end-btns"><PaneButtons pane="time" /></span>
       </div>
+      {inside.length ? null : <Sheets />}
       {inside.length ? <nav className="crumbs" aria-label="Open nested clips"><button onClick={() => goInside(inside.slice(0, -1))}><ChevronLeft />Back</button><button className="link" onClick={() => goInside([])}>Main timeline</button>{inside.map((x, i) => <span key={x.id}>› {i < inside.length - 1 ? <button className="link" onClick={() => goInside(inside.slice(0, i + 1))}>{x.name}</button> : <b>{x.name}</b>}</span>)}</nav> : null}
       <Angles />
       <div className="scroller" ref={scroller} onScroll={measure}
@@ -509,7 +519,7 @@ export function TimelinePanel() {
             return;
           }
           const a = p.assets.find((x) => x.id === e.dataTransfer.getData("text/asset")), mark = a && get().marks[a.id];
-          const { at, t, push } = landing(e, a ? (a.kind === "image" ? p.fps * 3 : Math.floor((mark ? mark[1] - mark[0] : a.duration) * p.fps)) : 1), el = ELEMENTS.find((x) => x.name === e.dataTransfer.getData("text/element")), item = e.dataTransfer.getData("text/saved");
+          const { at, t, push } = landing(e, a ? (a.kind === "image" ? p.fps * 3 : Math.floor((mark ? mark[1] - mark[0] : a.duration) * p.fps)) : 1), el = (get().elements ?? []).find((x) => x.name === e.dataTransfer.getData("text/element")), item = e.dataTransfer.getData("text/saved");
           setGuide(null);
           if (el) { e.preventDefault(); void addElement(el, at, t?.kind === "visual" ? t.id : undefined, push); return; }
           if (item) { e.preventDefault(); void working("Adding…", api(`/projects/${p.id}/library/${item}`, { frame: at, insert: push })); return; }

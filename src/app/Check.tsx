@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 // The edit check: what a viewer would notice, each with a jump to the place and, where it is safe, a fix.
 import { CircleAlert, CircleCheck, Lightbulb, LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";

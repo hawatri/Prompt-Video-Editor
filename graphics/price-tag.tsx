@@ -1,0 +1,6 @@
+// {"name":"Price drop","group":"Callouts","seconds":4,"text":"Today only","color":"#ffffff","accent":"#ff6a3d"}
+const controls = { was: { type: "text", label: "Old price", value: "$49" }, now: { type: "text", label: "New price", value: "$29" } };
+const at = (f, a, b, from, to, easing) => interpolate(f, [a, b], [from, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing });
+const out = Easing.out(Easing.cubic), inn = Easing.in(Easing.cubic);
+const Graphic = ({ duration: d, width: W, height: H, text, color, accent, params }) => { const f = useCurrentFrame(), u = Math.min(W, H) / 100, end = at(f, d - 9, d - 1, 1, 0, inn);
+  return <AbsoluteFill style={{ alignItems: "center", justifyContent: "center", fontFamily: "Inter", color, opacity: end, textAlign: "center" }}><div style={{ fontSize: 4.4 * u, fontWeight: 700, opacity: at(f, 0, 10, 0, 1) }}>{text}</div><div style={{ position: "relative", fontSize: 12 * u, fontWeight: 700, opacity: 0.75 * at(f, 4, 14, 0, 1) }}>{params.was}<i style={{ position: "absolute", left: "-6%", top: "52%", height: 1.2 * u, width: `${at(f, 20, 30, 0, 112, out)}%`, background: accent, transform: "rotate(-6deg)" }} /></div><div style={{ fontSize: 30 * u, lineHeight: 1, fontWeight: 900, color: accent, transform: `scale(${at(f, 30, 42, 0, 1, Easing.out(Easing.back(1.5)))})` }}>{params.now}</div></AbsoluteFill>; };

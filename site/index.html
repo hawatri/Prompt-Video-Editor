@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PromptVideoEditor: the free AI video editor on your own computer</title>
+<meta name="description" content="Describe the edit and a crew of AI agents makes it on a real timeline. Free, open source, and it runs on your own computer with the AI you already have.">
+<meta property="og:title" content="PromptVideoEditor">
+<meta property="og:description" content="Describe the edit. A crew of AI agents makes it on a real timeline, and you can change anything.">
+<!-- Once the page has an address, write it in front of img/crew.jpg, so that links to it show the picture. -->
+<meta property="og:image" content="img/crew.jpg">
+<meta name="theme-color" content="#ffe27a">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script>document.documentElement.classList.add("js")</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="bar">
+  <a class="mark" href="#top">PromptVideoEditor</a>
+  <nav aria-label="Main"><a href="#first">See it first</a><a href="#crew">The crew</a><a href="#tools">Tools</a><a href="#questions">Questions</a></nav>
+  <a class="btn small" href="#start">Get it free</a>
+</header>
+
+<main id="main">
+<section class="field yellow hero" id="top">
+  <div class="words">
+    <h1>Say the edit.<br>Keep the timeline.</h1>
+    <div class="aside">
+      <p>A free, open-source video editor for your own computer. A crew of AI agents makes the edit while you watch, and you can change every cut.</p>
+      <p class="acts"><a class="btn" href="#start">Get it free</a><a class="more" href="https://cdn.jsdelivr.net/gh/hawatri/Prompt-Video-Editor@67f5e34/docs/demo.mp4">Watch the demo with sound</a></p>
+    </div>
+  </div>
+  <figure class="film">
+    <video src="img/crew.mp4" poster="img/crew.jpg" width="1440" height="810" muted loop playsinline autoplay aria-label="Five agents building an edit in the editor, sped up"></video>
+    <figcaption>A real run, sped up. One sentence, five agents, 20 picture layers and 4 sound tracks in 3 minutes 45.</figcaption>
+  </figure>
+</section>
+
+<section class="field ink try" id="first">
+  <div class="plate" data-ui><img id="shot" src="img/choice-7.jpg" width="1280" height="720" alt="A red mailbox on a hill in warm light, close up, with a large title"></div>
+  <div class="side">
+    <h2>Untick what you don't like.</h2>
+    <p>Ask to see the changes first, and an agent works on a copy. Try it with this shot:</p>
+    <form class="ticks" aria-label="Proposed changes">
+      <label><input type="checkbox" value="1" checked><span>Warmer, softer light</span></label>
+      <label><input type="checkbox" value="2" checked><span>Move in on the mailbox</span></label>
+      <label><input type="checkbox" value="4" checked><span>Bigger, calmer title</span></label>
+    </form>
+    <p id="said" role="status">You take over all three.</p>
+  </div>
+</section>
+
+<section class="field green crew" id="crew">
+  <h2>One cuts. Then all of them work.</h2>
+  <div class="two">
+    <ul class="people">
+      <li><b style="--c:#ffe27a">Gigachad</b><span>picks the shots, cuts them and checks everyone's work</span></li>
+      <li><b style="--c:#c4a1ff">Doge</b><span>matches the colours and gives the video one look</span></li>
+      <li><b style="--c:#fff">Nyan Cat</b><span>makes the titles and animated graphics</span></li>
+      <li><b style="--c:#7cc7ff">Keyboard Cat</b><span>finds sounds, sets the levels, cleans the voice</span></li>
+      <li><b style="--c:#ff9ccf">Dramatic Chipmunk</b><span>does the movement, zooms and transitions</span></li>
+      <li><b style="--c:#ffb37a">Yapper</b><span>writes the captions and fixes misheard words</span></li>
+    </ul>
+    <figure><img src="img/agents.jpg" width="1600" height="900" loading="lazy" alt="Five named cursors working on one timeline at the same time"><figcaption>Their cursors go where the work is. One click undoes a whole request.</figcaption></figure>
+  </div>
+</section>
+
+<section class="field blue point" id="tools">
+  <h2>Point at it.</h2>
+  <div class="two">
+    <figure><img src="img/point-ring.jpg" width="700" height="400" loading="lazy" alt="A mailbox circled in the preview, with the number one beside it"></figure>
+    <div class="side">
+      <p>Circle something in the picture, on the timeline or in the transcript, and say what should change. Collect as many as you like and send them together. Each goes to the agent whose job it is.</p>
+      <p>Changed your mind while they work? Press Enter and they turn around. A version of your video is kept before every request.</p>
+    </div>
+  </div>
+</section>
+
+<section class="field pink wall">
+  <h2>100 graphics, 50 effects.</h2>
+  <figure><img src="img/graphics-wall.jpg" width="2442" height="606" loading="lazy" alt="Sixteen ready-made graphics: charts, a phone, a chat, a checklist, a post, code and more"></figure>
+  <figure><img src="img/effects.jpg" width="1624" height="738" loading="lazy" alt="The same picture of a mailbox with nineteen different effects"></figure>
+  <p>Charts, chats, phones, checklists, 3D and lower thirds, each with its own settings. The agents look here first, and you can add your own as a file.</p>
+</section>
+
+<section class="field orange plan">
+  <h2>Start with a mess.</h2>
+  <figure><img src="img/board.jpg" width="1005" height="570" loading="lazy" alt="Notes and clips on a free surface, joined by arrows"></figure>
+  <p>Notes, clips, songs, a website, a recording of your screen: put it all on the board and pull arrows between the pieces. One button turns it into a first cut. Or tell the agents to start from it.</p>
+</section>
+
+<section class="field dark desk">
+  <h2>A real editor underneath.</h2>
+  <figure><img src="img/colour-desk.jpg" width="1300" height="310" loading="lazy" alt="Colour wheels, looks, curves and a waveform"></figure>
+  <dl>
+    <div><dt>Colour</dt><dd>Wheels, curves, LUTs, camera log, scopes, and one click to match two clips.</dd></div>
+    <div><dt>Sound</dt><dd>A mixer, voice clean-up, music that ducks under speech and refits to your cut.</dd></div>
+    <div><dt>Tracking</dt><dd>Follow anything. Blur it, attach a title, or put a picture on a filmed screen.</dd></div>
+    <div><dt>Words</dt><dd>Captions in 14 styles, translations, words behind the person, cutting by transcript.</dd></div>
+    <div><dt>Shorts</dt><dd>One long talk in, several vertical videos out, each with its own hook.</dd></div>
+    <div><dt>Export</dt><dd>MP4, ProRes, WebM and GIF, HDR for footage shot in HDR, or a project for Premiere, Resolve and Final Cut.</dd></div>
+  </dl>
+</section>
+
+<section class="ask" id="questions">
+  <div class="field yellow head"><h2>Fair questions.</h2></div>
+  <div class="band a"><h3>What does it cost?</h3><p>The editor is free and MIT licensed, with no account, credits or watermark. The agents use the AI you already have: a Claude, ChatGPT or OpenCode sign-in, your own API key, or a model on your computer.</p></div>
+  <div class="band b"><h3>Where do my videos go?</h3><p>They stay on your computer: projects, footage and exports. The frames and transcripts an agent looks at go to the AI you chose. If you search for stock clips or sounds, the search words go to those libraries.</p></div>
+  <div class="band a"><h3>What do I need?</h3><p>Windows, macOS or Linux, Node.js 22 and FFmpeg. The setup looks at what you have and asks before it installs anything. Captions and cut-outs need Python and about 1.5 GB more. A graphics card helps but is not required.</p></div>
+  <div class="band b"><h3>Can I use it without AI?</h3><p>Yes. It is a complete editor by hand: trims, keyframes, colour, mixing, titles and export all work with no AI at all.</p></div>
+  <div class="band a"><h3>Can my own agent drive it?</h3><p>Yes. Switch it on in Settings, and Claude Code, Codex or any program that speaks MCP can open projects, edit and export. You see its cursor and can undo what it did.</p></div>
+</section>
+
+<section class="field orange start" id="start">
+  <div class="close">
+    <h2>Paste this. It does the rest.</h2>
+    <p>Give it to Claude Code, Codex, OpenCode or any other coding agent. It sets the editor up, asks before it installs anything on your system, and opens it in your browser.</p>
+    <p><a class="more" href="https://github.com/hawatri/Prompt-Video-Editor#install">Or install it by hand</a></p>
+  </div>
+  <div class="paste" data-ui>
+    <label for="prompt">Your message</label>
+    <textarea id="prompt" readonly rows="15">Set up PromptVideoEditor on this computer for me.
+1. Clone https://github.com/hawatri/Prompt-Video-Editor.git into a new folder here and go into it. If Git or Node.js 22 or newer is missing, tell me and offer to install it.
+2. Run "node setup.mjs --check" and tell me in plain words what is missing. Ask me before you install anything on my system, and ask if I want speech recognition and cut-outs (about 1.5 GB).
+3. When I agree, run "node setup.mjs --yes", or "node setup.mjs --yes --basic" without that part.
+4. Run "npm run smoke" to prove that it works.
+5. Start the editor with "npm start" in the background and open http://localhost:4310 in my browser.
+Never ask me for passwords or API keys. I sign in to my AI and enter keys myself.</textarea>
+    <button class="btn" type="button" id="copy">Copy the message</button>
+  </div>
+</section>
+</main>
+
+<footer class="field dark foot">
+  <p class="name" aria-hidden="true">PromptVideoEditor</p>
+  <div class="two">
+    <ul class="places"><li><a href="https://github.com/hawatri/Prompt-Video-Editor">GitHub</a></li><li><a href="https://github.com/hawatri/Prompt-Video-Editor#readme">How to use it</a></li><li><a href="https://github.com/hawatri/Prompt-Video-Editor/issues">Report a problem</a></li></ul>
+    <div class="fine"><p>MIT licensed, by Fardin Rahaman. It draws video with Remotion, which is free for individuals and companies of up to three people.</p><p>The landscapes come from <a href="https://github.com/ryansimmpson/reels-edit">reels-edit</a> (MIT). The agents are named after internet memes for fun; the names belong to their owners, who have nothing to do with this project.</p><p><a href="#top">Back to the top</a></p></div>
+  </div>
+</footer>
+<div class="cursor" aria-hidden="true"><svg viewBox="0 0 22 22" width="26" height="26"><path d="M2 2l6.2 17 3-7.4L19 8.4z" stroke="#17181a" stroke-width="1.6" stroke-linejoin="round"/></svg><span><b></b> <i></i></span></div>
+<script src="app.js"></script>
+</body>
+</html>

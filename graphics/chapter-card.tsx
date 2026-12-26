@@ -1,0 +1,6 @@
+// {"name":"Chapter card","group":"Titles","seconds":3,"text":"The beginning","color":"#ffffff","accent":"#ff6a3d"}
+const controls = { number: { type: "text", label: "Number", value: "01" }, cover: { type: "number", label: "Background", value: 0.85, min: 0, max: 1, step: 0.05 } };
+const at = (f, a, b, from, to, easing) => interpolate(f, [a, b], [from, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing });
+const out = Easing.out(Easing.cubic), inn = Easing.in(Easing.cubic), io = Easing.inOut(Easing.cubic);
+const Graphic = ({ duration: d, width: W, height: H, text, color, accent, params }) => { const f = useCurrentFrame(), u = Math.min(W, H) / 100, k = at(f, 0, 18, 0, 1, out), e = at(f, d - 12, d - 1, 1, 0);
+  return <AbsoluteFill style={{ background: `rgba(10,10,14,${params.cover * Math.min(k * 2, 1) * e})`, alignItems: "center", justifyContent: "center", fontFamily: "Inter", color }}><div style={{ fontFamily: "Anton", fontSize: 30 * u, lineHeight: 1, color: accent, opacity: e, clipPath: `inset(${(1 - k) * 100}% 0 0 0)` }}>{params.number}</div><div style={{ height: 0.5 * u, width: 24 * u * k * e, background: color, margin: `${2 * u}px 0` }} /><div style={{ fontWeight: 700, fontSize: 5.4 * u, opacity: at(f, 10, 22, 0, 1) * e }}>{text}</div></AbsoluteFill>; };

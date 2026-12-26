@@ -1,0 +1,6 @@
+// {"name":"Ticker wall","group":"Titles","seconds":5,"text":"NEW DROP","color":"#ffffff","accent":"#ff6a3d"}
+const controls = { rows: { type: "number", label: "Rows", value: 7, min: 3, max: 14, step: 1 }, speed: { type: "number", label: "Speed", value: 30, min: 5, max: 120, step: 1 } };
+const at = (f, a, b, from, to, easing) => interpolate(f, [a, b], [from, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing });
+const out = Easing.out(Easing.cubic), inn = Easing.in(Easing.cubic);
+const Graphic = ({ duration: d, width: W, height: H, text, color, accent, params }) => { const f = useCurrentFrame(), u = Math.min(W, H) / 100, end = at(f, d - 9, d - 1, 1, 0, inn);
+  return <AbsoluteFill style={{ justifyContent: "space-evenly", overflow: "hidden", opacity: end, transform: "rotate(-6deg) scale(1.2)" }}>{Array.from({ length: params.rows }, (_, i) => <div key={i} style={{ whiteSpace: "nowrap", fontFamily: "Anton", fontSize: (H / params.rows) * 0.62, lineHeight: 1.1, color: i % 2 ? "transparent" : i === Math.floor(params.rows / 2) - (Math.floor(params.rows / 2) % 2) ? accent : color, WebkitTextStroke: i % 2 ? `${0.3 * u}px ${color}` : undefined, transform: `translateX(${(i % 2 ? -1 : 1) * (f / 30) * params.speed * 0.2 * u - 60 * u}px)` }}>{(text + "   ").repeat(12)}</div>)}</AbsoluteFill>; };

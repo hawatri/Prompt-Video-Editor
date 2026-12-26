@@ -5,8 +5,11 @@
   "description": "Describe an edit and watch a crew of AI agents make it on a real timeline, on your own computer.",
   "author": "Fardin Rahaman",
   "license": "MIT",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "type": "module",
+  "imports": { "#ui/jsx-runtime": "./src/app/ui/jsx-runtime.ts", "#ui/jsx-dev-runtime": "./src/app/ui/jsx-dev-runtime.ts" },
   "scripts": {
     "setup": "node setup.mjs",
     "start": "tsx server/index.ts",
@@ -17,16 +20,20 @@
     "ui": "node scripts/ui.mjs",
     "bench": "node scripts/bench.mjs",
     "crash": "node scripts/crash.mjs",
-    "installer": "node installer/build.mjs"
+    "installer": "node installer/build.mjs",
+    "cli": "node scripts/pve.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.25.0",
     "@modelcontextprotocol/sdk": "1.32.3",
+    "@react-three/fiber": "9.8.2",
     "@remotion/bundler": "4.0.551",
     "@remotion/google-fonts": "4.0.551",
+    "@remotion/lottie": "4.0.551",
     "@remotion/media": "4.0.551",
     "@remotion/player": "4.0.551",
     "@remotion/renderer": "4.0.551",
+    "@remotion/three": "4.0.551",
     "@types/express": "5.0.6",
     "@types/node": "26.6.12",
     "@types/react": "19.3.4",
@@ -34,11 +41,13 @@
     "@types/ws": "8.18.2",
     "@vitejs/plugin-react": "6.4.0",
     "express": "5.3.0",
+    "lottie-web": "5.13.0",
     "lucide-react": "1.96.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "remotion": "4.0.551",
     "sucrase": "3.35.1",
+    "three": "0.188.0",
     "tsx": "4.23.16",
     "typescript": "5.9.3",
     "vite": "8.4.6",

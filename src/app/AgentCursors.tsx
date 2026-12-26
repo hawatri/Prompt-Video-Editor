@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 import { taskOf } from "../../shared/crew.ts";
 import { useEffect, useRef, useState } from "react";
 import { CURSOR_COLORS, type Target, clipShowing } from "../../shared/cursor.ts";
@@ -39,6 +40,7 @@ function locate(t: Target, run: Run): Point | null {
       const s = rect(".screen"), a = p.assets.find((x) => x.id === t.media);
       return s && { x: s.left + s.width * (0.15 + 0.6 * (t.t / (a?.duration || 1))), y: s.top + s.height * 0.6 };
     }
+    case "card": { const r = rect(`[data-card="${CSS.escape(t.id)}"]`) ?? rect(".board"); return r && { x: r.left + Math.min(r.width * 0.6, 140), y: r.top + Math.min(r.height * 0.5, 90) }; }
     case "preview": { const r = rect(".screen"); return r && { x: r.left + r.width * 0.55, y: r.top + r.height * 0.5 }; }
     case "chat": {
       const box = rect(".runs"), r = rect(`[data-run="${run.id}"]`);

@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 // What can be grabbed on a clip itself: the volume line, fades, keyframes and the transition into it.
 import { type PointerEvent as RPointerEvent, memo } from "react";
 import { type Animatable, type Clip, type Keyframe, valueAt } from "../../shared/model.ts";

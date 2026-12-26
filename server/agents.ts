@@ -1,10 +1,11 @@
 // Each prompt starts an AI program (see engines.ts) that edits the live timeline
 // through the tools in mcp.ts. Several can work at once; edits land one at a time.
+import { brandNote } from "./brands.ts";
 import { type Agents, CREW, MEMES, FIRST_EDIT, MOST_AGENTS, autoBrief, leadBrief, pickCrew, specialistBrief } from "../shared/crew.ts";
 import { type ShortsWish, wantsShorts } from "../shared/shorts.ts";
 import { CURSOR_COLORS } from "../shared/cursor.ts";
 import { uid } from "../shared/model.ts";
-import { EditError } from "../shared/ops.ts";
+import { EditError, type Op } from "../shared/ops.ts";
 import { dir, emit, getProject } from "./store.ts";
 import { compilePartial, partialArgs } from "./motion.ts";
 import { type Happening, type Live, engines, helperModel, launch } from "./engines.ts";
@@ -25,6 +26,9 @@ export type Run = {
   interrupted?: boolean; // the editor was closed or killed while it worked
   context?: string; // what was selected when it was asked
   continues?: string; // the stopped run this one goes on with
+  home?: string; // working on a copy: the project it is for, where the person sees it
+  steps?: { label: string; ops: Op[]; at: number }[]; taken?: boolean; // its changes, to choose from
+  guest?: string; // a program of the person's own that came in from outside
   startedAt: number; endedAt?: number; sessionId?: string;
 };
 
@@ -44,7 +48,7 @@ export async function listRuns(pid: string) {
     for (const r of old) if (!runs.has(r.id)) runs.set(r.id, r.status === "running" ? { ...r, status: "stopped", interrupted: true, events: r.events.map((e) => (e.kind === "tool" && e.status === "running" ? { ...e, status: "error" as const } : e)) } : r);
   })().catch((e) => { loaded.delete(pid); throw e; })));
   await load;
-  return [...runs.values()].filter((r) => r.projectId === pid).sort((a, b) => a.startedAt - b.startedAt);
+  return [...runs.values()].filter((r) => (r.home ?? r.projectId) === pid || r.projectId === pid).sort((a, b) => a.startedAt - b.startedAt);
 }
 const finished = new Set<(r: Run) => void>();
 /** Told about every run that ends, however it ended. */
@@ -55,10 +59,30 @@ const pending = new Map<string, NodeJS.Timeout>();
 const writing = new Map<string, NodeJS.Timeout>();
 function changed(r: Run) {
   // Written down while it works too, so a crash does not take the request with it.
-  if (!writing.has(r.projectId)) writing.set(r.projectId, setTimeout(() => { writing.delete(r.projectId); void persist(r.projectId).catch(() => {}); }, 1000));
+  const pid = r.home ?? r.projectId;
+  if (!writing.has(pid)) writing.set(pid, setTimeout(() => { writing.delete(pid); void persist(pid).catch(() => {}); }, 1000));
   if (pending.has(r.id)) return;
-  pending.set(r.id, setTimeout(() => { pending.delete(r.id); emit(r.projectId, { type: "run", run: r }); }, 140));
+  pending.set(r.id, setTimeout(() => { pending.delete(r.id); emit(pid, { type: "run", run: r }); }, 140));
 }
+export function patchRun(id: string, patch: Partial<Run>) { const r = runs.get(id); if (r) { Object.assign(r, patch); changed(r); } }
+/** Somebody's own AI program at work through the connection for outside programs. */
+export function guestRun(pid: string, name: string): Run {
+  const had = [...runs.values()].find((r) => r.guest === name && r.projectId === pid && r.status === "running");
+  if (had) return had;
+  const busy = [...runs.values()].filter((r) => r.projectId === pid && r.status === "running"), slot = CURSOR_COLORS.map((_, i) => i).find((n) => !busy.some((r) => r.slot === n)) ?? 0;
+  const run: Run = { id: uid("r"), projectId: pid, role: "Editor", name, guest: name, slot, prompt: `${name} is editing from outside`, model: "", status: "running", events: [], edits: 0, startedAt: Date.now() };
+  runs.set(run.id, run);
+  changed(run);
+  return run;
+}
+/** Write down what an outside program does, as for our own agents. */
+export function guestDid(run: Run, id: string, name: string, input: unknown, status: "running" | "ok" | "error", detail?: string) {
+  const had = run.events.find((e) => e.kind === "tool" && e.id === id) as Extract<RunEvent, { kind: "tool" }> | undefined;
+  if (had) Object.assign(had, { status, detail }); else run.events.push({ kind: "tool", id, label: toolLabel(name, input ?? {}), status });
+  if (run.events.length > 400) run.events.splice(0, 100);
+  changed(run);
+}
+export function endGuest(run: Run) { if (run.status !== "running") return; run.status = "done"; run.endedAt = Date.now(); changed(run); finished.forEach((f) => f(run)); }
 const persist = async (pid: string) => replaceFile(dir(pid, "runs.json"), JSON.stringify((await listRuns(pid)).slice(-60)), { keep: true });
 
 const toolLabel = (name: string, input: any): string => {
@@ -73,6 +97,20 @@ const toolLabel = (name: string, input: any): string => {
     case "save_translations": return input.phrases ? `Translating ${input.phrases.length} phrases` : "Translating";
     case "list_voices": return "Looking for a voice";
     case "dub_voice": return "Speaking the dub";
+    case "view_mark": return "Looking at a marked place";
+    case "finish_marks": return "Ticking off marked changes";
+    case "add_graphic": return input.clip ? "Setting up a graphic" : `Adding ${input.name ?? "a graphic"}`;
+    case "auto_grade": return "Balancing colour";
+    case "fit_music": return input.parts ? "Listening to the song" : "Fitting the music";
+    case "search_graphics": return input.query ? `Looking for a graphic: ${input.query}` : "Looking through graphics";
+    case "auto_colour": return input.like ? "Matching colour" : "Balancing colour";
+    case "track_object": return `Following ${input.name ?? "an object"}`;
+    case "find_footage": return input.query ? `Searching footage: ${input.query}` : "Searching footage";
+    case "voice_over": return "Speaking a voice-over";
+    case "plan_shots": return "Planning shots";
+    case "use_font": return `Getting the font ${input.name ?? ""}`;
+    case "make_media": return `Making ${input.kind ?? "media"}`;
+    case "export_video": return "Exporting";
     case "check_edit": return "Checking the edit for mistakes";
     case "follow_person": return "Keeping the person in frame";
     case "read_talk": return "Reading what is said";
@@ -109,13 +147,14 @@ const toolLabel = (name: string, input: any): string => {
   }
 };
 
-export async function startRun(o: { projectId: string; prompt: string; role?: string; parentId?: string; model?: string; context?: string; crew?: boolean; agents?: Agents; size?: number; engine?: EngineId; templates?: { ids: string[]; note: string }; continues?: string; shorts?: ShortsWish }): Promise<Run> {
+export async function startRun(o: { projectId: string; prompt: string; role?: string; parentId?: string; model?: string; context?: string; crew?: boolean; agents?: Agents; size?: number; engine?: EngineId; templates?: { ids: string[]; note: string }; continues?: string; shorts?: ShortsWish; home?: string; says?: string; team?: { role: string; prompt: string }[]; beside?: { role: string; prompt: string }[] }): Promise<Run> {
+  const home = o.home ?? o.projectId;
   const project = await getProject(o.projectId);
-  const before = await listRuns(o.projectId);
+  const before = await listRuns(home);
   // Auto: a full crew for the first edit; after that one lead, who calls in help when a request deserves it.
   const auto = !o.parentId && (o.agents ?? "auto") === "auto", first = !wantsShorts(o.prompt) && !project.clips.some((c) => c.kind === "video" || c.kind === "image") && project.assets.some((a) => !a.role);
   const size = o.parentId ? o.size ?? 1 : auto ? (first ? FIRST_EDIT : 1) : Math.max(1, Math.min(MOST_AGENTS, Math.round(Number(o.agents)) || 1));
-  const crew = o.parentId ? !!o.crew : size > 1, team = crew && !o.parentId, helpers = team ? pickCrew(size, o.prompt) : [], working = before.filter((r) => r.status === "running").length;
+  const crew = o.parentId ? !!o.crew : o.team ? true : size > 1, team = crew && !o.parentId, helpers = o.team ? CREW.filter((c) => o.team!.some((t) => t.role === c.role)) : team ? pickCrew(size, o.prompt) : [], working = before.filter((r) => r.status === "running").length;
   if (working + size * +!o.parentId > MAX_RUNNING) throw new EditError(`${working} agents are already working. Wait for them to finish, stop one, or choose fewer agents.`);
   const engine: EngineId = o.engine ?? (await settings()).engine ?? "claude", info = (await engines()).find((e) => e.id === engine)!;
   if (!o.parentId && !info.ready) throw new EditError(`${info.name} is not ready: ${info.note}. You can choose another AI in Settings.`);
@@ -127,10 +166,11 @@ export async function startRun(o: { projectId: string; prompt: string; role?: st
   let name = meme;
   for (let n = 2; busy.some((r) => r.name === name); n++) name = `${meme} ${n}`;
   const style = o.templates ?? (await templateNote(project, o.prompt));
+  const brand = base === "Translator" ? "" : await brandNote(project);
   const taste = base === "Translator" ? "" : await tasteNote(project, base, helpers.map((c) => c.role), crew);
-  const run: Run = { id: uid("r"), name, slot, projectId: o.projectId, parentId: o.parentId, role: base, ...(crew ? { crew: true } : {}), ...(auto && !crew ? { mayHire: true } : {}), prompt: o.prompt, model, engine, ...(style.ids.length ? { templates: style.ids } : {}), ...(o.context && !o.parentId ? { context: o.context.slice(0, 2000) } : {}), ...(o.shorts ? { shorts: o.shorts } : {}), ...(o.continues ? { continues: o.continues } : {}), status: "running", events: [], edits: 0, startedAt: Date.now() };
+  const run: Run = { id: uid("r"), name, slot, projectId: o.projectId, parentId: o.parentId, role: base, ...(o.home ? { home: o.home, steps: [] } : {}), ...(crew ? { crew: true } : {}), ...(auto && !crew ? { mayHire: true } : {}), prompt: o.says ?? o.prompt, model, engine, ...(style.ids.length ? { templates: style.ids } : {}), ...(o.context && !o.parentId ? { context: o.context.slice(0, 2000) } : {}), ...(o.shorts ? { shorts: o.shorts } : {}), ...(o.continues ? { continues: o.continues } : {}), status: "running", events: [], edits: 0, startedAt: Date.now() };
   runs.set(run.id, run);
-  if (!o.parentId) void persist(o.projectId).catch(() => {});
+  if (!o.parentId) void persist(home).catch(() => {});
   const token = crypto.randomUUID();
   tokens.set(token, run.id);
 
@@ -142,7 +182,7 @@ export async function startRun(o: { projectId: string; prompt: string; role?: st
 
   const prompt = [
     o.crew ? "" : o.parentId ? `You are the ${run.role} on a team.${CREW.find((c) => c.role === run.role) ? ` Your part is ${CREW.find((c) => c.role === run.role)!.area}` : ""} The lead's brief follows. Do only this part, then report in one or two sentences.` : "",
-    `Project "${project.name}", ${project.width}x${project.height} at ${project.fps}fps.`, o.context ?? "", ...(style.note ? [style.note] : []), ...(taste ? [taste] : []), "",
+    `Project "${project.name}", ${project.width}x${project.height} at ${project.fps}fps.`, o.context ?? "", ...(style.note ? [style.note] : []), ...(brand ? [brand] : []), ...(taste ? [taste] : []), "",
     team ? `${leadBrief(helpers.map((c) => c.role))}\n\nThe person asked for:\n${o.prompt}` : o.crew ? specialistBrief(run.role, o.prompt, size) : run.mayHire ? `${autoBrief}\n\nThe person asked for:\n${o.prompt}` : o.prompt,
   ].filter((x, i, l) => x || (i > 1 && i === l.length - 2)).join("\n");
 
@@ -201,7 +241,7 @@ export async function startRun(o: { projectId: string; prompt: string; role?: st
     // A finished lead does not cut its crew off; a failed or stopped one does.
     if (run.status !== "done") for (const id of family(run.id)) if (id !== run.id) stopRun(id);
     changed(run);
-    void persist(run.projectId).catch(() => {});
+    void persist(run.home ?? run.projectId).catch(() => {});
     finished.forEach((f) => f(run));
   };
   procs.set(run.id, { stop: () => {}, done: Promise.resolve() });
@@ -216,9 +256,10 @@ export async function startRun(o: { projectId: string; prompt: string; role?: st
     let done = () => {};
     const ready = new Promise<void>((ok) => (done = ok));
     cuts.set(run.id, { ready, done, note: "", final: false });
-    for (const c of helpers) await startRun({ projectId: o.projectId, prompt: o.prompt, role: c.role, parentId: run.id, crew: true, size, engine, model: helperModel(engine, model), context: o.context, templates: style })
+    for (const c of helpers) await startRun({ projectId: o.projectId, prompt: o.team?.find((t) => t.role === c.role)?.prompt ?? o.prompt, says: o.team ? o.says : undefined, role: c.role, parentId: run.id, crew: true, size, engine, model: helperModel(engine, model), context: o.context, templates: style })
       .catch((e) => console.error(`${c.role} could not start:`, e.message));
   }
+  for (const b of o.beside ?? []) await startRun({ projectId: o.projectId, prompt: b.prompt, says: o.says, role: b.role, parentId: run.id, engine, model: helperModel(engine, model), context: o.context, templates: style }).catch((e) => console.error(`${b.role} could not start:`, e.message));
   return run;
 }
 

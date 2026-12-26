@@ -1,0 +1,6 @@
+// {"name":"Circle around","group":"Callouts","seconds":3,"text":"","color":"#ffffff","accent":"#ff3d3d"}
+const controls = { w: { type: "number", label: "Width", value: 34, min: 5, max: 100 }, h: { type: "number", label: "Height", value: 20, min: 5, max: 100 }, thick: { type: "number", label: "Thickness", value: 0.9, min: 0.2, max: 3, step: 0.1 } };
+const at = (f, a, b, from, to, easing) => interpolate(f, [a, b], [from, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing });
+const out = Easing.out(Easing.cubic), inn = Easing.in(Easing.cubic), io = Easing.inOut(Easing.cubic);
+const Graphic = ({ duration: d, width: W, height: H, accent, params }) => { const f = useCurrentFrame(), u = Math.min(W, H) / 100, b = Math.floor(f / 4), p = Array.from({ length: 41 }, (_, i) => { const a = -2 + (i / 40) * 6.9, r = 1 + (random(`c${i}-${b}`) - 0.5) * 0.02 + i * 0.0022; return `${W / 2 + (Math.cos(a) * r * params.w * u) / 2},${H / 2 + (Math.sin(a) * r * params.h * u) / 2}`; }).join(" ");
+  return <svg width={W} height={H} style={{ position: "absolute", opacity: at(f, d - 6, d - 1, 1, 0) }}><polyline points={p} fill="none" stroke={accent} strokeWidth={params.thick * u} strokeLinecap="round" strokeLinejoin="round" pathLength={1} strokeDasharray="1" strokeDashoffset={at(f, 0, 14, 1, 0, io)} /></svg>; };

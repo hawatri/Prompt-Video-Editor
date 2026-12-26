@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 // While a cut is being trimmed: the last picture before it and the first one after it, side by side.
 import { useEffect, useRef } from "react";
 import { type Asset, type Clip, type Project, clipEnd, sourceTime } from "../../shared/model.ts";

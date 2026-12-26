@@ -1,3 +1,24 @@
+import { sharpen, stopTask } from "./sharper.ts";
+import { readSite } from "./site.ts";
+import { guest, guestTools, knocks } from "./guests.ts";
+import { OWN, graphics, keepGraphic } from "./graphics.ts";
+import { parseTable } from "../shared/bulk.ts";
+import { brandFromSite, brands, dropBrand, logoFile, saveBrand, setLogo, useBrand } from "./brands.ts";
+import { makeMany, musicToPicture, openTimeline, recording, remake, songParts, voiceOver } from "./extras.ts";
+import { findFootage, findSaid } from "./finder.ts";
+import { makeMedia, makers, post } from "./makers.ts";
+import { getModel, modelList } from "./models.ts";
+import { attach, behindObject, followCorners, hideObject, trackObject } from "./objects.ts";
+import { closePhone, openPhone } from "./phone.ts";
+import { dropProposal, dropWaiting, request, startWaiting, sweepTrials, takeOver, waiting } from "./requests.ts";
+import { createHash } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { parseCube } from "../shared/cube.ts";
+import { autoGrade } from "./autograde.ts";
+import { systemFonts, useFont } from "./fonts.ts";
+import { packName, packProject, unpackProject } from "./pack.ts";
+import { makeSounds } from "./sounds.ts";
+import { dropVersion, keepVersion, listVersions, restoreVersion } from "./versions.ts";
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { cpus, totalmem } from "node:os";
@@ -5,8 +26,8 @@ import path from "node:path";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { WebSocketServer } from "ws";
-import { ELEMENTS } from "../shared/elements.ts";
-import { projectDuration } from "../shared/model.ts";
+import { readLottie } from "../shared/lottie.ts";
+import { projectDuration, uid } from "../shared/model.ts";
 import { EditError } from "../shared/ops.ts";
 import { serveApp } from "./web.ts";
 import { engines, modelsForKey } from "./engines.ts";
@@ -35,7 +56,7 @@ import { deleteSaved, insertSaved, libraryRoot, listSaved, renameSaved, saveItem
 import { basicFile, searchSounds } from "./sfx.ts";
 import { createTools, placeSound } from "./mcp.ts";
 import { shortRoutes } from "./shorts.ts";
-import { compileMotion } from "./motion.ts";
+import { graphic } from "./motion.ts";
 import { allExports, cancelExport, dismissExport, restartExport, renderFrame, toJpg, closeRenderer, type Format, getBundle, startExport } from "./render.ts";
 import { ROOT, commit, createProject, dir, emit, flush, getProject, history, jump, listProjects, onMessage, onSaved, snapshot, troubles, undo, undoRun } from "./store.ts";
 
@@ -68,6 +89,15 @@ app.use((req, res, next) => {
 const h = (fn: (req: Request<any>, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) =>
   fn(req, res).then((r) => { if (!res.headersSent) res.json(r ?? { ok: true }); }).catch(next);
 
+app.post("/mcp/guest/:key", express.json({ limit: "10mb" }), h(async (req, res) => {
+  if (!(await knocks(req.params.key))) return void res.status(404).json({ error: "Switched off, or the wrong key. See Settings in the editor" });
+  const run = await guest(req.body), server = await createTools(run);
+  guestTools(server, run);
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+  res.on("close", () => { void transport.close(); void server.close(); });
+  await server.connect(transport);
+  await transport.handleRequest(req, res, req.body);
+}));
 app.post("/mcp/:token", express.json({ limit: "10mb" }), h(async (req, res) => {
   const run = runForToken(req.params.token);
   if (!run) return void res.status(404).json({ error: "Unknown run" });
@@ -80,6 +110,7 @@ app.post("/mcp/:token", express.json({ limit: "10mb" }), h(async (req, res) => {
 app.all("/mcp/:token", (_q, res) => void res.status(405).end());
 
 app.post("/api/projects/:id/import", h((req) => importStream(req.params.id, String(req.query.name ?? "file"), req, req.query.role === "reference" ? "reference" : undefined)));
+app.post("/api/projects/:id/recording", h((req) => recording(req.params.id, String(req.query.name ?? "Recording"), req)));
 app.use("/api", express.json({ limit: "20mb" }));
 app.get("/api/projects", h(() => listProjects()));
 app.post("/api/projects", h((req) => createProject(String(req.body.name || "Untitled").slice(0, 80), { width: req.body.width ?? 1080, height: req.body.height ?? 1920, fps: req.body.fps ?? 30 })));
@@ -87,13 +118,14 @@ app.post("/api/projects/:id/ops", h(async (req) => {
   const ops = req.body.ops;
   if (!Array.isArray(ops)) throw new EditError("ops must be a list");
   // Compiled code never comes from the browser: it is made here, also for what is inside nested clips.
-  const bake = (c: any) => { delete c.compiled; if (c.code) c.compiled = compileMotion(c.code); for (const x of c.nest?.clips ?? []) bake(x); };
+  const bake = (c: any) => { delete c.compiled; delete c.controls; if (c.code) Object.assign(c, graphic(c.code)); for (const x of c.nest?.clips ?? []) bake(x); };
   const clean = (list: any[]) => { for (const op of list) {
     if (op.type === "inside" && Array.isArray(op.ops)) clean(op.ops);
-    if ((op.type === "update" || op.type === "updateMany") && op.patch) { delete op.patch.nest; delete op.patch.compiled; if (typeof op.patch.code === "string") op.patch.compiled = compileMotion(op.patch.code); }
+    if ((op.type === "update" || op.type === "updateMany") && op.patch) { delete op.patch.nest; delete op.patch.compiled; delete op.patch.controls; if (typeof op.patch.code === "string") Object.assign(op.patch, graphic(op.patch.code)); }
     if (op.type === "add" && op.clip) bake(op.clip);
     if (op.type === "timeline") for (const c of op.from?.clips ?? []) bake(c);
   } };
+  if (ops.some((op) => op?.type === "sheet" && op.do !== "rename") && (await listRuns(req.params.id)).some((r) => r.status === "running")) throw new EditError("Agents are working on this timeline. Wait until they are done, or stop them");
   clean(ops);
   return { ids: (await commit(req.params.id, ops, String(req.body.label ?? "Edit"), "you")).ids };
 }));
@@ -106,9 +138,12 @@ app.post("/api/projects/:id/transcribe/:asset", h(async (req) => {
 }));
 app.post("/api/projects/:id/prompt", h((req) => {
   const prompt = String(req.body.prompt ?? "").trim();
-  if (!prompt) throw new EditError("Write what you want changed");
-  return startRun({ projectId: req.params.id, prompt, model: req.body.model || undefined, agents: Number(req.body.agents) || "auto", context: String(req.body.context ?? "") });
+  return request({ projectId: req.params.id, prompt, model: req.body.model || undefined, agents: Number(req.body.agents) || "auto", context: String(req.body.context ?? ""), marks: Array.isArray(req.body.marks) ? req.body.marks.map(String) : undefined, propose: !!req.body.propose }, ["next", "instead"].includes(req.body.when) ? req.body.when : "now");
 }));
+app.post("/api/projects/:id/queue/next", h(async (req) => startWaiting(req.params.id)));
+app.post("/api/projects/:id/queue/:w/drop", h((req) => dropWaiting(req.params.id, req.params.w)));
+app.post("/api/projects/:id/runs/:run/take", h((req) => takeOver(req.params.id, req.params.run, (req.body.steps ?? []).map(Number))));
+app.post("/api/projects/:id/runs/:run/drop", h((req) => dropProposal(req.params.id, req.params.run)));
 app.post("/api/runs/:run/stop", h(async (req) => stopRun(req.params.run)));
 app.post("/api/runs/:run/continue", h((req) => continueRun(String(req.body.project), req.params.run)));
 app.post("/api/projects/:id/runs/:run/undo", h((req) => undoRun(req.params.id, family(req.params.run))));
@@ -126,8 +161,78 @@ app.post("/api/projects/:id/pitch", h(async (req) => ({ ids: await keepPitch(req
 app.post("/api/projects/:id/process", h((req) => processMedia(req.params.id, req.body.clips ?? [], String(req.body.effect), "you")));
 app.post("/api/projects/:id/freeze", h((req) => freeze(req.params.id, String(req.body.clip), Number(req.body.frame), 1.5, "you")));
 app.post("/api/projects/:id/reframe", h((req) => reframe(req.params.id, (req.body.clips ?? []).map(String), "you")));
+/* ---- tracking, search, brands, voice-over, other programs ---- */
+app.get("/api/models/local", h(async () => modelList()));
+app.post("/api/models/local/:m", h((req) => getModel(req.params.m)));
+app.post("/api/projects/:id/track", h((req) => trackObject(req.params.id, String(req.body.clip), Number(req.body.at) || 0, box(req.body.box), String(req.body.name ?? "Object"))));
+app.post("/api/projects/:id/corners/:clip", h((req) => followCorners(req.params.id, req.params.clip, Number(req.body.at) || 0, "you")));
+app.post("/api/projects/:id/lottie", express.text({ limit: "1mb", type: () => true }), h(async (req) => {
+  let l; try { l = readLottie(String(req.body)); } catch (e) { throw new EditError((e as Error).message); }
+  const p = await getProject(req.params.id), id = uid("c");
+  await commit(p.id, [{ type: "add", clip: { id, kind: "motion", name: String(req.query.name ?? "Lottie").replace(/\.json$/i, "").slice(0, 60), ...graphic("function Graphic() { return <Lottie />; }"), lottie: JSON.stringify(l), start: Math.max(0, Math.round(Number(req.query.at) || 0)), duration: Math.max(1, Math.round(((l.op - l.ip) / l.fr) * p.fps)) } }], "Add a Lottie animation", "you");
+  return { id };
+}));
+app.post("/api/projects/:id/site", h((req) => readSite(req.params.id, String(req.body.url ?? ""), "you")));
+app.post("/api/projects/:id/sharper", h((req) => sharpen(req.params.id, String(req.body.clip), "you")));
+app.post("/api/tasks/stop", h(async (req) => stopTask(String(req.body.id))));
+app.post("/api/projects/:id/remake", h((req) => remake(req.params.id, String(req.body.asset))));
+app.post("/api/projects/:id/object/:o/:use", h(async (req) => {
+  const { id, o, use } = req.params, clips = (req.body.clips ?? []).map(String);
+  if (use === "hide") for (const c of clips) await hideObject(id, c, o, ["pixelate", "blur", "black"].includes(req.body.how) ? req.body.how : "pixelate", "you");
+  else if (use === "attach") await attach(id, clips, o, Number(req.body.at) || 0, !!req.body.size, "you");
+  else if (use === "behind") await behindObject(id, clips, o, "you");
+  else throw new EditError("Unknown use");
+}));
+app.get("/api/projects/:id/find", h((req) => findFootage(req.params.id, String(req.query.q ?? ""))));
+app.get("/api/said", h((req) => findSaid(String(req.query.q ?? ""), req.query.project ? String(req.query.project) : undefined)));
+app.get("/api/brands", h(() => brands()));
+app.post("/api/brands", h((req) => saveBrand(req.body)));
+app.post("/api/brands/site", h((req) => brandFromSite(String(req.body.url ?? ""))));
+app.post("/api/brands/:b/delete", h((req) => dropBrand(req.params.b)));
+app.post("/api/brands/:b/logo", express.raw({ type: "application/octet-stream", limit: "10mb" }), h((req) => setLogo(req.params.b, req.body)));
+app.get("/api/brand-logo/:f", (req, res, next) => { try { const l = logoFile(req.params.f); res.sendFile(l.file, { root: l.root }, (e) => { if (e && !res.headersSent) next(); }); } catch (e) { next(e); } });
+app.post("/api/projects/:id/brand", h((req) => useBrand(req.params.id, req.body.brand ? String(req.body.brand) : null, "you")));
+app.post("/api/projects/:id/say", h((req) => voiceOver(req.params.id, String(req.body.text ?? ""), { lang: code(req.body.lang), voice: req.body.voice ? String(req.body.voice) : undefined, at: Number(req.body.at) || 0 }, "you")));
+app.get("/api/voices-for", h((req) => voicesFor(code(req.query.lang) || "en")));
+app.post("/api/projects/:id/fit-music", h((req) => musicToPicture(req.params.id, String(req.body.clip), "you")));
+app.get("/api/projects/:id/song/:asset", h(async (req) => { const a = (await getProject(req.params.id)).assets.find((x) => x.id === req.params.asset); if (!a) throw new EditError("No such file"); return songParts(req.params.id, a); }));
+app.post("/api/projects/:id/open-timeline", express.text({ type: "text/plain", limit: "60mb" }), h((req) => openTimeline(req.params.id, String(req.body), "you")));
+app.post("/api/projects/:id/many", h(async (req) => { const o = exportPrefs((await settings()).export, {}); return makeMany(req.params.id, parseTable(String(req.body.table ?? "")), { ...o, format: (["mp4", "hevc", "webm", "prores"].includes(o.format) ? o.format : "mp4") as Format, range: false }); }));
+app.post("/api/projects/:id/phone", h((req) => openPhone(req.params.id)));
+app.post("/api/phone/close", h(async () => closePhone()));
+app.get("/api/makers", h(() => makers()));
+app.post("/api/projects/:id/make", h((req) => makeMedia(req.params.id, { by: String(req.body.by), kind: req.body.kind === "music" ? "music" : "video", prompt: String(req.body.prompt ?? ""), seconds: Number(req.body.seconds) || undefined, model: req.body.model ? String(req.body.model) : undefined, from: req.body.from ? String(req.body.from) : undefined })));
+app.post("/api/projects/:id/post", h(async (req) => {
+  const name = path.basename(String(req.body.name ?? "")), file = dir(req.params.id, "exports", name);
+  if (!/\.mp4$/i.test(name) || !existsSync(file)) throw new EditError("Export the video as MP4 first");
+  return post(file, name, { user: String(req.body.user ?? ""), to: (req.body.to ?? []).map(String), title: String(req.body.title ?? ""), text: String(req.body.text ?? "") });
+}));
+/* ---- fonts, LUTs, versions, project files ---- */
+app.get("/api/fonts", h(async () => ({ mine: await systemFonts() })));
+app.post("/api/projects/:id/font", h(async (req) => ({ name: await useFont(req.params.id, String(req.body.name ?? ""), "you") })));
+app.post("/api/projects/:id/lut", express.text({ type: "text/plain", limit: "12mb" }), h(async (req) => {
+  try { parseCube(String(req.body)); } catch (e) { throw new EditError((e as Error).message); }
+  const file = `lut_${createHash("sha1").update(req.body).digest("hex").slice(0, 12)}.cube`;
+  await getProject(req.params.id);
+  await mkdir(mediaPath(req.params.id), { recursive: true });
+  await writeFile(mediaPath(req.params.id, file), req.body);
+  return { file, name: String(req.query.name ?? "LUT").replace(/\.cube$/i, "").slice(0, 80) };
+}));
+app.get("/api/projects/:id/versions", h((req) => listVersions(req.params.id)));
+app.post("/api/projects/:id/versions", h((req) => keepVersion(req.params.id, String(req.body.name ?? ""))));
+app.post("/api/projects/:id/versions/:v/restore", h((req) => restoreVersion(req.params.id, req.params.v, "you")));
+app.post("/api/projects/:id/versions/:v/delete", h((req) => dropVersion(req.params.id, req.params.v)));
+app.get("/api/projects/:id/file", h(async (req, res) => {
+  const p = await getProject(req.params.id);
+  res.setHeader("Content-Type", "application/octet-stream");
+  res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(packName(p))}`);
+  try { await packProject(p.id, res); res.end(); } catch (e) { if (!res.headersSent) throw e; res.destroy(e as Error); }
+}));
+app.post("/api/open", h(async (req) => { const p = await unpackProject(req); return { id: p.id, name: p.name }; }));
+app.post("/api/projects/:id/grade", h((req) => autoGrade(req.params.id, (req.body.clips ?? []).map(String), req.body.like ? String(req.body.like) : undefined, "you")));
 app.get("/api/projects/:id/review", h(async (req) => reviewProject(await getProject(req.params.id))));
-const code = (x: unknown) => { if (x && !isLang(x)) throw new EditError("Choose a language"); return x ? String(x) : ""; };
+function box(b: any) { const v = [b?.x, b?.y, b?.w, b?.h].map(Number); if (v.some((n) => !Number.isFinite(n))) throw new EditError("Draw a box around it first"); return { x: v[0], y: v[1], w: v[2], h: v[3] }; }
+function code(x: unknown) { if (x && !isLang(x)) throw new EditError("Choose a language"); return x ? String(x) : ""; }
 app.get("/api/projects/:id/languages", h((req) => languageState(req.params.id)));
 app.post("/api/projects/:id/translate", h((req) => startTranslation(req.params.id, code(req.body.lang), ["replace", "none"].includes(req.body.show) ? req.body.show : "under", req.body.model || undefined)));
 app.get("/api/projects/:id/dub", h(async (req) => { const info = await dubInfo(req.params.id, code(req.query.lang)), voices = await voicesFor(info.lang); return { ...info, voices, note: voices.length ? "" : noVoice(info.lang) }; }));
@@ -146,7 +251,9 @@ app.get("/api/projects/:id/frame/:frame", (req, res, next) => {
     res.type(jpg ? "jpg" : "png").attachment(`${name}.${jpg ? "jpg" : "png"}`).send(jpg ? await toJpg(b) : b);
   }).catch(next);
 });
-app.get("/api/elements", h(async () => Object.fromEntries(ELEMENTS.map((e) => [e.name, compileMotion(e.code)]))));
+app.get("/api/elements", h(() => graphics()));
+app.post("/api/elements/folder", h(async () => { await mkdir(OWN, { recursive: true }); show(OWN); }));
+app.post("/api/projects/:id/keep-graphic", h(async (req) => { const p = await getProject(req.params.id), c = p.clips.find((x) => x.id === req.body.clip); if (!c) throw new EditError("Select a graphic first"); await keepGraphic(c, String(req.body.name ?? ""), p.fps); }));
 app.get("/api/sounds", h((req) => searchSounds(String(req.query.q ?? ""), Number(req.query.longest) || 30, Number(req.query.page) || 1)));
 app.get("/api/sounds/:sound/listen", (req, res, next) => { basicFile(req.params.sound).then((f) => res.sendFile(f), next); });
 app.post("/api/projects/:id/sounds", h((req) => placeSound(req.params.id, String(req.body.sound), Number(req.body.at) || 0, {}, (ops, label) => commit(req.params.id, ops, label, "you")).then((id) => ({ id }))));
@@ -228,7 +335,7 @@ app.use((e: Error, _q: Request, res: Response, next: NextFunction) => {
 const wss = new WebSocketServer({ noServer: true });
 const rooms = new Map<string, Set<import("ws").WebSocket>>();
 onFinished((r) => void autoExport(r));
-onSaved((p) => { void writeGraphics(p).catch(() => {}); void cutPeople(p); });
+onSaved((p) => { void writeGraphics(p).catch(() => {}); void cutPeople(p); void makeSounds(p); });
 onMessage((id, msg) => {
   if (msg.type === "project" && rooms.get(id)?.size) schedule(id, msg.change ? 900 : 3000);
   const room = rooms.get(id);
@@ -250,11 +357,12 @@ http.on("upgrade", (req, socket, head) => {
       rooms.get(id)!.add(ws);
       ws.on("close", () => { rooms.get(id)?.delete(ws); if (!rooms.get(id)?.size) stopCache(id); });
       void upgradeCopies(id);
-      void getProject(id).then(cutPeople);
+      void getProject(id).then((p) => { void cutPeople(p); void makeSounds(p); });
       ws.send(JSON.stringify({ type: "people", people: peopleState(id) }));
       schedule(id, 800);
       ws.send(JSON.stringify(snap));
       ws.send(JSON.stringify({ type: "runs", runs }));
+      ws.send(JSON.stringify({ type: "queue", queue: (await waiting(id)).map(({ ask: _a, ...w }) => w) }));
       ws.send(JSON.stringify({ type: "cache", cache: cacheState(id) }));
       ws.send(JSON.stringify({ type: "exports", exports: await allExports(id) }));
       for (const t of troubles(id)) ws.send(JSON.stringify(t));
@@ -269,6 +377,7 @@ http.on("error", (e: NodeJS.ErrnoException) => {
 http.listen(PORT, "127.0.0.1", () => {
   console.log(`\n  PromptVideoEditor is ready: http://localhost:${PORT}\n  Keep this window open while you edit. Ctrl+C stops it.\n`);
   if (process.env.EDITOR_OPEN) openPage(`http://localhost:${PORT}`);
+  void sweepTrials().catch((e) => console.warn("Old copies:", e.message));
   getBundle().then(() => console.log("  Renderer ready"), (e) => console.error("Renderer failed to build:", e.message));
 });
 

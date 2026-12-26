@@ -24,7 +24,7 @@ export function watch(pid: string, a: Asset, from: number, to: number) {
   }
   return job;
 }
-async function changes(pid: string, a: Asset, from: number, to: number) {
+export async function changes(pid: string, a: Asset, from: number, to: number) {
   const out = (await exec("ffmpeg", ["-v", "error", "-ss", from.toFixed(4), "-t", (to - from).toFixed(4), "-i", mediaPath(pid, a.proxy ?? a.file), "-vf", "scale=320:-2,scdet=t=9:s=1,metadata=print:key=lavfi.scd.time:file=-", "-an", "-f", "null", "-"])).toString();
   return [...out.matchAll(/lavfi\.scd\.time=([\d.]+)/g)].map((m) => +m[1] + from);
 }

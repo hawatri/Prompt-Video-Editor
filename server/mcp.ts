@@ -1,5 +1,14 @@
 // The tools an editing agent gets. Times are in seconds here (what transcripts and
 // people use); they are rounded to exact frames on the way in.
+import { boardText } from "../shared/canvas.ts";
+import { HIDES } from "../shared/areas.ts";
+import { paramsOf } from "../shared/controls.ts";
+import { HUES, INPUTS } from "../shared/cube.ts";
+import { FX_NAMES } from "../shared/fx.ts";
+import { marksText } from "../shared/marks.ts";
+import { CAPTION_ANIMATIONS, EASES, type Ease } from "../shared/model.ts";
+import { PLACES as SOUND_PLACES } from "../shared/sound.ts";
+import { moreTools } from "./moreTools.ts";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { timelineWords } from "../shared/captions.ts";
@@ -15,7 +24,7 @@ import { behindState } from "../shared/person.ts";
 import { peopleDone, peopleState, personReady } from "./people.ts";
 import { compareStyles, studyStyle } from "./reference.ts";
 import { kitItem, readTemplate, templateNote, templates } from "./templates.ts";
-import { type Run, cutIsFinal, cutReady, startRun, waitForChildren, waitForCut } from "./agents.ts";
+import { guestDid, type Run, cutIsFinal, cutReady, startRun, waitForChildren, waitForCut } from "./agents.ts";
 import { ANIMATIONS, LAYOUTS, animation, beatFrames, duck } from "../shared/auto.ts";
 import { ELEMENTS } from "../shared/elements.ts";
 import { PROCESSES, freeze, process as processMedia, splitScenes } from "./jobs.ts";
@@ -30,7 +39,7 @@ import { reviewText } from "../shared/review.ts";
 import { addShortTools } from "./shortTools.ts";
 import { snapCut } from "./analysis.ts";
 import { hurry, levels, sourceFrame, transcribe } from "./media.ts";
-import { compileMotion } from "./motion.ts";
+import { compileMotion, graphic } from "./motion.ts";
 import { renderFrame } from "./render.ts";
 import type { Step } from "../shared/cursor.ts";
 import { commit, emit, getProject } from "./store.ts";
@@ -73,6 +82,14 @@ export function describe(p: Project): string {
       if (c.behind) bits.push({ none: "behind person, but no picture is under it", waiting: "behind person (cut-out being made)", empty: "behind person, but nobody was found there", ready: "behind person" }[behindState(p, c)]);
       if (c.groupId) bits.push(`group ${c.groupId}`);
       if (c.disabled) bits.push("DISABLED");
+      if (c.fx) bits.push(`effect ${c.fx} ${c.fxAmount ?? 0.6}`);
+      if (c.input) bits.push(`camera ${c.input}`);
+      if (c.lut) bits.push(`lut ${c.lut.file} "${c.lut.name}" ${c.lut.strength}`);
+      if (c.corners) bits.push(`laid on four corners${c.corners.path ? ", following a screen" : ""}`);
+      if (c.areas) bits.push(`${c.areas.length} hidden area${c.areas.length > 1 ? "s" : ""}`);
+      if (c.follows) bits.push(`goes with object ${c.follows.object}`);
+      if (c.controls) bits.push(`settings ${JSON.stringify(paramsOf(c.controls, c.params))}`);
+      for (const k of ["curves", "hsl", "sound"] as const) if (c[k]) bits.push(`${k} ${JSON.stringify(c[k])}`);
       for (const k of ["crop", "mask", "chroma", "lift", "gamma", "gain"] as const) if (c[k]) bits.push(`${k} ${JSON.stringify(c[k])}`);
       if (c.blend && c.blend !== "normal") bits.push(`blend ${c.blend}`);
       for (const k of EFFECTS) if (c[k] !== undefined && c[k] !== NEUTRAL[k]) bits.push(`${k} ${c[k]}`);
@@ -87,11 +104,17 @@ export function describe(p: Project): string {
       out.push(`  ${c.id} ${bits.join(" · ")}`);
     }
   }
+  const objects = p.assets.flatMap((a) => (a.objects ?? []).map((o) => `${o.id} "${o.name}" in ${a.id} ${o.from.toFixed(1)}-${o.to.toFixed(1)}s`)), open = (p.marks ?? []).filter((m) => !m.done);
+  if (objects.length) out.push("", "TRACKED OBJECTS " + objects.join(", "));
+  if (p.fonts?.length) out.push("", "FONTS OF THIS PROJECT " + p.fonts.map((f) => f.name).join(", "));
+  if (open.length) out.push("", "MARKED BY THE PERSON, still open", marksText(p, open));
+  if (p.cards?.length) out.push("", "BOARD, the person's free page for ideas (x and y in px, reading order)", ...boardText(p));
+  if (p.board?.length) out.push("", "PLAN", ...p.board.map((s) => `${s.id} ${s.seconds}s ${s.note}${s.clip && p.clips.some((c) => c.id === s.clip) ? " (on the timeline)" : ""}`));
   if (p.markers?.length) out.push("", "MARKERS " + p.markers.map((m) => `${s(m.frame)} ${m.name}`).join(", "));
   return out.join("\n");
 }
 
-const sec = z.number().describe("seconds");
+const sec = z.number().describe("seconds"), CURVE = z.array(z.array(z.number()).length(2)).max(16);
 const grade = {
   look: z.enum(LOOK_NAMES).optional().describe("ready-made colour look"), look_strength: z.number().min(0).max(1).optional(),
   brightness: z.number().min(0).max(3).optional().describe("1 = unchanged; usual range 0.8-1.25"), contrast: z.number().min(0).max(3).optional().describe("1 = unchanged"),
@@ -99,6 +122,10 @@ const grade = {
   temperature: z.number().min(-1).max(1).optional().describe("-1 cool, 1 warm"), tint: z.number().min(-1).max(1).optional(), hue: z.number().optional().describe("degrees"),
   vignette: z.number().min(0).max(1).optional(), grain: z.number().min(0).max(1).optional(), sharpen: z.number().min(0).max(1).optional(),
   lift: z.array(z.number()).length(3).optional().describe("shadows wheel, RGB -1..1, 0 neutral"), gamma: z.array(z.number()).length(3).optional().describe("midtones wheel"), gain: z.array(z.number()).length(3).optional().describe("highlights wheel"),
+  curves: z.object({ m: CURVE, r: CURVE, g: CURVE, b: CURVE }).partial().nullable().optional().describe("tone curves as points [in, out] from 0 to 1, for all channels (m) or one; e.g. a soft S: m [[0,0],[0.25,0.2],[0.75,0.82],[1,1]]"),
+  camera: z.enum(["none", ...Object.keys(INPUTS)] as [string, ...string[]]).optional().describe("video and pictures recorded in camera log look flat and grey: say which log it is and it is shown right. Do this before anything else"),
+  hsl: z.partialRecord(z.enum(Object.keys(HUES) as [string, ...string[]]), z.array(z.number()).length(3)).nullable().optional().describe("one colour at a time: [hue, saturation, lightness], each -1..1, e.g. { blue: [0, -0.4, -0.1] } calms a sky. Video and pictures only"),
+  lut: z.object({ file: z.string(), strength: z.number().min(0).max(1) }).nullable().optional().describe("a LUT file that is already on another clip of this project, by its file name"),
 };
 const look = {
   ...grade,
@@ -106,8 +133,12 @@ const look = {
   outline: z.number().min(0).max(60).optional().describe("px, a solid edge around text or a cut-out"), outline_color: z.string().optional(),
   blend: z.enum(BLENDS).optional(), flip_x: z.boolean().optional(), flip_y: z.boolean().optional(), disabled: z.boolean().optional(),
   crop: z.object({ l: z.number(), t: z.number(), r: z.number(), b: z.number() }).optional().describe("fractions of the frame cut from each side"),
-  mask: z.object({ shape: z.enum(["ellipse", "rectangle"]), x: z.number(), y: z.number(), w: z.number(), h: z.number(), feather: z.number(), round: z.number(), invert: z.boolean() }).nullable().optional().describe("fractions of the frame; x,y from centre; feather and round 0..1; null removes it"),
+  mask: z.object({ shape: z.enum(["ellipse", "rectangle", "line", "band", "star", "heart"]), turn: z.number().optional(), x: z.number(), y: z.number(), w: z.number(), h: z.number(), feather: z.number(), round: z.number(), invert: z.boolean() }).nullable().optional().describe("fractions of the frame; x,y from centre; feather and round 0..1; null removes it"),
   chroma: z.object({ key: z.enum(["green", "blue"]), strength: z.number().min(0).max(1), soft: z.number().min(0).max(1) }).nullable().optional().describe("green/blue screen removal; start at strength 0.6, soft 0.3"),
+  effect: z.enum(["none", ...FX_NAMES]).optional().describe("creative effect on a video or picture; strong looks, so use them for a moment or a style, not everywhere. duotone takes color and accent"), effect_amount: z.number().min(0).max(1).optional(),
+  hide: z.array(z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number(), how: z.enum(HIDES), round: z.boolean().optional() })).max(6).nullable().optional().describe("hide still parts of the footage; middle and size as shares 0..1 of the source picture. For things that move use track_object"),
+  blurred_bars: z.boolean().optional().describe("with fit contain: fill the empty edges with the picture itself, blurred"), motion_blur: z.number().min(0).max(1).optional().describe("for titles and graphics that move fast"), letter_spacing: z.number().min(-0.2).max(1).optional().describe("shares of the font size"),
+  sound: z.object({ denoise: z.number(), dereverb: z.number(), level: z.number(), low: z.number(), mid: z.number(), high: z.number(), pitch: z.number(), place: z.enum(Object.keys(SOUND_PLACES) as [string, ...string[]]), wet: z.number(), voice: z.enum(["clean", "warm", "broadcast"]), side: z.enum(["left", "right", "mono", "swap"]) }).partial().nullable().optional().describe("change the sound without a new file: denoise, dereverb (echo) and level (evenness) 0..1; low, mid, high in dB -12..12; pitch in semitones; place it is heard in with wet 0..1; a ready voice sound. For a voice recorded at home: { voice: 'clean', denoise: 0.4, level: 0.5 }"),
   name: z.string().optional(),
   x: z.number().optional().describe("px right of centre"), y: z.number().optional().describe("px below centre"),
   scale: z.number().optional(), rotation: z.number().optional().describe("degrees"), opacity: z.number().min(0).max(1).optional(),
@@ -117,9 +148,9 @@ const look = {
   transition: z.enum(TRANSITIONS).optional().describe("how this clip arrives over the clip touching its left edge"), transition_duration: sec.optional(),
   transition_out: z.enum(TRANSITIONS).optional().describe("how it leaves when nothing touches its right edge"), transition_out_duration: sec.optional(),
   text: z.string().optional(), color: z.string().optional(), accent: z.string().optional().describe("highlight or box colour"),
-  font: z.enum(FONTS).optional().describe("Poppins also covers Hindi/Devanagari"), font_size: z.number().optional().describe("px at project resolution"),
+  font: z.string().max(60).optional().describe("built in: " + FONTS.join(", ") + ". Others after use_font. Poppins also covers Hindi/Devanagari"), font_size: z.number().optional().describe("px at project resolution"),
   text_style: z.enum([...new Set([...TEXT_STYLES, ...CAPTION_STYLES])] as [string, ...string[]]).optional().describe(`text: ${TEXT_STYLES.join(", ")}. captions: ${CAPTION_STYLES.join(", ")}`),
-  animation: z.enum(TEXT_ANIMATIONS).optional(), words_per_line: z.number().int().min(1).max(12).optional(), speaker_colors: z.boolean().optional().describe("captions: each speaker's words in their own colour, once `speakers` found them"), uppercase: z.boolean().optional(),
+  animation: z.enum([...new Set([...TEXT_ANIMATIONS, ...CAPTION_ANIMATIONS])] as [string, ...string[]]).optional().describe(`text: ${TEXT_ANIMATIONS.join(", ")}. captions, word by word: ${CAPTION_ANIMATIONS.join(", ")}`), words_per_line: z.number().int().min(1).max(12).optional(), speaker_colors: z.boolean().optional().describe("captions: each speaker's words in their own colour, once `speakers` found them"), uppercase: z.boolean().optional(),
   language: z.string().optional().describe("captions: show this translation, e.g. hi. Empty = the words as spoken. Needs save_translations"),
 };
 type Look = { [K in keyof typeof look]?: z.infer<(typeof look)[K]> };
@@ -132,10 +163,13 @@ const toPatch = (l: Look, fps: number): Partial<Clip> => {
     text: l.text, color: l.color, accent: l.accent, font: l.font, fontSize: l.font_size, textStyle: l.text_style, animation: l.animation,
     behind: l.behind_person, outline: l.outline, outlineColor: l.outline_color, blend: l.blend, flipX: l.flip_x, flipY: l.flip_y, disabled: l.disabled, crop: l.crop, mask: (l.mask === null ? undefined : l.mask) as Clip["mask"], chroma: (l.chroma === null ? undefined : l.chroma) as Clip["chroma"],
     temperature: l.temperature, tint: l.tint, hue: l.hue, vignette: l.vignette, grain: l.grain, sharpen: l.sharpen, lift: l.lift as Clip["lift"], gamma: l.gamma as Clip["gamma"], gain: l.gain as Clip["gain"],
+    fx: l.effect, fxAmount: l.effect_amount, input: l.camera, bars: l.blurred_bars === undefined ? undefined : l.blurred_bars ? "blur" : ("" as never), motionBlur: l.motion_blur, letterSpacing: l.letter_spacing,
+    curves: (l.curves ?? undefined) as Clip["curves"], hsl: (l.hsl ?? undefined) as Clip["hsl"], lut: l.lut ? { ...l.lut, name: l.lut.file } : undefined, areas: l.hide ?? undefined, sound: (l.sound ?? undefined) as Clip["sound"],
     look: l.look, lookStrength: l.look_strength, brightness: l.brightness, contrast: l.contrast, saturation: l.saturation, blur: l.blur,
     wordsPerLine: l.words_per_line, speakerColors: l.speaker_colors, uppercase: l.uppercase, lang: l.language,
   };
   const clean: Partial<Clip> = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+  for (const [k, v] of [["curves", l.curves], ["hsl", l.hsl], ["lut", l.lut], ["areas", l.hide], ["sound", l.sound]] as const) if (v === null) clean[k] = undefined;
   if (l.mask === null) clean.mask = undefined;
   if (l.chroma === null) clean.chroma = undefined;
   return clean;
@@ -163,7 +197,7 @@ const EditOp = z.discriminatedUnion("op", [
   z.object({ op: z.literal("cut_range"), from: sec, to: sec }).describe("remove a stretch of the whole timeline and close it"),
   z.object({ op: z.literal("speed"), id: z.string(), speed: z.number().min(0.1).max(8), ripple: z.boolean() }),
   z.object({ op: z.literal("keyframes"), id: z.string(), property: z.enum(ANIMATABLE),
-    keys: z.array(z.object({ t: sec.describe("seconds from the clip start"), v: z.number(), ease: z.enum(["linear", "in", "out", "inOut", "hold"]).optional().describe("easing on the way into this key") })).describe("empty removes the animation") }),
+    keys: z.array(z.object({ t: sec.describe("seconds from the clip start"), v: z.number(), ease: z.union([z.enum(EASES), z.array(z.number()).length(4)]).optional().describe("easing on the way into this key; back overshoots, spring and bounce settle, or four numbers as in CSS cubic-bezier") })).describe("empty removes the animation") }),
   z.object({ op: z.literal("group"), ids: z.array(z.string()) }).describe("keep clips together"), z.object({ op: z.literal("ungroup"), ids: z.array(z.string()) }),
   z.object({ op: z.literal("marker"), at: sec, name: z.string().optional() }),
   z.object({ op: z.literal("animate"), id: z.string(), name: z.enum(ANIMATIONS) }).describe("ready-made movement"),
@@ -208,7 +242,7 @@ function toOp(p: Project, e: z.infer<typeof EditOp>): Op {
     case "delete": return { type: "delete", ids: e.ids, ripple: e.ripple };
     case "cut_range": return { type: "cutRange", from: f(e.from), to: f(e.to) };
     case "speed": return { type: "speed", id: e.id, speed: e.speed, ripple: e.ripple };
-    case "keyframes": return { type: "update", id: e.id, patch: { keyframes: { ...clip(e.id).keyframes, [e.property]: e.keys.map((k) => ({ f: f(k.t), v: k.v, ease: k.ease })) } } };
+    case "keyframes": return { type: "update", id: e.id, patch: { keyframes: { ...clip(e.id).keyframes, [e.property]: e.keys.map((k) => ({ f: f(k.t), v: k.v, ease: k.ease as Ease })) } } };
     case "group": return { type: "group", ids: e.ids };
     case "ungroup": return { type: "ungroup", ids: e.ids };
     case "marker": return { type: "marker", frame: f(e.at), name: e.name };
@@ -286,7 +320,9 @@ export async function createTools(run: Run) {
   const pid = run.projectId, thumb = (await getProject(pid)).still;
   const server = new McpServer({ name: "editor", version: "1.0.0" });
   const made = new Map<string, { disable: () => void }>(), register = server.registerTool.bind(server) as (...a: unknown[]) => { disable: () => void };
-  server.registerTool = ((name: string, ...rest: unknown[]) => { const t = register(name, ...rest); made.set(name, t); return t; }) as typeof server.registerTool;
+  // What an outside program does is shown like the work of our own agents.
+  const shown = (name: string, fn: (...a: unknown[]) => Promise<{ isError?: boolean; content?: Content[] }>) => async (...a: unknown[]) => { const id = uid("t"); guestDid(run, id, name, a.length > 1 ? a[0] : {}, "running"); const r = await fn(...a), c = r.content?.[0]; guestDid(run, id, name, {}, r.isError ? "error" : "ok", r.isError && c?.type === "text" ? c.text.slice(0, 300) : undefined); return r; };
+  server.registerTool = ((name: string, ...rest: unknown[]) => { if (run.guest) rest[rest.length - 1] = shown(name, rest.at(-1) as never); const t = register(name, ...rest); made.set(name, t); return t; }) as typeof server.registerTool;
   const guard = <A>(fn: (a: A) => Promise<{ content: Content[] }>) => async (a: A) => {
     if (run.status !== "running") return { isError: true, ...text("This run was stopped.") };
     try { return await fn(a); } catch (e) {
@@ -453,6 +489,7 @@ export async function createTools(run: Run) {
 
   languageTools(server, { run, point, did, mayEdit, guard });
   speechTools(server, { run, guard, did, mayEdit, point, asset });
+  moreTools(server, { run, guard: guard as never, did, mayEdit, point, asset });
 
   server.registerTool("follow_person", { description: "Keep the people in view in clips whose footage is wider or taller than the video, for example 16:9 talking heads in a vertical video. Finds them in the footage and sets the framing (pan_x or pan_y), moving calmly when they move and jumping with shot changes. Do it after the cut is made; later trims keep it right. About 1s per 5s of footage.",
     inputSchema: { clips: z.array(z.string()).min(1).describe("video or image clip ids") } },
@@ -514,17 +551,17 @@ export async function createTools(run: Run) {
     }));
 
   server.registerTool("add_motion_graphic", { description: `Write a custom animated overlay in Remotion (React) and place it. Returns a rendered frame to check; broken code is refused with the error.
-The code must define \`Graphic\`, a function component. No imports. In scope: React, AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig, interpolate, spring, Easing, random. It receives props { duration (frames), fps, width, height, text, color, accent } (the last three come from the clip, so the person can change them). useCurrentFrame() starts at 0 when the clip starts. Transparent background; size everything for the project resolution; use inline styles or SVG; fonts: ${FONTS.join(", ")}. All motion must come from the frame number (no CSS animation, timers or Math.random). Clamp interpolate. Animate out in the last frames.`,
+The code must define \`Graphic\`, a function component. No imports. In scope: React, AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig, interpolate, spring, Easing, random, and Scene3D for real 3D: <Scene3D camera={{ position: [0, 0, 5], fov: 45 }}> with react-three-fiber elements inside (mesh, boxGeometry, meshStandardMaterial, ambientLight, directionalLight), moved only by useCurrentFrame, never useFrame. It receives props { duration (frames), fps, width, height, text, color, accent } (text, color and accent come from the clip, so the person can change them). Offer more settings the same way: write \`const controls = { size: { type: "number", label: "Size", value: 40, min: 10, max: 90 }, mood: { type: "choice", value: "calm", options: ["calm", "loud"] } }\` (types text, number, color, choice, switch, image, font; written-out values only) before Graphic and read them from the prop \`params\`; draw image settings with <Img src={params.logo} />. Do so for every value the person is likely to want to change. useCurrentFrame() starts at 0 when the clip starts. Transparent background; size everything for the project resolution; use inline styles or SVG; fonts: ${FONTS.join(", ")}. All motion must come from the frame number (no CSS animation, timers or Math.random). Clamp interpolate. Animate out in the last frames.`,
     inputSchema: { summary: z.string().max(200), name: z.string().max(40), at: sec, duration: sec, track: z.string().optional(), replace: z.string().optional().describe("id of an existing motion graphic to rewrite in place"), behind_person: z.boolean().optional().describe("draw it behind the people in the footage under it"), code: z.string().describe("write this last; it is drawn live as you write, so put the JSX structure in reading order") } },
     guard(async ({ summary, name, code, at, duration, track, replace, behind_person }) => {
       const opening = at < 0.5; // the opening title sits at the start whatever the cut turns out to be
       mayEdit(opening);
       const p = await getProject(pid);
-      const compiled = compileMotion(code), start = Math.round(at * p.fps), dur = Math.max(1, Math.round(duration * p.fps));
+      const { compiled, controls } = graphic(code), start = Math.round(at * p.fps), dur = Math.max(1, Math.round(duration * p.fps));
       const id = replace ?? uid("c");
       const op: Op = replace
-        ? { type: "update", id, patch: { name, code, compiled, start, duration: dur, ...(track ? { trackId: track } : {}), ...(behind_person === undefined ? {} : { behind: behind_person }) } }
-        : { type: "add", clip: { id, kind: "motion", name, code, compiled, start, duration: dur, trackId: track, behind: behind_person } };
+        ? { type: "update", id, patch: { name, code, compiled, controls, start, duration: dur, ...(track ? { trackId: track } : {}), ...(behind_person === undefined ? {} : { behind: behind_person }) } }
+        : { type: "add", clip: { id, kind: "motion", name, code, compiled, controls, start, duration: dur, trackId: track, behind: behind_person } };
       if (replace && p.clips.find((c) => c.id === replace)?.kind !== "motion") throw new EditError(`${replace} is not a motion graphic`);
       point([{ target: { kind: "frame", frame: start, track: track ?? p.clips.find((c) => c.id === replace)?.trackId ?? "V3" }, label: "Building a graphic" }]);
       const jpg = await renderFrame(applyOps(p, [op]).project, thumb ? p.fps * 0.6 : start + dur * 0.5).catch((e) => { throw new EditError("It failed to render, so it was not added: " + String(e.message).slice(0, 800)); });

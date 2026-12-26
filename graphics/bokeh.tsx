@@ -1,0 +1,6 @@
+// {"name":"Soft lights","group":"Overlays","seconds":8,"text":"","color":"#ffffff","accent":"#ffb35c"}
+const controls = { count: { type: "number", label: "How many", value: 26, min: 4, max: 80, step: 1 }, size: { type: "number", label: "Size", value: 1, min: 0.3, max: 3, step: 0.1 } };
+const at = (f, a, b, from, to, easing) => interpolate(f, [a, b], [from, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing });
+const out = Easing.out(Easing.cubic), inn = Easing.in(Easing.cubic);
+const Graphic = ({ duration: d, width: W, height: H, text, color, accent, params }) => { const f = useCurrentFrame(), u = Math.min(W, H) / 100, end = at(f, d - 9, d - 1, 1, 0, inn);
+  return <AbsoluteFill style={{ mixBlendMode: "screen", opacity: end * at(f, 0, 20, 0, 1) }}>{Array.from({ length: params.count }, (_, i) => { const r = (n) => random("b" + i + n), s = (6 + r("s") * 22) * u * params.size; return <i key={i} style={{ position: "absolute", left: `${r("x") * 110 - 5 + Math.sin(f / 90 + i) * 3}%`, top: `${r("y") * 110 - 5 + Math.cos(f / 110 + i * 2) * 3}%`, width: s, height: s, borderRadius: "50%", background: i % 3 ? accent : color, opacity: (0.1 + r("o") * 0.22) * (0.7 + 0.3 * Math.sin(f / 30 + i * 3)), filter: `blur(${s * 0.05}px)`, border: `${0.2 * u}px solid rgba(255,255,255,.4)` }} />; })}</AbsoluteFill>; };

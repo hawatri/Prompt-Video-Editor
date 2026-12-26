@@ -44,7 +44,7 @@ for (const d of ["stage", "unpacked"]) rmSync(path.join(out, d), { recursive: tr
 mkdirSync(path.join(stage, "licenses"), { recursive: true });
 
 say("The editor");
-const app = path.join(stage, "app"), KEEP = /^(server\/(?!.*\.test\.ts$)|shared\/(?!.*\.test\.ts$)|src\/|skills\/|scripts\/browser\.mjs$|installer\/(launch\.mjs|prebuild\.ts)$|index\.html$|package(-lock)?\.json$|tsconfig\.json$|vite\.config\.ts$|setup\.mjs$|requirements\.txt$|LICENSE$)/;
+const app = path.join(stage, "app"), KEEP = /^(server\/(?!.*\.test\.ts$)|shared\/(?!.*\.test\.ts$)|src\/|skills\/|graphics\/|scripts\/(browser|pve)\.mjs$|NOTICE\.md$|installer\/(launch\.mjs|prebuild\.ts)$|index\.html$|package(-lock)?\.json$|tsconfig\.json$|vite\.config\.ts$|setup\.mjs$|requirements\.txt$|LICENSE$)/;
 // what git knows, plus new files that are not ignored: never caches, projects or settings
 for (const f of execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: root }).toString().split("\0")) if (KEEP.test(f) && existsSync(path.join(root, f))) { mkdirSync(path.dirname(path.join(app, f)), { recursive: true }); copyFileSync(path.join(root, f), path.join(app, f)); }
 

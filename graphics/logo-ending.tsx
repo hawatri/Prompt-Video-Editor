@@ -1,0 +1,6 @@
+// {"name":"Logo ending","group":"Endings","seconds":4,"text":"Northlight\nnorthlight.com","color":"#ffffff","accent":"#0b0f17"}
+const controls = { logo: { type: "image", label: "Logo", value: "" }, fill: { type: "switch", label: "Fill the background", value: true } };
+const at = (f, a, b, from, to, easing) => interpolate(f, [a, b], [from, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing });
+const out = Easing.out(Easing.cubic), inn = Easing.in(Easing.cubic), io = Easing.inOut(Easing.cubic);
+const Graphic = ({ duration: d, fps, width: W, height: H, text, color, accent, params }) => { const f = useCurrentFrame(), u = Math.min(W, H) / 100, [a, b] = text.split("\n"), k = spring({ frame: f - 4, fps, config: { damping: 16 } });
+  return <AbsoluteFill style={{ background: params.fill ? accent : undefined, clipPath: `circle(${at(f, 0, 14, 0, 80, io)}% at 50% 50%)`, alignItems: "center", justifyContent: "center", fontFamily: "Inter", color, gap: 2.4 * u }}>{params.logo ? <Img src={params.logo} style={{ maxWidth: 46 * u, maxHeight: 34 * u, transform: `scale(${k})` }} /> : null}<div style={{ fontWeight: 800, fontSize: 10 * u, letterSpacing: `${at(f, 6, 30, 0.2, -0.03, out)}em`, opacity: at(f, 6, 18, 0, 1) }}>{a}</div><div style={{ fontSize: 4 * u, opacity: at(f, 20, 32, 0, 0.8) }}>{b}</div></AbsoluteFill>; };

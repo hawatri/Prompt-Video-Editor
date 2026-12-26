@@ -3,7 +3,7 @@
 import { duck } from "./auto.ts";
 import { captionLines, timelineWords } from "./captions.ts";
 import { coverSize, isPanned } from "./framing.ts";
-import { type Asset, type Clip, type Project, clipEnd, isMedia, mainTrack, projectDuration, sourceTime, trackSilent, valueAt } from "./model.ts";
+import { type Asset, type Clip, type Project, clipEnd, edges, isMedia, mainTrack, projectDuration, sourceTime, trackSilent, valueAt } from "./model.ts";
 import type { Op } from "./ops.ts";
 import { dubState, isDub } from "./dub.ts";
 import { langName } from "./scripts.ts";
@@ -15,6 +15,12 @@ export type Review = { findings: Finding[]; faults: number; hints: number };
 /** True when the sound at a source time is as loud as speech; null when it was not measured. */
 export type Loud = (asset: Asset, t: number) => boolean | null;
 
+/** How far two colours are apart, from 1 (the same) to 21 (black and white), as WCAG counts it. */
+export function contrast(a: string, b: string): number {
+  const light = (h: string) => { const x = /^#([\da-f]{3})$/i.test(h) ? h.slice(1).replace(/./g, "$&$&") : h.slice(1, 7), [r, g, bl] = [0, 2, 4].map((i) => { const v = parseInt(x.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * bl; };
+  const [x, y] = [light(a), light(b)].sort((m, n) => n - m), k = (x + 0.05) / (y + 0.05);
+  return Number.isFinite(k) ? k : 21;
+}
 type Range = [number, number];
 const union = (l: Range[]) => [...l].sort((a, b) => a[0] - b[0]).reduce<Range[]>((o, [a, b]) => { const x = o.at(-1); if (x && a <= x[1]) x[1] = Math.max(x[1], b); else o.push([a, b]); return o; }, []);
 const holes = (l: Range[], from: number, to: number) => { const o: Range[] = []; let at = from; for (const [a, b] of union(l)) { if (a > at) o.push([at, Math.min(a, to)]); at = Math.max(at, b); } if (at < to) o.push([at, to]); return o.filter(([a, b]) => b > a); };
@@ -53,6 +59,11 @@ export function review(p: Project, loud: Loud = () => null): Review {
     if (bare !== undefined) add("edges", "fault", c.start + bare, clipEnd(c), [c], `“${c.name}” does not fill the frame, so black shows at its edge. Move it with the framing (pan) instead of x and y, or make it larger`);
     if (c.fit !== "contain" && a?.kind === "video" && size.w > 1.5 && !isPanned(c)) add("framing", "hint", c.start, clipEnd(c), [c], `Only the middle ${Math.round(100 / size.w)}% of “${c.name}” is in frame. If a person moves or stands to one side, let the framing follow them`);
   }
+
+  // The first frame is the picture feeds show before anything plays.
+  const first = drawn.filter((c) => c.start === 0), hidden = (c: Clip) => valueAt(c, "opacity", 0) < 0.08 || (!!c.transition && c.transition !== "none" && edges(p, c).enter > 0);
+  if (footage.length && first.length && first.every(hidden)) add("firstframe", "hint", 0, 1, first, "The first frame is empty, because everything on it is still fading in. Apps show that frame before the video plays",
+    { label: "Start at once", ops: first.map((c): Op => ({ type: "update", id: c.id, patch: { transition: "none", ...(c.keyframes?.opacity ? { keyframes: { ...c.keyframes, opacity: undefined } } : {}), ...(c.opacity < 0.08 ? { opacity: 1 } : {}) } })) });
 
   // Cuts
   for (const c of on.filter((c) => isMedia(c) && speech.has(c.assetId!) && audible.includes(c))) {
@@ -94,6 +105,8 @@ export function review(p: Project, loud: Loud = () => null): Review {
     else if (c.duration < need * 0.9) add("reading", "hint", c.start, clipEnd(c), [c], `${name} is short on screen: ${s(c.duration)}, where about ${s(need)} is comfortable`);
     if (Math.abs(y) + high > H / 2 + 4 || (!c.rotation && Math.abs(x) + long / 2 > W / 2 + 4)) add("offscreen", "fault", c.start, clipEnd(c), [c], `${name} runs out of the frame`);
     else if (H > W && !c.behind && (y - high < -H * 0.42 || y + high > H * 0.33)) add("buttons", "hint", c.start, clipEnd(c), [c], `${name} sits where apps put their buttons and text`);
+    else if (H > W && !c.behind && !c.rotation && y + high > H * 0.02 && x + long / 2 > W * 0.39) add("buttons", "hint", c.start, clipEnd(c), [c], `${name} runs under the buttons that apps put at the right side`);
+    if ((c.textStyle === "box" || c.textStyle === "marker") && c.color && contrast(c.color, c.accent ?? "#ffd23f") < 1.6) add("contrast", "fault", c.start, clipEnd(c), [c], `${name} can hardly be read: the letters have almost the colour of their box`);
     if (size < Math.min(W, H) * 0.028) add("small", "hint", c.start, clipEnd(c), [c], `${name} is too small to read on a phone`);
     for (const k of caps) {
       const ky = valueAt(k, "y", 0), half = (k.fontSize ?? Math.min(W, H) * 0.068) * k.scale, hit = lines.get(k.id)!.find((l) => l.from < clipEnd(c) && l.to > c.start && l.from < clipEnd(k) && l.to > k.start);

@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 // The cameras of a multicam clip, while the playhead is on one. Click, or press 1 to 9, to cut to a camera.
 import { type Clip, type Project, clipEnd, sourceTime } from "../../shared/model.ts";
 import { edit, get, getFrame, notify, useFrame, useStore } from "./store.ts";

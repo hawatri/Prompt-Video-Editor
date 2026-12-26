@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 import { projectDuration } from "../../shared/model.ts";
 import { shown, smoothFile, timecode, useFrame, useStore } from "./store.ts";
 

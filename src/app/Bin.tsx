@@ -1,9 +1,11 @@
-import { AudioLines, Blocks, Captions, Flag, Film, History, Library, MonitorPlay, Pause, Play, Plus, Search, Sparkles, Trash2, WandSparkles } from "lucide-react";
+/** @jsxImportSource #ui */
+import { Comments } from "./Marks.tsx";
+import { FindFootage, Plan } from "./Plan.tsx";
+import { Clapperboard, MessageSquare, AudioLines, Blocks, Captions, Flag, Film, History, Library, MonitorPlay, Pause, Play, Plus, Search, Sparkles, Trash2, WandSparkles } from "lucide-react";
 import { type FC, type ReactNode, Suspense, lazy, useEffect, useRef, useState } from "react";
 import type { Sound } from "../../server/sfx.ts";
 import type { Saved } from "../../server/library.ts";
 import { ANIMATIONS, LAYOUTS } from "../../shared/auto.ts";
-import { ELEMENTS } from "../../shared/elements.ts";
 import { LOOKS, lookFilter } from "../../shared/looks.ts";
 import { TRANSITIONS } from "../../shared/model.ts";
 import { LookFilter } from "../remotion/Look.tsx";
@@ -11,16 +13,16 @@ import { addElement } from "./actions.ts";
 import { animate, process, run, transition } from "./commands.ts";
 import { AgentPanel } from "./AgentPanel.tsx";
 import { MediaPanel } from "./MediaPanel.tsx";
-import { api, attempt, edit, get, getFrame, notify, seek, set, timecode, useStore, working } from "./store.ts";
+import { api, attempt, edit, get, getFrame, loadElements, notify, seek, set, timecode, useStore, working } from "./store.ts";
 const TranscriptPanel = lazy(() => import("./TranscriptPanel.tsx").then((m) => ({ default: m.TranscriptPanel })));
 
-const TABS: [string, string, FC][] = [["media", "Media", Film], ["broll", "B-roll", MonitorPlay], ["elements", "Titles", Blocks], ["effects", "Effects", WandSparkles], ["sounds", "Sounds", AudioLines], ["saved", "Saved", Library], ["words", "Transcript", Captions], ["markers", "Markers", Flag], ["history", "History", History]];
+const TABS: [string, string, FC][] = [["media", "Media", Film], ["broll", "B-roll", MonitorPlay], ["elements", "Titles", Blocks], ["effects", "Effects", WandSparkles], ["sounds", "Sounds", AudioLines], ["saved", "Saved", Library], ["words", "Transcript", Captions], ["markers", "Markers", Flag], ["plan", "Plan", Clapperboard], ["comments", "Comments", MessageSquare], ["history", "History", History]];
 
 /** In a narrow window the agent shares this column instead of having its own. */
 export function Bin({ agent }: { agent?: boolean }) {
-  const chosen = useStore((s) => s.bin), still = useStore((s) => !!s.project!.still), mine = still ? TABS.filter(([id]) => ["media", "elements", "effects", "saved", "history"].includes(id)) : TABS, tabs = agent ? [["agent", "Agent", Sparkles] as (typeof TABS)[number], ...mine] : mine;
+  const chosen = useStore((s) => s.bin), still = useStore((s) => !!s.project!.still), hasMedia = useStore((s) => s.project!.assets.length > 0), mine = still ? TABS.filter(([id]) => ["media", "elements", "effects", "saved", "history"].includes(id)) : TABS, tabs = agent ? [["agent", "Agent", Sparkles] as (typeof TABS)[number], ...mine] : mine;
   const tab = tabs.some(([id]) => id === chosen) ? chosen : "media";
-  const body: Record<string, ReactNode> = { media: <MediaPanel />, broll: <Suspense fallback={null}><Broll /></Suspense>, elements: <Elements />, effects: <Effects />, sounds: <Sounds />, saved: <SavedItems />, words: <Suspense fallback={null}><TranscriptPanel /></Suspense>, markers: <Markers />, history: <HistoryList /> };
+  const body: Record<string, ReactNode> = { media: <>{still || !hasMedia ? null : <FindFootage />}<MediaPanel /></>, broll: <Suspense fallback={null}><Broll /></Suspense>, elements: <Elements />, effects: <Effects />, sounds: <Sounds />, saved: <SavedItems />, words: <Suspense fallback={null}><TranscriptPanel /></Suspense>, markers: <Markers />, plan: <Plan />, comments: <Comments />, history: <HistoryList /> };
   return <><nav className={agent ? "tabs three" : "tabs"} role="tablist">{tabs.map(([id, label, Icon]) => <button key={id} role="tab" aria-selected={tab === id} title={label} onClick={() => set({ bin: id })}><Icon />{label}</button>)}</nav>{agent ? <div className="agentbox" hidden={tab !== "agent"}><AgentPanel /></div> : null}{tab === "agent" ? null : <div className="panel" key={tab}>{body[tab]}</div>}</>;
 }
 
@@ -28,9 +30,11 @@ const Broll = lazy(() => import("./Broll.tsx"));
 const Tile = lazy(() => import("./Tile.tsx"));
 function Elements() {
   const [q, setQ] = useState("");
-  const list = ELEMENTS.filter((e) => `${e.name} ${e.group}`.toLowerCase().includes(q.toLowerCase()));
+  const all = useStore((s) => s.elements);
+  useEffect(() => { if (!all) void loadElements(); }, [all]);
+  const list = (all ?? []).filter((e) => `${e.name} ${e.group}`.toLowerCase().includes(q.toLowerCase()));
   return <><Find value={q} onChange={setQ} label="Search titles and shapes" /><div className="row2 pad-x"><button onClick={() => run("text")}><Plus />Text</button><button onClick={() => run("captions")}><Plus />Captions</button><button onClick={() => run("adjust")}><Plus />Adjustment</button></div>
-    {(["Titles", "Callouts", "Shapes", "Backgrounds"] as const).map((g) => { const es = list.filter((e) => e.group === g); return es.length ? <section key={g} className="group"><h3>{g}</h3><div className="tiles">{es.map((e) => <Suspense key={e.name} fallback={<button className="tile" onClick={() => addElement(e)}><div />{e.name}</button>}><Tile e={e} /></Suspense>)}</div></section> : null; })}</>;
+    {all ? null : <p className="dim pad-x">Loading…</p>}{[...new Set(["My graphics", "Titles", "3D", "Lower thirds", "Data", "Lists", "Screens", "Callouts", "Endings", "Overlays", "Shapes", "Backgrounds", ...list.map((e) => e.group)])].map((g) => { const es = list.filter((e) => e.group === g); return es.length ? <section key={g} className="group"><h3>{g}</h3><div className="tiles">{es.map((e) => <Suspense key={e.name} fallback={<button className="tile" onClick={() => addElement(e)}><div />{e.name}</button>}><Tile e={e} /></Suspense>)}</div></section> : null; })}<p className="dim pad-x small">Every graphic is a file. Put your own or somebody else's into <button className="link" onClick={() => void attempt(api("/elements/folder", {}))}>this folder</button>, then <button className="link" onClick={() => void loadElements()}>look again</button>.</p></>;
 }
 const Find = ({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) => <label className="search"><Search /><input aria-label={label} placeholder={label} value={value} onChange={(e) => onChange(e.target.value)} /></label>;
 
@@ -107,5 +111,5 @@ function HistoryList() {
   useEffect(() => { if (p) void attempt(api<NonNullable<typeof h>>(`/projects/${p.id}/history`)).then((r) => r && setH(r)); }, [p, redo]);
   const go = (to: number) => attempt(api(`/projects/${p!.id}/history`, { to }));
   if (!h) return null;
-  return <div className="history"><button aria-current={!h.done.length} onClick={() => go(0)}>Opened project</button>{h.done.map((e, i) => <button key={i} aria-current={i === h.done.length - 1} onClick={() => go(i + 1)}>{e.label}<small>{e.author === "agent" ? "agent" : ""}</small></button>)}{h.undone.map((e, i) => <button key={"u" + i} className="undone" onClick={() => go(h.done.length + i + 1)}>{e.label}</button>)}</div>;
+  return <div className="history"><button className="allversions" onClick={() => set({ dialog: "versions" })}>Versions…</button><button aria-current={!h.done.length} onClick={() => go(0)}>Opened project</button>{h.done.map((e, i) => <button key={i} aria-current={i === h.done.length - 1} onClick={() => go(i + 1)}>{e.label}<small>{e.author === "agent" ? "agent" : ""}</small></button>)}{h.undone.map((e, i) => <button key={"u" + i} className="undone" onClick={() => go(h.done.length + i + 1)}>{e.label}</button>)}</div>;
 }

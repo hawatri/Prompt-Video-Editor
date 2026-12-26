@@ -3,3 +3,5 @@ onnxruntime>=1.20
 numpy
 pillow
 rembg[cpu]>=2.0.60
+opencv-python-headless
+pillow-heif

@@ -2,6 +2,7 @@
 // into one ordinary video, so playing thirteen layers costs the browser the same as playing one.
 // Each piece is named after a fingerprint of what is on screen in it: after an edit, only the
 // pieces that really changed are rendered again.
+import { soundOf } from "../shared/sound.ts";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
@@ -28,8 +29,8 @@ const look = (p: Project) => [VERSION, p.width, p.height, p.fps, p.tracks.map((t
 export function pieceKey(p: Project, from: number, to: number): string {
   // a transition keeps the clip before it on screen a little longer
   const tails = new Map(p.clips.flatMap((c) => { const t = c.disabled ? null : transitionInto(p, c); return t ? [[t.prev.id, t.frames] as const] : []; }));
-  const clips = p.clips.filter((c) => c.kind !== "audio" && !c.disabled && c.start < to && clipEnd(c) + (tails.get(c.id) ?? 0) > from).map(({ volume: _v, name: _n, tag: _t, groupId: _g, link: _l, ramp: _r, angles: _a, dubbed: _d, fadeIn, fadeOut, ...c }) => ({ ...c, fadeIn, fadeOut }));
-  const media = p.assets.filter((a) => allClips(clips as Clip[]).some((c) => c.assetId === a.id)).map((a) => [a.id, a.file, a.proxy, a.mini]);
+  const clips = p.clips.filter((c) => c.kind !== "audio" && !c.disabled && c.start < to && clipEnd(c) + (tails.get(c.id) ?? 0) > from).map(({ volume: _v, name: _n, tag: _t, groupId: _g, link: _l, ramp: _r, angles: _a, dubbed: _d, sound: _so, controls: _co, fadeIn, fadeOut, ...c }) => ({ ...c, fadeIn, fadeOut }));
+  const media = p.assets.filter((a) => allClips(clips as Clip[]).some((c) => c.assetId === a.id)).map((a) => (a.sdr ? [a.id, a.file, a.proxy, a.mini, a.sdr] : [a.id, a.file, a.proxy, a.mini]));
   const words = clips.filter((c) => c.kind === "captions").map((c) => captionLines(p, p.clips.find((x) => x.id === c.id)!).filter((l) => l.from < to && l.to > from));
   const people = personLayers(p).filter((x) => x.from < to && x.to > from).map((x) => [x.clip.id, x.above, x.from, x.to, x.mask, x.maskFrom]);
   // Only added when there is something to say, so pieces made before keep their names.
@@ -40,11 +41,11 @@ export function pieceKey(p: Project, from: number, to: number): string {
   // Translations inside a nested clip, and the fonts of scripts that need one of their own.
   const inside = clips.filter((c) => c.nest && allClips([c as Clip]).some((x) => x.lang)).map(() => p.assets.map((a) => [a.id, a.translations, a.transcript?.language]));
   const text = words.flat().flatMap((l) => l.words.map((w) => w.t)).join(" "), fonts = clips.some((c) => c.kind === "captions") ? extraFonts(text, clips.find((c) => c.lang)?.lang ?? p.assets.find((a) => a.id === words.flat()[0]?.words[0].assetId)?.transcript?.language) : [];
-  return hash([look(p), from, to, clips, media, words, ...(tints.length ? [tints] : []), ...(people.length ? [people] : []), ...(edge.length ? [edge] : []), ...(nests.length ? [nests] : []), ...(inside.length ? [inside] : []), ...(fonts.length ? [{ fonts }] : [])]);
+  return hash([look(p), from, to, clips, media, words, ...(tints.length ? [tints] : []), ...(people.length ? [people] : []), ...(edge.length ? [edge] : []), ...(nests.length ? [nests] : []), ...(inside.length ? [inside] : []), ...(fonts.length ? [{ fonts }] : []), ...(p.fonts?.length ? [p.fonts] : [])]);
 }
 export const soundKey = (p: Project) => hash([VERSION, p.fps, projectDuration(p), p.tracks.map((t) => [t.id, t.muted, t.hidden, t.solo, t.volume]),
-  p.clips.filter((c) => c.kind === "audio" || c.kind === "video").filter((c) => !c.disabled).map((c) => [c.trackId, c.assetId, c.start, c.duration, c.srcIn, c.speed, c.volume, c.fadeIn, c.fadeOut, c.keyframes?.volume, c.transition, c.transitionFrames, ...(c.out || c.alone ? [Object.values(edges(p, c))] : [])]),
-  ...p.clips.filter((c) => c.nest && !c.disabled)]);
+  p.clips.filter((c) => c.kind === "audio" || c.kind === "video").filter((c) => !c.disabled).map((c) => [c.trackId, c.assetId, c.start, c.duration, c.srcIn, c.speed, c.volume, ...(c.sound ? [soundOf(c, p.assets.find((a) => a.id === c.assetId))] : []), c.fadeIn, c.fadeOut, c.keyframes?.volume, c.transition, c.transitionFrames, ...(c.out || c.alone ? [Object.values(edges(p, c))] : [])]),
+  ...p.clips.filter((c) => c.nest && !c.disabled), ...(allClips(p.clips).some((c) => c.nest && allClips([c]).some((x) => x.sound)) ? [p.assets.map((a) => a.sounds)] : [])]);
 
 type Job = { timer?: NodeJS.Timeout; cancel?: () => void; running?: Promise<void>; again?: boolean };
 const jobs = new Map<string, Job>();

@@ -80,3 +80,44 @@ export function follow(p: Project, c: Clip, a: Asset, seen: Seen[], cuts: number
   const prop = across ? "panX" : "panY", still = tidy.every((k) => Math.abs(k.v - tidy[0].v) < 0.02), { panX: _x, panY: _y, ...rest } = c.keyframes ?? {};
   return { fit: "cover", panX: 0, panY: 0, [prop]: tidy[0].v, keyframes: { ...rest, ...(still ? {} : { [prop]: tidy }) } };
 }
+
+type Rect = { x: number; y: number; w: number; h: number }; // the middle and the size
+/** Where the whole source picture lies, in shares of the frame, before the clip's own move and size. */
+function picture(c: Clip, a: Asset | undefined, W: number, H: number, f: number) {
+  const pan = panBox(c, a, W, H, f);
+  if (pan || !a?.width || !a.height) return pan ?? { x: 0, y: 0, w: 1, h: 1 };
+  const k = (c.fit === "contain" ? Math.min : Math.max)(W / a.width, H / a.height), w = (a.width * k) / W, h = (a.height * k) / H;
+  return { x: (1 - w) / 2, y: (1 - h) / 2, w, h };
+}
+/** A place on screen, as a place in the footage. Both in shares, by their middle. Turned clips are taken as straight. */
+export function toSource(p: Project, c: Clip, a: Asset | undefined, r: Rect, f: number): Rect {
+  const s = Math.max(0.001, valueAt(c, "scale", f)), b = picture(c, a, p.width, p.height, f);
+  const u = ((r.x - 0.5 - valueAt(c, "x", f) / p.width) / s) * (c.flipX ? -1 : 1) + 0.5, v = ((r.y - 0.5 - valueAt(c, "y", f) / p.height) / s) * (c.flipY ? -1 : 1) + 0.5;
+  return { x: (u - b.x) / b.w, y: (v - b.y) / b.h, w: r.w / s / b.w, h: r.h / s / b.h };
+}
+/** The other way round. */
+export function toFrame(p: Project, c: Clip, a: Asset | undefined, r: Rect, f: number): Rect {
+  const s = valueAt(c, "scale", f), b = picture(c, a, p.width, p.height, f), u = b.x + r.x * b.w, v = b.y + r.y * b.h;
+  return { x: (u - 0.5) * (c.flipX ? -1 : 1) * s + 0.5 + valueAt(c, "x", f) / p.width, y: (v - 0.5) * (c.flipY ? -1 : 1) * s + 0.5 + valueAt(c, "y", f) / p.height, w: r.w * b.w * s, h: r.h * b.h * s };
+}
+/** Only the keys that matter: the rest lies on the straight line between them, within `off`. */
+export function thin(l: Keyframe[], off: number): Keyframe[] {
+  if (l.length < 3) return l;
+  const a = l[0], b = l.at(-1)!;
+  let worst = 0, at = 0;
+  for (let i = 1; i < l.length - 1; i++) { const d = Math.abs(l[i].v - (a.v + ((b.v - a.v) * (l[i].f - a.f)) / (b.f - a.f || 1))); if (d > worst) { worst = d; at = i; } }
+  return worst <= off ? [a, b] : [...thin(l.slice(0, at + 1), off).slice(0, -1), ...thin(l.slice(at), off)];
+}
+type Box = [t: number, x: number, y: number, w: number, h: number];
+/** Keyframes that make `c` go with a tracked thing in the clip `on`, keeping the distance it has at `from`. */
+export function rideOn(p: Project, c: Clip, on: Clip, a: Asset, boxes: Box[], from: number, size: boolean): Clip["keyframes"] {
+  const spots = boxes.flatMap(([t, x, y, w, h]) => { const f = Math.round(on.start + ((t - on.srcIn) / on.speed) * p.fps); return w > 0 && f >= Math.max(c.start, on.start) && f < Math.min(clipEnd(c), clipEnd(on)) ? [{ f, ...toFrame(p, on, a, { x, y, w, h }, f - on.start) }] : []; });
+  if (!spots.length) return undefined;
+  // three moments averaged: what is followed trembles a little, and that shows on still letters
+  const calm = spots.map((s, i) => { const l = i && i < spots.length - 1 ? spots.slice(i - 1, i + 2) : [s], m = (k: "x" | "y" | "w" | "h") => l.reduce((n, q) => n + q[k], 0) / l.length; return { f: s.f, x: m("x"), y: m("y"), w: m("w"), h: m("h") }; });
+  const home = calm.reduce((b, s) => (Math.abs(s.f - from) < Math.abs(b.f - from) ? s : b)), rel = home.f - c.start, x0 = valueAt(c, "x", rel), y0 = valueAt(c, "y", rel), s0 = valueAt(c, "scale", rel), big = (s: typeof home) => Math.sqrt((s.w * s.h) / (home.w * home.h));
+  const key = (v: (s: typeof home) => number): Keyframe[] => calm.filter((s, i, l) => !i || s.f > l[i - 1].f).map((s) => ({ f: s.f - c.start, v: +v(s).toFixed(3), ease: "linear" }));
+  // the distance grows with the thing, so a label beside a face stays beside it when it comes closer
+  const k = (s: typeof home) => (size ? big(s) : 1), hx = (home.x - 0.5) * p.width, hy = (home.y - 0.5) * p.height;
+  return { ...c.keyframes, x: thin(key((s) => (s.x - 0.5) * p.width + (x0 - hx) * k(s)), p.width * 0.0015), y: thin(key((s) => (s.y - 0.5) * p.height + (y0 - hy) * k(s)), p.height * 0.0015), ...(size ? { scale: thin(key((s) => s0 * big(s)), 0.008) } : {}) };
+}

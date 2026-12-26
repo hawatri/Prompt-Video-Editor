@@ -1,5 +1,5 @@
 import { type Asset, type Clip, type Project, clipEnd, isMedia, mainTrack, projectDuration, uid, type Animatable, type Keyframe } from "../../shared/model.ts";
-import type { Element } from "../../shared/elements.ts";
+import type { Graphic } from "../../server/graphics.ts";
 import { type Op, mates } from "../../shared/ops.ts";
 import { shiftKeys } from "./ClipParts.tsx";
 import { behindState } from "../../shared/person.ts";
@@ -103,7 +103,7 @@ export async function addBehind() {
   if (!p.still) seek(getFrame() + Math.round(p.fps * 0.7));
 }
 /** Built-in graphics are ordinary code; the server compiles them on the way in. */
-export async function addElement(e: Element, at?: number, trackId?: string, insert = false) {
+export async function addElement(e: Graphic, at?: number, trackId?: string, insert = false) {
   const p = project();
   const ids = await edit([{ type: "add", insert: insert ? "aside" : undefined, clip: { id: uid("c"), kind: "motion", name: e.name, code: e.code, start: at ?? getFrame(), duration: Math.round(e.seconds * p.fps), text: e.text, color: e.color, accent: e.accent, trackId: trackId ?? (e.group === "Backgrounds" ? (p.clips.some((c) => c.trackId === "V1") ? undefined : "V1") : undefined) } }], `Add ${e.name}`);
   set({ selection: ids });

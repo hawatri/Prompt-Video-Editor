@@ -1,3 +1,4 @@
+import { toneTables } from "../../shared/cube.ts";
 import type { CSSProperties, ReactNode } from "react";
 import { useId } from "react";
 import { AbsoluteFill, random } from "remotion";
@@ -7,20 +8,21 @@ import { type Clip, valueAt } from "../../shared/model.ts";
 
 /** The colour part of a clip's effects as a filter element, or null if there is nothing to do. */
 export function GradeFilter({ id, clip: c, frame }: { id: string; clip: Clip; frame: number }) {
-  const l = lookFilter(c.look, c.lookStrength ?? 1), b = balance(c, frame), w = wheels(c), s = valueAt(c, "sharpen", frame);
-  if (!l && !b && !w && !(s > 0) && !c.chroma) return null;
+  const l = lookFilter(c.look, c.lookStrength ?? 1), b = balance(c, frame), w = wheels(c), s = valueAt(c, "sharpen", frame), t = toneTables(c.curves);
+  if (!l && !b && !w && !t && !(s > 0) && !c.chroma) return null;
   const e = -s * 0.6;
   return (
     <Filter id={id}>
       {c.chroma ? <feColorMatrix type="matrix" values={chromaMatrix(c.chroma)} /> : null}
       {b ? <feColorMatrix type="matrix" values={b} /> : null}
       {w ? <Curves t={{ r: w[0], g: w[1], b: w[2] }} /> : null}
+      {t ? <Curves t={t} /> : null}
       {l ? <><feColorMatrix type="matrix" values={l.matrix} /><Curves t={l} /></> : null}
       {s > 0 ? <feConvolveMatrix order="3" kernelMatrix={`0 ${e} 0 ${e} ${1 - 4 * e} ${e} 0 ${e} 0`} divisor="1" preserveAlpha="true" edgeMode="duplicate" /> : null}
     </Filter>
   );
 }
-export const hasGrade = (c: Clip, f: number) => !!(lookFilter(c.look, c.lookStrength ?? 1) || balance(c, f) || wheels(c) || valueAt(c, "sharpen", f) > 0 || c.chroma);
+export const hasGrade = (c: Clip, f: number) => !!(lookFilter(c.look, c.lookStrength ?? 1) || balance(c, f) || wheels(c) || toneTables(c.curves) || valueAt(c, "sharpen", f) > 0 || c.chroma);
 
 const NOISE = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><filter id="n" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" stitchTiles="stitch"/><feColorMatrix values="0.33 0.33 0.33 0 0 0.33 0.33 0.33 0 0 0.33 0.33 0.33 0 0 0 0 0 0 1"/></filter><rect width="256" height="256" filter="url(#n)"/></svg>')}")`;
 

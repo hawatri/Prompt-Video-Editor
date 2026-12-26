@@ -5,7 +5,7 @@ import { type Asset, type Clip, type Project, allClips, clipEnd, mainTrack, newP
 import { type Op, EditError } from "../shared/ops.ts";
 import { place } from "./jobs.ts";
 import { mediaPath } from "./media.ts";
-import { compileMotion } from "./motion.ts";
+import { compileMotion, graphic } from "./motion.ts";
 import { renderFrame } from "./render.ts";
 import { replaceFile } from "./safe.ts";
 import { type Author, PROJECTS, commit, dir, emit, getProject } from "./store.ts";
@@ -21,7 +21,7 @@ export async function listSaved(): Promise<Saved[]> {
   return out.sort((a, b) => b.savedAt - a.savedAt);
 }
 
-const files = (a: Asset) => [a.file, a.proxy, a.mini, a.id + ".strip.jpg", a.id + ".peaks", a.id + ".db", ...(a.people ?? []).map((x) => x.file)].filter((f): f is string => !!f);
+const files = (a: Asset) => [a.file, a.proxy, a.mini, a.id + ".strip.jpg", a.id + ".peaks", a.id + ".db", a.sdr, ...(a.sounds ?? []).map((x) => x.file), ...(a.objects ?? []).map((x) => x.file), ...(a.people ?? []).map((x) => x.file)].filter((f): f is string => !!f);
 
 export async function saveItem(pid: string, ids: string[], name: string): Promise<Saved> {
   const p = await getProject(pid), clips = p.clips.filter((c) => ids.includes(c.id));
@@ -35,6 +35,7 @@ export async function saveItem(pid: string, ids: string[], name: string): Promis
   };
   await mkdir(at(item.id), { recursive: true });
   for (const a of assets) for (const f of files(a)) await place(mediaPath(pid, f), at(item.id, f)).catch(() => {});
+  for (const c of allClips(clips)) if (c.lut) await place(mediaPath(pid, c.lut.file), at(item.id, c.lut.file)).catch(() => {});
   if (clips.some((c) => c.kind !== "audio")) {
     const jpg = await renderFrame({ ...p, clips, markers: [], inPoint: null, outPoint: null }, first + (end - first) * 0.5, 240).catch(() => null);
     if (jpg) await writeFile(at(item.id, "thumb.jpg"), jpg);
@@ -53,6 +54,7 @@ export async function insertSaved(pid: string, id: string, frame: number, author
     for (const f of files(a)) await place(at(id, f), mediaPath(pid, f)).catch(() => {});
     ops.push({ type: "addAsset", asset: a });
   }
+  for (const c of allClips(s.clips)) if (c.lut) { await mkdir(dir(pid, "media"), { recursive: true }); await place(at(id, c.lut.file), mediaPath(pid, c.lut.file)).catch(() => {}); }
   const groupId = s.clips.length > 1 ? uid("g") : undefined, have = new Set(p.tracks.map((t) => t.id));
   const tracks = new Map<string, string>(), base = newProject("x", "x").tracks;
   for (const t of new Set(s.clips.map((c) => c.trackId))) {
@@ -63,7 +65,7 @@ export async function insertSaved(pid: string, id: string, frame: number, author
   const ids: string[] = [];
   const fit = (c: Clip): Clip => {
     const keyframes = c.keyframes && Object.fromEntries(Object.entries(c.keyframes).map(([prop, ks]) => [prop, ks!.map((x) => ({ ...x, f: Math.round(x.f * k), v: prop === "x" || prop === "y" ? x.v * size : x.v }))]));
-    return { ...c, start: Math.round(c.start * k), duration: Math.max(1, Math.round(c.duration * k)), x: c.x * size, y: c.y * size, fontSize: c.fontSize && c.fontSize * size, keyframes, compiled: c.code ? compileMotion(c.code) : undefined, ...(c.nest ? { nest: { ...c.nest, clips: c.nest.clips.map(fit) } } : {}) };
+    return { ...c, start: Math.round(c.start * k), duration: Math.max(1, Math.round(c.duration * k)), x: c.x * size, y: c.y * size, fontSize: c.fontSize && c.fontSize * size, keyframes, ...(c.code ? graphic(c.code) : {}), compiled: c.code ? compileMotion(c.code) : undefined, ...(c.nest ? { nest: { ...c.nest, clips: c.nest.clips.map(fit) } } : {}) };
   };
   const clips = s.clips.map((c) => ({ ...fit(c), id: uid("c"), groupId, ...(c.link ? { link: groupId } : {}), trackId: tracks.get(c.trackId)! }));
   // Push what is there aside, the main track first because the others follow it.

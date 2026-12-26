@@ -7,6 +7,7 @@ export type Target =
   | { kind: "clip"; id: string; edge?: "start" | "end"; frame?: number }
   | { kind: "frame"; frame: number; track?: string }
   | { kind: "source"; media: string; t: number } // a moment in imported footage
+  | { kind: "card"; id: string } // on the free board
   | { kind: "preview" }
   | { kind: "chat" };
 export type Step = { target: Target; label: string };
@@ -43,8 +44,13 @@ export function stepFor(p: Project, op: Op): Step {
     case "group": case "ungroup": return { target: { kind: "clip", id: op.ids[0] }, label: op.type === "group" ? "Grouping" : "Ungrouping" };
     case "translate": return { target: { kind: "source", media: op.assetId, t: 0 }, label: "Translating" };
     case "marker": return { target: { kind: "frame", frame: op.frame }, label: "Adding a marker" };
+    case "sheet": return { target: { kind: "frame", frame: 0, track: "V1" }, label: op.do === "open" ? "Opening another timeline" : "Another timeline" };
     case "timeline": return { target: { kind: "frame", frame: 0, track: "V1" }, label: "Bringing in a version" };
     case "speakers": return { target: { kind: "source", media: op.assetId, t: 0 }, label: "Naming who speaks" };
+    case "mark": return { target: { kind: "frame", frame: op.mark.from }, label: "Answering a comment" };
+    case "card": return { target: { kind: "card", id: op.id }, label: op.patch ? "Working on the board" : "Clearing the board" };
+    case "unmark": case "shot": return { target: { kind: "preview" }, label: op.type === "shot" ? "Planning a shot" : "Closing a comment" };
+    case "font": return { target: { kind: "preview" }, label: "Adding a font" };
     case "project": return { target: { kind: "preview" }, label: "Changing the format" };
     default: return { target: { kind: "chat" }, label: "Editing" };
   }

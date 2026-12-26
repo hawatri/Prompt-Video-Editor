@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 // Clean up speech: every suggested cut with the words around it, to listen to and tick. One press cuts what is ticked.
 import { CircleCheck, LoaderCircle, Play, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";

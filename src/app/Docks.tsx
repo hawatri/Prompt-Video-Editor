@@ -1,9 +1,11 @@
+/** @jsxImportSource #ui */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { langName } from "../../shared/scripts.ts";
 import { languagesOf } from "../../shared/translate.ts";
 import { type RGB, type Track, clipEnd, fadeAt, isMedia, trackSilent, valueAt } from "../../shared/model.ts";
 import type { Op } from "../../shared/ops.ts";
 import { ADJUST, Slider } from "./Inspector.tsx";
+import { Deep } from "./Extras.tsx";
 import { run } from "./commands.ts";
 import { peaksOf } from "./TimelinePanel.tsx";
 import { type Export, api, attempt, edit, get, getFrame, preview, saveExport, shown, span, useFrame, useStore } from "./store.ts";
@@ -37,7 +39,7 @@ export function ColourDock() {
   const ops = (patch: object): Op[] => [{ type: "updateMany", ids: cs.map((x) => x.id), patch }];
   return <div className="dock colourdock">
     {c ? <><div className="wheels">{([["lift", "Shadows"], ["gamma", "Midtones"], ["gain", "Highlights"]] as const).map(([k, label]) => <Wheel key={k} label={label} value={c[k] ?? [0, 0, 0]} onLive={(v) => preview(ops({ [k]: v }))} onSet={(v) => void edit(ops({ [k]: v }), label)} />)}</div>
-      <div className="adjusts"><p className="dim">{cs.length > 1 ? `${cs.length} clips` : c.text?.split("\n")[0] || c.name}{picked.length ? "" : " (under the playhead)"}</p><ADJUST clips={cs} compact /></div></>
+      <div className="adjusts"><p className="dim">{cs.length > 1 ? `${cs.length} clips` : c.text?.split("\n")[0] || c.name}{picked.length ? "" : " (under the playhead)"}</p><ADJUST clips={cs} compact /></div><div className="adjusts deep"><Deep clips={cs} /></div></>
       : <p className="dim pad">Move the playhead over a clip, or select one, to grade it.</p>}
     <Scopes />
   </div>;
@@ -149,11 +151,12 @@ function Strip({ t, up }: { t: Track; up: (t: Track, p: Partial<Track>, l: strin
 
 /* ---------- deliver page ---------- */
 const FORMATS: [string, string, string, string][] = [
-  ["mp4", "MP4 (H.264)", "Plays everywhere. Instagram, YouTube, WhatsApp", "Video"], ["hevc", "MP4 (H.265)", "Same quality, smaller file", "Video"], ["prores", "ProRes 422 HQ", "Near-lossless master for more editing", "Video"], ["alpha", "ProRes 4444 transparent", "Keeps see-through areas, for overlays", "Video"], ["webm", "WebM (VP9)", "For websites", "Video"], ["gif", "Animated GIF", "Silent, short loops", "Video"],
-  ["wav", "WAV audio", "Uncompressed sound mix", "Audio and text"], ["mp3", "MP3 audio", "Small sound file", "Audio and text"], ["srt", "Subtitles (SRT)", "Upload next to your video", "Audio and text"],
-  ["premiere", "Premiere Pro project folder", "Timeline XML, media, graphics as transparent clips", "Other editors"], ["resolve", "DaVinci Resolve project folder", "Timeline XML, media, graphics as transparent clips", "Other editors"], ["edl", "EDL cut list", "Main track cuts only", "Other editors"],
+  ["mp4", "MP4 (H.264)", "Plays everywhere. Instagram, YouTube, WhatsApp", "Video"], ["hevc", "MP4 (H.265)", "Same quality, smaller file", "Video"],
+  ["hdr", "MP4 in HDR (HLG)", "For footage recorded in HDR, such as iPhone clips", "Video"], ["prores", "ProRes 422 HQ", "Near-lossless master for more editing", "Video"], ["alpha", "ProRes 4444 transparent", "Keeps see-through areas, for overlays", "Video"], ["webm", "WebM (VP9)", "For websites", "Video"], ["gif", "Animated GIF", "Silent, short loops", "Video"],
+  ["wav", "WAV audio", "Uncompressed sound mix", "Audio and text"], ["mp3", "MP3 audio", "Small sound file", "Audio and text"], ["srt", "Subtitles (SRT)", "Upload next to your video", "Audio and text"], ["vtt", "Subtitles (VTT)", "For web players", "Audio and text"],
+  ["premiere", "Premiere Pro project folder", "Timeline XML, media, graphics as transparent clips", "Other editors"], ["resolve", "DaVinci Resolve project folder", "Timeline XML, media, graphics as transparent clips", "Other editors"], ["finalcut", "Final Cut Pro project folder", "FCPXML, media, graphics as transparent clips", "Other editors"], ["capcut", "CapCut project", "Experimental: CapCut does not publish its format", "Other editors"], ["edl", "EDL cut list", "Main track cuts only", "Other editors"],
 ];
-const SIZES = [0.25, 0.5, 0.75, 1, 1.5, 2], LEVELLED = ["mp4", "hevc", "prores", "alpha"];
+const SIZES = [0.25, 0.5, 0.75, 1, 1.5, 2], LEVELLED = ["mp4", "hevc", "hdr", "prores", "alpha"];
 export function DeliverPanel() {
   const p = useStore((s) => s.project!), list = useStore((s) => s.exports), o = useStore((s) => s.config?.settings.export), [ranged, setRanged] = useState(true), [all, setAll] = useState(false), [sub, setSub] = useState(""), langs = useMemo(() => languagesOf(p), [p.assets]);
   if (!o) return <div className="panel deliver"><p className="dim">Loading…</p></div>;
@@ -167,18 +170,18 @@ export function DeliverPanel() {
     {["Video", "Audio and text", "Other editors"].map((g) => <section key={g}><h3>{g}</h3>{FORMATS.filter((x) => x[3] === g).map(([id, name, note]) => <label key={id} className={id === format ? "fmt on" : "fmt"}><input type="radio" name="fmt" checked={id === format} onChange={() => void saveExport({ format: id })} /><b>{name}</b><small>{note}</small></label>)}</section>)}
     <section><h3>Settings</h3>
       {video ? <><div className="field"><label><span>Size</span><select value={scale} onChange={(e) => void saveExport({ scale: +e.target.value })}>{SIZES.map((s) => <option key={s} value={s}>{Math.round((p.width * s) / 2) * 2}×{Math.round((p.height * s) / 2) * 2}</option>)}</select></label></div>
-        {["mp4", "hevc", "webm"].includes(format) ? <div className="field"><label><span>Quality</span><select value={quality} onChange={(e) => void saveExport({ quality: e.target.value as typeof quality })}><option value="best">Best</option><option value="good">Good, smaller</option><option value="draft">Draft, fastest</option></select></label></div> : null}
+        {["mp4", "hevc", "hdr", "webm"].includes(format) ? <div className="field"><label><span>Quality</span><select value={quality} onChange={(e) => void saveExport({ quality: e.target.value as typeof quality })}><option value="best">Best</option><option value="good">Good, smaller</option><option value="draft">Draft, fastest</option></select></label></div> : null}
         <label className="check"><input type="checkbox" checked={o.captions} onChange={(e) => void saveExport({ captions: e.target.checked })} />Burn in captions</label>
         {LEVELLED.includes(format) ? <label className="check" title="Brings the whole mix to -14 LUFS, what YouTube, Instagram and TikTok play at"><input type="checkbox" checked={o.level} onChange={(e) => void saveExport({ level: e.target.checked })} />Even out loudness for social media</label> : null}</> : null}
-      {format === "srt" && langs.length ? <div className="field"><label><span>Language</span><select value={langs.includes(sub) ? sub : ""} onChange={(e) => setSub(e.target.value)}><option value="">As spoken</option>{langs.map((l) => <option key={l} value={l}>{langName(l)}</option>)}</select></label></div> : null}
+      {(format === "srt" || format === "vtt") && langs.length ? <div className="field"><label><span>Language</span><select value={langs.includes(sub) ? sub : ""} onChange={(e) => setSub(e.target.value)}><option value="">As spoken</option>{langs.map((l) => <option key={l} value={l}>{langName(l)}</option>)}</select></label></div> : null}
       {hasRange && (video || format === "wav" || format === "mp3") ? <label className="check"><input type="checkbox" checked={ranged} onChange={(e) => setRanged(e.target.checked)} />Only the marked in/out range</label> : null}
-      {format === "premiere" || format === "resolve" ? <p className="dim">Cuts, sizes, positions, speed, volume and markers carry over. Looks, masks and transitions do not; the folder's READ ME lists what to redo.</p> : null}
-      {p.clips.length ? null : <p className="dim">Add clips to the timeline first.</p>}</section>
-    <div className="go"><button className="primary" disabled={!p.clips.length} onClick={() => attempt(api(`/projects/${p.id}/export`, { format, quality, scale, captions: o.captions, level: o.level, range: hasRange && ranged, ...(format === "srt" && langs.includes(sub) ? { lang: sub } : {}) }))}>Export{video ? ` ${size}` : ""}</button></div>
+      {["premiere", "resolve", "finalcut", "capcut"].includes(format) ? <><label className="check" title="Clips with looks, LUTs, masks or effects come as finished pictures; the originals are in the folder too"><input type="checkbox" checked={o.looks} onChange={(e) => void saveExport({ looks: e.target.checked })} />Keep looks and effects</label><p className="dim">Cuts, sizes, positions, speed, volume and markers carry over. Transitions do not; the folder's READ ME lists what to redo.</p></> : null}
+      {list.some((x) => x.status === "done" && /\.mp4$/i.test(x.name)) ? <button onClick={() => run("post")}>Post the video…</button> : null}{p.clips.length ? null : <p className="dim">Add clips to the timeline first.</p>}</section>
+    <div className="go"><button className="primary" disabled={!p.clips.length} onClick={() => attempt(api(`/projects/${p.id}/export`, { format, quality, scale, captions: o.captions, level: o.level, looks: o.looks, range: hasRange && ranged, ...((format === "srt" || format === "vtt") && langs.includes(sub) ? { lang: sub } : {}) }))}>Export{video ? ` ${size}` : ""}</button></div>
   </div>;
 }
 const weight = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 /** What there is to say about a finished file, most useful first. */
-const facts = (x: Export) => [x.auto ? "Auto" : "", x.size ? weight(x.size) : "", x.seconds ? `made in ${span(x.seconds)}` : x.at ? new Date(x.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "", x.reused && x.reused > 0.005 ? `${Math.round(x.reused * 100)}% reused` : ""].filter(Boolean).join(", ") || "Done";
-const Job = ({ x, pid }: { x: Export; pid: string }) => <div className="job">{x.status === "done" && !x.folder ? <a href={`/exports/${pid}/${encodeURIComponent(x.name)}`} download>{x.name}</a> : <span>{x.name}</span>}
+const facts = (x: Export) => [x.auto ? "Auto" : "", x.size ? weight(x.size) : "", x.seconds ? `made in ${span(x.seconds)}` : x.at ? new Date(x.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "", x.check?.ok ? "checked" : "", x.reused && x.reused > 0.005 ? `${Math.round(x.reused * 100)}% reused` : ""].filter(Boolean).join(", ") || "Done";
+const Job = ({ x, pid }: { x: Export; pid: string }) => <div className="job">{x.check?.notes.length ? <ul className="found">{x.check.notes.map((n) => <li key={n}>{n}</li>)}</ul> : null}{x.status === "done" && !x.folder ? <a href={`/exports/${pid}/${encodeURIComponent(x.name)}`} download>{x.name}</a> : <span>{x.name}</span>}
   {x.status === "running" ? <><progress value={x.progress} /><small>{x.stage} {Math.round(x.progress * 100)}%{x.left ? `, ${span(x.left)} left` : ""}</small><button className="icon" title="Cancel" aria-label="Cancel export" onClick={() => attempt(api(`/exports/${x.id}/cancel`, {}))}><X /></button></> : <><small className={x.status === "error" ? "bad" : ""}>{x.error ?? (x.status === "done" ? facts(x) : x.stage)}</small>{x.options && x.status !== "done" ? <span className="acts"><button title="Exports the video as it is now. Parts that were finished are used again" onClick={() => attempt(api(`/exports/${x.id}/restart`, { project: pid }))}>{x.status === "stopped" ? "Continue" : "Try again"}</button><button className="icon" title="Remove from this list" aria-label={`Remove ${x.name} from this list`} onClick={() => attempt(api(`/exports/${x.id}/dismiss`, { project: pid }))}><X /></button></span> : null}{x.status === "done" ? <button className="icon" title="Show in folder" aria-label="Show in folder" onClick={() => attempt(api(`/projects/${pid}/reveal`, { name: x.name }))}><Folder /></button> : null}</>}</div>;
