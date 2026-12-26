@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 // Captions in other languages, and a synthetic voice that speaks them.
 import { LoaderCircle, Play, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";

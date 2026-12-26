@@ -1,0 +1,7 @@
+// {"name":"Social handle","group":"Lower thirds","seconds":4,"text":"@yourname","color":"#ffffff","accent":"#ff6a3d"}
+const controls = { note: { type: "text", label: "Second line", value: "New video every Friday" } };
+const at = (f, a, b, from, to, easing) => interpolate(f, [a, b], [from, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing });
+const out = Easing.out(Easing.cubic), inn = Easing.in(Easing.cubic);
+const Graphic = ({ duration: d, width: W, height: H, text, color, accent, params }) => { const f = useCurrentFrame(), u = Math.min(W, H) / 100, end = at(f, d - 9, d - 1, 1, 0, inn);
+  const k = at(f, 0, 16, 0, 1, Easing.out(Easing.back(1.5)));
+  return <AbsoluteFill style={{ justifyContent: "flex-end", alignItems: "center", paddingBottom: 18 * u, fontFamily: "Inter", opacity: end }}><div style={{ display: "flex", alignItems: "center", gap: 2.6 * u, background: "rgba(18,19,22,.88)", color, borderRadius: 99 * u, padding: `${1.6 * u}px ${5 * u}px ${1.6 * u}px ${1.6 * u}px`, transform: `scale(${k})` }}><i style={{ width: 11 * u, height: 11 * u, borderRadius: "50%", background: accent, display: "grid", placeItems: "center", fontStyle: "normal", fontWeight: 900, fontSize: 6 * u, color: "#fff" }}>{(text.replace("@", "")[0] ?? "").toUpperCase()}</i><div><b style={{ display: "block", fontSize: 4.8 * u, lineHeight: 1.2 }}>{text}</b><span style={{ fontSize: 3 * u, opacity: 0.8 }}>{params.note}</span></div></div></AbsoluteFill>; };

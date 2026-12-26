@@ -1,3 +1,4 @@
+import { settings } from "./settings.ts";
 import { spawn } from "node:child_process";
 import { createWriteStream, existsSync } from "node:fs";
 import { copyFile, link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -68,6 +69,7 @@ async function probe(file: string) {
     height: v ? (rot ? v.width : v.height) : undefined,
     fps: n && d ? +(n / d).toFixed(3) : undefined,
     hasAudio: !!a,
+    ...(v && !still && /^(smpte2084|arib-std-b67)$/.test(v.color_transfer ?? "") ? { hdr: true } : {}),
   };
 }
 
@@ -80,6 +82,7 @@ async function take(pid: string, name: string, role: Asset["role"], bring: (to: 
   try {
     await bring(coming);
     await swap(coming, full);
+    if (HEIC.test(file)) return await fromPhone(pid, id, name, full, role);
     const asset: Asset = { id, name: path.basename(name), file, status: "processing", ...(role ? { role } : {}), ...(await probe(full)) };
     if (asset.kind === "image") asset.status = "ready";
     await patchAsset(pid, asset);
@@ -90,6 +93,19 @@ async function take(pid: string, name: string, role: Asset["role"], bring: (to: 
     await rm(full, { force: true }).catch(() => {});
     throw e instanceof EditError ? e : new EditError(`Could not read ${name}: ${plain(e, name)}`);
   }
+}
+const HEIC = /\.(heic|heif)$/;
+/** iPhone photos: browsers cannot show them, so a JPEG is made of each. */
+async function fromPhone(pid: string, id: string, name: string, full: string, role: Asset["role"]): Promise<Asset> {
+  const file = id + ".jpg", out = mediaPath(pid, file);
+  try {
+    if (process.platform === "darwin") await exec("sips", ["-s", "format", "jpeg", "-s", "formatOptions", "95", full, "--out", out]);
+    else await exec(PYTHON, ["-c", "import sys;from pillow_heif import register_heif_opener as r;r();from PIL import Image,ImageOps;ImageOps.exif_transpose(Image.open(sys.argv[1])).convert('RGB').save(sys.argv[2],quality=95)", full, out]).catch(() => exec("ffmpeg", ["-v", "error", "-y", "-i", full, "-frames:v", "1", "-q:v", "2", out]));
+  } catch { throw new EditError(`${name} is an iPhone photo (HEIC) that could not be read here. ${SETUP} Or save it as JPEG on the phone.`); }
+  await rm(full, { force: true });
+  const asset: Asset = { id, name: path.basename(name).replace(HEIC, "") + ".jpg", file, status: "ready", ...(role ? { role } : {}), ...(await probe(out)) };
+  await patchAsset(pid, asset);
+  return asset;
 }
 /** A file arriving from the browser. */
 export const importStream = (pid: string, name: string, body: Readable, role?: Asset["role"]) => take(pid, name, role, (to) => pipeline(body, createWriteStream(to)));
@@ -106,14 +122,16 @@ export async function finishDerived(pid: string, from: Asset, id: string, file: 
   return (await getProject(pid)).assets.find((x) => x.id === id)!;
 }
 
+/** HDR to a normal picture: linear light, highlights rolled off, then the colours of a normal screen. */
+const TONE = "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:param=0.3:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p";
 /** Two light copies in one pass: about 960 px for normal viewing, about 400 px for clips shown small.
  *  Never above 30 fps, with frequent key frames so scrubbing and cuts land instantly. */
-async function makeCopies(src: string, proxy: string, mini: string, fps: number) {
+async function makeCopies(src: string, proxy: string, mini: string, fps: number, hdr = false) {
   const fit = (n: number) => `scale='if(gt(iw,ih),min(${n},iw),-2)':'if(gt(iw,ih),-2,min(${n},ih))',pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p`;
   const rate = fps > 31 ? "fps=30," : "";
   const sound = ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000"];
   const run = (input: string[], enc: (q: number) => string[]) => exec("ffmpeg", ["-v", "error", "-y", ...input, "-i", src,
-    "-filter_complex", `[0:v:0]${rate}${fit(960)},split[a][b];[b]${fit(400)}[c]`,
+    "-filter_complex", `[0:v:0]${rate}${hdr ? TONE + "," : ""}${fit(960)},split[a][b];[b]${fit(400)}[c]`,
     "-map", "[a]", ...sound, ...enc(26), "-g", "15", "-fps_mode", "vfr", "-movflags", "+faststart", proxy,
     "-map", "[c]", ...sound, ...enc(29), "-g", "15", "-fps_mode", "vfr", "-movflags", "+faststart", mini]);
   const gpu = (q: number) => ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", String(q), "-bf", "0"], cpu = (q: number) => ["-c:v", "libx264", "-preset", "veryfast", "-crf", String(q - 2), "-bf", "0"];
@@ -122,7 +140,14 @@ async function makeCopies(src: string, proxy: string, mini: string, fps: number)
 
 async function lightCopies(pid: string, a: Asset) {
   const proxy = a.id + ".view.mp4", mini = a.id + ".mini.mp4", out = mediaPath(pid, proxy);
-  await makeCopies(mediaPath(pid, a.file), out, mediaPath(pid, mini), a.fps ?? 30);
+  await makeCopies(mediaPath(pid, a.file), out, mediaPath(pid, mini), a.fps ?? 30, a.hdr);
+  if (a.hdr && !a.sdr) {
+    // Exports take their picture from this one. The original stays as it is.
+    const sdr = a.id + ".sdr.mp4", part = mediaPath(pid, "part-" + sdr), tail = ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "320k", "-ar", "48000", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-g", "30", "-movflags", "+faststart", part], head = ["-v", "error", "-y", "-i", mediaPath(pid, a.file), "-map", "0:v:0", "-vf", TONE];
+    await exec("ffmpeg", [...head, "-c:v", "h264_nvenc", "-preset", "p6", "-rc", "vbr", "-cq", "15", "-b:v", "0", ...tail]).catch(() => exec("ffmpeg", [...head, "-c:v", "libx264", "-preset", "fast", "-crf", "14", ...tail]));
+    await swap(part, mediaPath(pid, sdr));
+    await patchAsset(pid, { id: a.id, sdr });
+  }
   const n = Math.max(1, Math.min(100, Math.ceil(a.duration)));
   await exec("ffmpeg", ["-v", "error", "-y", "-i", mediaPath(pid, mini), "-vf", `fps=${n}/${a.duration},scale=-2:80,tile=${n}x1`, "-frames:v", "1", "-q:v", "5", mediaPath(pid, a.id + ".strip.jpg")])
     .catch((e) => console.warn("No filmstrip for", a.name, e.message));
@@ -207,7 +232,7 @@ async function prepareNow(pid: string, a: Asset, what: { picture: boolean; sound
 
 // Loading the speech model takes longer than using it, so one process stays up while there is work.
 let ears: { child: ReturnType<typeof spawn>; idle?: NodeJS.Timeout } | null = null;
-function listen(wav: string, language: string): Promise<{ language: string; words: { t: string; s: number; e: number }[] }> {
+function listen(wav: string, language: string, terms: string[] = []): Promise<{ language: string; words: { t: string; s: number; e: number }[] }> {
   if (!ears) {
     const child = spawn(PYTHON, [path.join(ROOT, "server", "transcribe.py"), process.env.WHISPER_MODEL ?? "small"], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
     calm(child.pid);
@@ -233,7 +258,7 @@ function listen(wav: string, language: string): Promise<{ language: string; word
     const bad = (d: Buffer) => { err = (err + d).slice(-1500); };
     const gone = () => end(() => reject(new Error("The speech model stopped: " + (err.trim().split("\n").at(-1) ?? `is speech recognition installed? ${SETUP}`))));
     child.stdout!.on("data", data); child.stderr!.on("data", bad); child.on("close", gone); child.on("error", gone);
-    child.stdin!.write(JSON.stringify({ wav, language: language || null }) + "\n");
+    child.stdin!.write(JSON.stringify({ wav, language: language || null, terms }) + "\n");
   });
 }
 
@@ -252,7 +277,7 @@ export function transcribe(pid: string, id: string, language = ""): Promise<void
         await patchAsset(pid, { id, transcriptStatus: "running" });
         const wav = mediaPath(pid, workWav(id)), a = (await getProject(pid)).assets.find((x) => x.id === id)!;
         if (!existsSync(wav)) await exec("ffmpeg", ["-v", "error", "-y", "-i", mediaPath(pid, a.file), "-map", "0:a:0", "-af", "aresample=16000:async=1:first_pts=0", "-ac", "1", "-c:a", "pcm_s16le", wav]);
-        const t = await listen(wav, language);
+        const t = await listen(wav, language, [...new Set([...((await getProject(pid)).terms ?? []), ...(await settings()).terms])].slice(0, 120));
         await rm(wav, { force: true }); // easily made again
         const silences = (await getProject(pid)).assets.find((a) => a.id === id)?.silences ?? [];
         await patchAsset(pid, { id, transcript: { ...t, words: alignWords(t.words, silences) }, speakers: undefined, transcriptStatus: "done" });

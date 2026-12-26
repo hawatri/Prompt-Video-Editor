@@ -1,12 +1,31 @@
-# PromptVideoEditor
+<h1 align="center">PromptVideoEditor</h1>
 
-**Describe an edit. Watch a crew of AI agents make it on a real timeline. Change anything yourself.**
+<p align="center"><b>Describe the edit. Watch a crew of AI agents make it on a real timeline. Change anything yourself.</b></p>
 
-A video editor that runs on your own computer, on Windows, macOS and Linux. You add clips and write one sentence. The agents cut, grade, title, caption and mix while you watch their cursors work, and every change they make is an ordinary clip or setting that you can drag, trim or undo.
+<p align="center">The free, open-source AI video editor that runs on your own computer, with the AI you already have.</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-ff6a3d"></a>
+  <img alt="Windows, macOS and Linux" src="https://img.shields.io/badge/runs_on-Windows_·_macOS_·_Linux-2b2d31">
+  <img alt="Works with Claude Code, Codex, OpenCode or an API key" src="https://img.shields.io/badge/AI-Claude_Code_·_Codex_·_OpenCode_·_API_key-2b2d31">
+  <a href="https://github.com/hawatri/Prompt-Video-Editor/actions/workflows/check.yml"><img alt="Checks" src="https://github.com/hawatri/Prompt-Video-Editor/actions/workflows/check.yml/badge.svg"></a>
+</p>
+
+<p align="center">
+  <a href="#set-it-up-with-one-paste">Set it up</a> ·
+  <a href="#what-you-can-make">What you can make</a> ·
+  <a href="#work-with-the-agents">Work with the agents</a> ·
+  <a href="#a-tour-of-the-editor">Tour</a> ·
+  <a href="#meet-the-crew">The crew</a> ·
+  <a href="#use-it-from-your-own-ai">Use it from your own AI</a> ·
+  <a href="#if-something-goes-wrong">Help</a>
+</p>
 
 [![Preview of the demo: agents cut a video on the timeline, then the finished edit plays](docs/images/demo.webp)](https://cdn.jsdelivr.net/gh/hawatri/Prompt-Video-Editor@67f5e34/docs/demo.mp4)
 
-**[▶ Watch the demo with sound](https://cdn.jsdelivr.net/gh/hawatri/Prompt-Video-Editor@67f5e34/docs/demo.mp4)** (85 seconds). One prompt, *"Copy the style of the reference"*, and five agents build an edit with 20 picture layers and 4 sound tracks. It is a real run that took 3 min 45 s, sped up, with the speed shown on screen.
+<p align="center"><b><a href="https://cdn.jsdelivr.net/gh/hawatri/Prompt-Video-Editor@67f5e34/docs/demo.mp4">▶ Watch the demo with sound</a></b> (85 seconds). One prompt, <i>"Copy the style of the reference"</i>, and five agents build an edit with 20 picture layers and 4 sound tracks.<br>It is a real run that took 3 min 45 s, sped up, with the speed shown on screen.</p>
+
+You add your clips and write one sentence. A lead editor cuts, then specialists grade, title, caption and mix at the same time while you watch their cursors work. What you get is not a finished file you have to accept: every change is an ordinary clip or setting that you can drag, trim or undo.
 
 ### Set it up with one paste
 Paste this into **Claude Code, Codex, OpenCode or any other coding agent**. It does the whole installation for you:
@@ -28,16 +47,38 @@ git clone https://github.com/hawatri/Prompt-Video-Editor.git && cd Prompt-Video-
 ```
 Then open http://localhost:4310. In the older Windows PowerShell, use **Command Prompt** instead, or follow the [steps below](#install).
 
-![Five agents editing a film at the same time, each with its own named cursor on the timeline](docs/images/agents.jpg)
-
-**Jump to:** [Install](#install) · [Your first video](#your-first-video) · [Meet the crew](#meet-the-crew) · [Templates](#templates) · [Tour](#a-tour-of-the-editor) · [Shortcuts](#shortcuts) · [If something goes wrong](#if-something-goes-wrong) · [How it works](#how-it-works)
+![The editor with a finished edit: footage, a title being resized in the picture, graphics and music on the timeline](docs/images/editor.jpg)
 
 ## Why it is different
 - **A crew, not a chatbot.** A lead editor cuts while specialists prepare, then they all work at once.
 - **A real timeline.** Nothing is locked inside an AI result. One click undoes a whole request.
-- **Your choice of AI.** Claude Code, Codex, OpenCode, or your own API key, including local models.
+- **Your choice of AI.** Claude Code, Codex, OpenCode, or your own API key, including local models. No account with us, no credits, no watermark.
 - **Local.** Projects, footage and exports stay on your computer. Only what the agents look at goes to the AI you chose.
 - **Accurate.** Cuts snap to the measured sound, not to guesses in the transcript, and content can shift by 1 ms.
+- **Checked before you post.** The edit is searched for clipped words, black gaps and unreadable text, and every exported file is measured again.
+
+## What you can make
+| You have | You write |
+|---|---|
+| Phone clips for TikTok, Reels or Shorts | *"Make a 30 second reel with captions, cut on the beat"* |
+| An hour of podcast or interview | *"Make 5 shorts from this"* |
+| A talking-head video | *"Remove the ums and pauses, and put FOCUS behind my head"* |
+| A video whose style you love | *"Copy the style of the reference"* |
+| A product and a few photos | *"Launch video, 20 seconds, my brand colours"* |
+| A spreadsheet with 50 names | One template, 50 videos |
+| A website | *"Launch video for yoursite.com, 20 seconds"* |
+| Only an idea | *"Plan a 30 second video about slow mornings"* |
+
+## Work with the agents
+**Point at it.** Circle something in the picture and say what should change. Collect several changes, from the picture, the timeline or the transcript, and send them together. Each goes to the agent who does that job.
+
+![Two things circled in the picture, listed as changes to send, each with the agent who will do it](docs/images/point.jpg)
+
+**See it first.** Tick **Show me the changes first** and an agent works on a copy. Compare before and after, untick what you don't like, and take over the rest as one step you can undo.
+
+![Three proposed changes with a before and after picture](docs/images/proposal.jpg)
+
+**Steer while they work.** Press Enter to redirect them at once, or Ctrl+Enter to let a request wait its turn. A version of the video is kept before every request, so nothing you try can cost you what you had.
 
 ## Install
 
@@ -176,6 +217,8 @@ Tick **Export when done** under the agent box (or **Export after every build** o
 ![The Deliver page: export after every build, finished exports and the formats to choose from](docs/images/export.jpg)
 
 ## Meet the crew
+![Five agents editing a film at the same time, each with its own named cursor on the timeline](docs/images/agents.jpg)
+
 The small text in brackets is the job. The rest is personality.
 
 | Agent | Job |
@@ -202,7 +245,7 @@ Names and jobs are in `MEMES` in `shared/crew.ts`. To teach the crew your taste,
 - **For one request:** type `@` or `/` in the request box and pick a template. `@` also lists your files, so you can write *"captions like @stacked-word-captions, colours from "beach.mp4""*.
 - **Your own:** put a folder with a `SKILL.md` file in `skills/` and describe the style in it. It appears at the top of the list.
 
-The styles come from [reels-edit](https://github.com/ryansimmpson/reels-edit), which was made for another program on a Mac. Here the agents follow the design rules with this editor's tools. One thing differs: there is no computer voice for narrated styles, so record or import your own.
+The styles come from [reels-edit](https://github.com/ryansimmpson/reels-edit), which was made for another program on a Mac. Here the agents follow the design rules with this editor's tools. For narrated styles, record your voice, or use **Audio > Voice-over from text**.
 
 ## A tour of the editor
 
@@ -225,15 +268,68 @@ The agents and you work on the same timeline, and every edit can be undone.
 - **Track order.** Right-click a track name to move, rename or delete it.
 - **Multicam.** Select clips from different cameras and choose Camera, Make multicam. They are lined up by their sound; press <kbd>1</kbd> to <kbd>9</kbd> to cut between them.
 
-### Colour
-Shadows, midtones and highlights wheels, ready-made looks, ten adjustments with keyframes, and scopes that show the real picture.
+### In the picture
+Click a title, graphic or clip in the preview to move, size and turn it; lines show the middle and the edges. Double-click words to type. Draw a mask, or draw a box over a face or number plate to pixelate it.
 
-![The Colour page with three colour wheels and scopes](docs/images/colour.jpg)
+- **Follow things.** Draw a box around anything and the editor follows it through the clip. Hide it, let a title go with it, or put words behind it.
+- **On a filmed screen.** Fit a picture, video or title onto a phone, laptop or sign by its four corners. It stays there while the camera moves.
+
+### Graphics
+100 ready-made graphics: charts, chats, phones, checklists, lower thirds, code, 3D and more. Each has its own settings, and agents look here before they write something new. Every graphic is one file, so you can add your own, and Lottie animations too.
+
+![Sixteen of the ready-made graphics](docs/images/graphics-wall.jpg)
+
+### Colour
+Shadows, midtones and highlights wheels, curves, one colour at a time, `.cube` LUTs, camera log (Sony, Canon, Panasonic, ARRI, DJI), automatic colour, matching one clip to another, ready-made looks, and scopes that show the real picture. HDR phone footage is converted by itself, or stays HDR: **MP4 in HDR** keeps plain HDR clips in full range and lays titles and graphics over them. Clips with looks, movement or transitions come out in normal range, and the export says how many.
+
+**Make small video sharper** (Clip menu) draws soft or low-resolution footage again at Full HD to 4K with Real-ESRGAN. It runs on your computer: without an NVIDIA card or an Apple chip, expect a second or more for every picture, so use it on short clips.
+
+![The Colour page with three colour wheels, curves and scopes](docs/images/colour.jpg)
+
+### Effects
+50 effects such as old tape, halftone, rain, stained glass, neon edges and heat camera, with a strength you can animate.
+
+![The same picture without and with nineteen of the 50 effects](docs/images/effects.jpg)
 
 ### Audio
-A mixer with a fader and meter for every track, voice clean-up, music that ducks under speech, beat markers and voice-over recording.
+A mixer with a fader and meter for every track. Noise, echo, evenness, equaliser, pitch and room are settings you can change any time. Music ducks under speech, or is refitted so that its parts change where your picture does. Record a voice-over or have one spoken from text by a voice on your computer.
 
 ![The Audio page with the mixer](docs/images/audio.jpg)
+
+### A board for ideas
+The **Board** page is a large free surface. Double-click for a note, drop pictures, clips, sounds and texts anywhere, and pull arrows between them. **To the timeline** turns it into a first cut in reading order, or along your arrows. The agents can read the board, add to it and start from it.
+
+![The board: notes and clips joined by arrows](docs/images/board.jpg)
+
+### Record
+**Insert > Record screen and camera** records the screen, the camera, your voice and the sound of the computer at once. Screen and camera become clips of their own, so you can still move the round camera picture, or hide it, afterwards. Sound of the computer depends on the browser: Chrome and Edge offer it, Firefox does not.
+
+### Video from a website
+**Insert > Video from a website** opens a page in a hidden browser on your computer, takes clean pictures of its parts, on a phone too, and reads its texts. All of it lands on the board, with a request ready for the agents. You can also just write the address in your request.
+
+### Plan, then film
+Write down the shots, or ask for a plan. Put it on the timeline as cards and replace them as you film, or take over the rhythm of a video you like: its shot lengths, never its pictures.
+
+![The plan of shots beside the preview](docs/images/plan.jpg)
+
+### Your brand
+Colours, fonts, a logo and rules such as *"never more than six words on screen"*, read from your website if you like. Agents follow them in every video of the project.
+
+![A brand kit with colours, fonts and rules](docs/images/brand.jpg)
+
+### Find footage
+Search your media for what it shows (*"hands on a keyboard"*) or for what is said, in this project or in all of them. The picture search runs on your computer.
+
+### Several timelines, many videos
+- **Timeline > This edit as 9:16** (or 1:1, 4:5, 16:9) puts the same video beside itself in another shape, in the same project.
+- **File > Many videos from a table** fills `{{name}}` and `{{photo}}` with the rows of a spreadsheet and exports one video for each.
+
+### Versions, comments and files
+- **File > Versions** keeps the video under a name and brings it back.
+- **Comments** are pinned to a moment and a place, for you, for others or for an agent to do.
+- **Files from your phone** shows a code to scan. The phone sends files over your own network, only while the window is open.
+- **Save the project as one file**, with its media, and open it on another computer.
+- **Open a timeline** from Premiere, Resolve or Final Cut, and hand one back.
 
 ### Thumbnails
 **Design with AI** makes one to four different options from the video itself. **Start from this frame yourself** opens the current frame with layers, text, cut-out and outline tools. Each thumbnail stays editable and saves as JPG (under 2 MB) or PNG.
@@ -277,7 +373,7 @@ Any title, caption, graphic or picture can sit behind the people in a clip.
 - A folder exported for Premiere or Resolve has these words in front of the person.
 
 ### B-roll
-The **B-roll** tab searches stock video and photos and adds them at the playhead. Wikimedia Commons works without a key; free Pexels and Pixabay keys add far more. It can also draw a picture with AI (Codex sign-in, or an OpenAI or Google key). Agents use the same sources when you ask for B-roll. Generating video clips with AI is not included.
+The **B-roll** tab searches stock video and photos and adds them at the playhead. Wikimedia Commons works without a key; free Pexels and Pixabay keys add far more. It can also draw a picture with AI (Codex sign-in, or an OpenAI or Google key). Agents use the same sources when you ask for B-roll. **Insert > Make a clip or music with AI** uses Google Veo or fal.ai with your own key; they bill you, and nothing is made without your click.
 
 ### Panels and small screens
 <img src="docs/images/phone.jpg" alt="The phone layout: picture on top, tools below" width="240" align="right">
@@ -290,15 +386,31 @@ Every panel can collapse to a strip or open in its own window (Shift-click: a ta
 | Area | |
 |---|---|
 | Cutting | Blade, split, ripple and roll trims, 1 ms slip, box select, groups, freeze frame, reverse, stabilise, smooth slow motion, cut at shot changes, markers, in/out range, history |
-| Picture | Transform, crop, flip, masks, green screen, 16 blend modes, split-screen layouts, 13 transitions, 18 movement presets, keyframes, adjustment layers |
-| Colour | Shadows, midtones and highlights wheels, 9 looks, 10 adjustments, waveform, parade, vectorscope, histogram |
-| Sound | Mixer with meters, voice clean-up and 13 other processes, music ducking, beat markers, voice-over recording, real sound effects from Freesound and Wikimedia Commons, plus built-in basics |
-| Text | Titles, callouts, shapes, captions that follow every cut, subtitle (SRT) import, editing by transcript |
-| Motion graphics | Agents write them in [Remotion](https://remotion.dev); you see them draw as the code is written |
+| Picture | Transform, crop, flip, masks (drawn, star, heart, band and more) with keyframes, blurred bars, green screen, 16 blend modes, split-screen layouts, 25 transitions, movement presets, motion blur, adjustment layers, less picture noise, less flicker |
+| Colour | Wheels, curves, single colours, LUTs, camera log, looks, 10 adjustments, waveform, parade, vectorscope, histogram |
+| Sound | Mixer with meters, voice clean-up, equaliser, 9 rooms and speakers, music ducking and fitting, beat markers, voice-over, real sound effects from Freesound and Wikimedia Commons |
+| Text | 14 caption styles, 10 title styles, any font from your computer or Google Fonts, SRT and VTT import, editing by transcript, names and terms the transcript should know |
 | Reuse | Save any clip, group or graphic to a library shared by all projects |
-| Export | MP4 (H.264, H.265), ProRes, transparent ProRes, WebM, GIF, WAV, MP3, SRT, EDL, and project folders for Premiere Pro and DaVinci Resolve. By itself after every build if you like, with loudness evened out for social media |
+| Export | MP4 (H.264, H.265, HDR), ProRes, transparent ProRes, WebM, GIF, WAV, MP3, SRT, VTT, EDL, and project folders for Premiere Pro, DaVinci Resolve and Final Cut Pro (CapCut is experimental). By itself after every build if you like, with loudness evened out for social media |
+| Interface | English, Spanish, Chinese, Hindi, French, German, Portuguese and Bengali (the most-used texts), own keyboard shortcuts, safe areas for TikTok, Reels and Shorts |
 
-Not included: node-based grading, motion tracking and LUT files.
+Not included: node-based grading, reshaping faces or bodies, copying a real person's voice.
+
+## Use it from your own AI
+The editor can be a tool for your own Claude Code, Codex or any program that speaks MCP. Switch it on in **File > Settings > Your own AI programs** and run the line it shows, for example:
+
+```bash
+claude mcp add --transport http video-editor http://localhost:4310/mcp/guest/YOUR-KEY
+```
+Then say *"open my Dream valley project and add captions"*. You see its cursor in the editor and can undo what it did. It is off until you switch it on, works only on this computer, and only with your key.
+
+There is a command line too:
+
+```bash
+npm run cli -- list
+npm run cli -- say "Dream valley" "make the opening faster"
+npm run cli -- export "Dream valley" mp4
+```
 
 ## Shortcuts
 Press <kbd>Ctrl</kbd>+<kbd>K</kbd> to search every command, and <kbd>?</kbd> to see all shortcuts. On a Mac use <kbd>Cmd</kbd> for <kbd>Ctrl</kbd>.
@@ -379,6 +491,7 @@ src/
 The server owns the project. The interface and the agents both change it through the same operations in `shared/ops.ts`, so anything an agent does can be undone and edited. Each agent is a separate process of the AI you chose, or an API conversation, that can only use the editor's own tools (`server/mcp.ts`), with no file or shell access.
 
 ```bash
+# the landing page is site/: plain files, put the folder on any web host
 npm run dev         # serve the source and reload on every change
 npm test            # unit tests
 npm run typecheck
@@ -386,6 +499,7 @@ npm run smoke       # start, import, draw a frame and export, without AI
 npm run ui          # click through the whole interface in a real browser (--browser firefox or a path)
 npm run installer   # build the installer for this system
 npm run crash       # kill the editor at bad moments and check that nothing is lost
+node --import tsx scripts/pictures.mjs   # take the pictures of this page again
 npm run bench       # score real edits by your AI; uses your plan, so it asks for --yes
 ```
 
@@ -394,9 +508,12 @@ The benchmark gives your AI a set of jobs in throwaway projects, runs the edit c
 Every change on GitHub runs the setup, the tests and a real export on Windows, macOS and Linux.
 
 ## Privacy and safety
-- Projects and media stay on your computer. The server only listens on `127.0.0.1` and refuses other websites.
+- Projects and media stay on your computer. The server only listens on `127.0.0.1` and refuses other websites. The one exception is **Files from your phone**: while that window is open, your own network can send files to this project with the code shown, and nothing else.
+- Your own AI programs can connect only after you switch it on, and only with the key.
 - Frames, transcripts and measurements that agents look at are sent to the AI you chose.
 - Stock searches go to Pexels, Pixabay and Wikimedia Commons; picture descriptions go to the service that draws them.
+- A website is read only when you give its address, in a fresh hidden browser that cannot reach your computer or home network. Recordings never leave your computer.
+- Clips and music made with AI go to Google or fal.ai, and posts to Upload-Post, only when you press the button and with your own key.
 - Sound searches go to [Openverse](https://openverse.org) and Wikimedia Commons; only sounds cleared for commercial use are shown, and required credits are kept with each sound.
 - Graphics written by agents run in the editor page with network and browser access hidden. That is a guard rail, not a full sandbox.
 
@@ -406,5 +523,6 @@ Every change on GitHub runs the setup, the tests and a real export on Windows, m
 Parts that come from others keep their own licences:
 - The templates, pictures and sounds in `skills/` come from [reels-edit](https://github.com/ryansimmpson/reels-edit) (MIT), see `skills/LICENSE` and `skills/NOTICE.md`.
 - [Remotion](https://remotion.dev) draws the video. It is free for individuals and companies of up to three people; larger companies need a [licence](https://remotion.dev/license).
+- [NOTICE.md](NOTICE.md) lists the projects and models this editor builds on.
 - The cut-out model is GPL-3.0. It is downloaded separately when you ask for it and is not part of this repository.
 - The agents are named after internet memes for fun. The names belong to their owners, who have nothing to do with this project.

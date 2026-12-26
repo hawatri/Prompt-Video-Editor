@@ -14,10 +14,14 @@ export function toSrt(p: Project, lang?: string): string {
   return captionLines(p, captionsClip(p, lang)).map((l, i) => `${i + 1}\n${t(l.from)} --> ${t(l.to)}\n${lang ? twoRows(joinText(l.words.map((w) => w.t)), lang) : joinText(l.words.map((w) => w.t))}\n`).join("\n");
 }
 
-/** Words with evenly spread times, from a subtitle file. */
+/** The same for web pages. */
+export const toVtt = (p: Project, lang?: string) => "WEBVTT\n\n" + toSrt(p, lang).replace(/(\d\d:\d\d:\d\d),(\d{3})/g, "$1.$2");
+/** Words with evenly spread times, from a subtitle file (SRT or VTT). */
 export function fromSrt(s: string): Word[] {
   const out: Word[] = [];
   const sec = (h: string, m: string, x: string, ms: string) => +h * 3600 + +m * 60 + +x + +ms.padEnd(3, "0") / 1000;
+  // VTT leaves the hours out below one hour
+  s = s.replace(/^(?:(\d\d:\d\d)[.,](\d{3})) --> /gm, "00:$1.$2 --> ").replace(/--> (\d\d:\d\d)[.,](\d{3})/gm, "--> 00:$1.$2");
   for (const block of s.replace(/\r/g, "").replace(/^\ufeff/, "").split(/\n\s*\n/)) {
     const m = /(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*(\d+):(\d+):(\d+)[,.](\d+)[^\n]*\n([\s\S]*)/.exec(block);
     if (!m) continue;
@@ -49,7 +53,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 export type Source = { url: string; name: string; asset?: Asset; baked?: boolean };
 
 /** Final Cut Pro 7 XML, the timeline format both Premiere and Resolve open. */
-export function toXml(p: Project, source: (c: Clip) => Source | null): string {
+export function toXml(p: Project, source: (c: Clip, sound?: boolean) => Source | null): string {
   const base = Math.round(p.fps), ntsc = Math.abs(p.fps - base) > 0.001, total = projectDuration(p);
   const rate = `<rate><timebase>${base}</timebase><ntsc>${ntsc ? "TRUE" : "FALSE"}</ntsc></rate>`;
   const seen = new Set<string>();
@@ -67,7 +71,7 @@ export function toXml(p: Project, source: (c: Clip) => Source | null): string {
   const inOf = (c: Clip) => (isMedia(c) ? Math.round((c.srcIn / c.speed) * p.fps) : 0);
   const fx = (name: string, id: string, cat: string, type: string, params: string) => `<filter><effect><name>${name}</name><effectid>${id}</effectid><effectcategory>${cat}</effectcategory><effecttype>${type}</effecttype><mediatype>${cat === "audio" ? "audio" : "video"}</mediatype>${params}</effect></filter>`;
   const item = (c: Clip, kind: "video" | "audio", ch = 0) => {
-    const s = source(c);
+    const s = source(c, kind === "audio");
     if (!s) return "";
     const a = s.asset, fid = s.baked ? "file-" + c.id : "file-" + c.assetId;
     const len = a?.duration ? Math.max(1, Math.floor(a.duration * p.fps)) : s.baked ? c.duration : total, inn = s.baked ? 0 : inOf(c);

@@ -1,0 +1,7 @@
+// {"name":"Sale sticker","group":"Callouts","seconds":4,"text":"-40%","color":"#ffffff","accent":"#e5352b"}
+const controls = { under: { type: "text", label: "Under it", value: "this week" } };
+const at = (f, a, b, from, to, easing) => interpolate(f, [a, b], [from, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing });
+const out = Easing.out(Easing.cubic), inn = Easing.in(Easing.cubic);
+const Graphic = ({ duration: d, width: W, height: H, text, color, accent, params }) => { const f = useCurrentFrame(), u = Math.min(W, H) / 100, end = at(f, d - 9, d - 1, 1, 0, inn);
+  const pts = Array.from({ length: 40 }, (_, i) => { const a = (i / 40) * Math.PI * 2, r = i % 2 ? 43 : 50; return `${50 + Math.cos(a) * r},${50 + Math.sin(a) * r}`; }).join(" ");
+  return <AbsoluteFill style={{ alignItems: "center", justifyContent: "center", fontFamily: "Inter", color, opacity: end }}><div style={{ position: "relative", width: 56 * u, height: 56 * u, display: "grid", placeContent: "center", textAlign: "center", color, transform: `scale(${at(f, 0, 14, 0, 1, Easing.out(Easing.back(1.5)))}) rotate(${-10 + Math.sin(f / 14) * 3}deg)` }}><svg viewBox="0 0 100 100" style={{ position: "absolute", inset: 0, transform: `rotate(${f * 0.6}deg)` }}><polygon points={pts} fill={accent} /></svg><b style={{ position: "relative", fontFamily: "Anton", fontSize: 18 * u, lineHeight: 1 }}>{text}</b><span style={{ position: "relative", fontSize: 4.4 * u, fontWeight: 700 }}>{params.under}</span></div></AbsoluteFill>; };

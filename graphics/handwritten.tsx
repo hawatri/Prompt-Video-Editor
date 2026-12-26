@@ -1,0 +1,6 @@
+// {"name":"Handwritten note","group":"Titles","seconds":4,"text":"just in time","color":"#ffffff","accent":"#ff6a3d"}
+const controls = { tilt: { type: "number", label: "Tilt", value: -6, min: -20, max: 20, step: 1 } };
+const at = (f, a, b, from, to, easing) => interpolate(f, [a, b], [from, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing });
+const out = Easing.out(Easing.cubic), inn = Easing.in(Easing.cubic);
+const Graphic = ({ duration: d, width: W, height: H, text, color, accent, params }) => { const f = useCurrentFrame(), u = Math.min(W, H) / 100, end = at(f, d - 9, d - 1, 1, 0, inn);
+  return <AbsoluteFill style={{ alignItems: "center", justifyContent: "center", fontFamily: "Inter", color, opacity: end }}><div style={{ position: "relative", fontFamily: "Caveat", fontWeight: 700, fontSize: 20 * u, transform: `rotate(${params.tilt}deg)`, textAlign: "center", lineHeight: 1 }}><div style={{ clipPath: `inset(-20% ${100 - at(f, 2, 30, 0, 104)}% -20% -4%)` }}>{text}</div><svg viewBox="0 0 200 14" style={{ position: "absolute", left: "4%", bottom: "-12%", width: "92%", overflow: "visible" }}><path d="M2 9C50 2 90 13 130 6S180 5 198 8" pathLength="1" fill="none" stroke={accent} strokeWidth="4" strokeLinecap="round" strokeDasharray="1" strokeDashoffset={at(f, 28, 42, 1, 0, out)} /></svg></div></AbsoluteFill>; };

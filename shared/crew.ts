@@ -38,6 +38,11 @@ const ABOUT: Record<string, RegExp> = {
   "Callout designer": /callout|label|lower third|arrow|counter|progress|badge|sticker|point out|name tag/i,
   "Continuity checker": /check|fix|gap|jump|jerk|mistake|clean up|polish|review|black frame/i,
 };
+/** Whose job a single wish is. Undefined when it is about the cut, or nobody in particular. */
+export function roleFor(m: { text: string; cut?: boolean }): string | undefined {
+  if (m.cut || /\b(cut|trim|shorten|longer|shorter|remove|delete|move|swap|replace|earlier|later|speed|slower|faster|split|shot|clip)\b/i.test(m.text)) return undefined;
+  return ["Caption artist", "Sound designer", "Colourist", "Callout designer", "Effects artist", "Motion designer"].find((r) => ABOUT[r].test(m.text));
+}
 /** The specialists for a crew of `size`: the ones the request talks about first, then the usual order. */
 export const pickCrew = (size: number, request: string) => CREW.map((c, i) => ({ c, i, hit: ABOUT[c.role].test(request) })).sort((a, b) => +b.hit - +a.hit || a.i - b.i).slice(0, Math.max(0, Math.min(CREW.length, size - 1))).map((x) => x.c);
 

@@ -1,3 +1,5 @@
+/** @jsxImportSource #ui */
+import { PictureTools, PointerTools } from "./PictureTools.tsx";
 import type { PlayerRef } from "@remotion/player";
 import { ArrowLeftToLine, ArrowRightToLine, Camera, ChevronFirst, ChevronLast, Grid3x3, Maximize, Pause, Play, Repeat, StepBack, StepForward } from "lucide-react";
 import { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
@@ -21,8 +23,10 @@ function useRest(on: boolean) {
   return f;
 }
 
+// What the apps leave free on a 9:16 video: top, right, bottom, left. Rough, commonly quoted values: the apps change them and do not publish them.
+const ZONES: Record<string, { label: string; inset: string }> = { tiktok: { label: "TikTok", inset: "7% 13% 19% 5%" }, reels: { label: "Reels", inset: "12% 12% 20% 5%" }, shorts: { label: "Shorts", inset: "8% 14% 19% 5%" } };
 export function Preview({ onImport, phone }: { onImport: () => void; phone?: boolean }) {
-  const whole = useStore(shown), playing = useStore((s) => s.playing), draftNow = useStore((s) => s.drafts), guides = useStore((s) => s.guides), loop = useStore((s) => s.loop), rate = useStore((s) => s.rate), writer = useStore((s) => CURSOR_COLORS[s.runs.find((r) => r.id === Object.keys(s.drafts).at(-1))?.slot ?? 0]);
+  const whole = useStore(shown), playing = useStore((s) => s.playing), draftNow = useStore((s) => s.drafts), guides = useStore((s) => s.guides), [zone, setZone] = useState(() => localStorage.getItem("zone") ?? "any"), loop = useStore((s) => s.loop), rate = useStore((s) => s.rate), writer = useStore((s) => CURSOR_COLORS[s.runs.find((r) => r.id === Object.keys(s.drafts).at(-1))?.slot ?? 0]);
   // Drawing half-written graphics is the heaviest thing on screen: let cursors and scrolling go first.
   const draftMap = useDeferredValue(draftNow);
   // a graphic being rewritten steps aside while its new version is drawn
@@ -136,27 +140,6 @@ export function Preview({ onImport, phone }: { onImport: () => void; phone?: boo
   const wantLive = still || (known && settled && (!light || (!film0 && p.clips.length < 4))) || drafts.length > 0;
   const rest = useRest(!wantLive && !ready);
 
-  // Drag the selected overlay directly on the picture.
-  const down = (e: React.PointerEvent) => {
-    const f = getFrame(), q = get().project!;
-    const c = q.clips.find((x) => get().selection.length === 1 && x.id === get().selection[0]);
-    if (!c || c.kind === "audio" || f < c.start || f >= clipEnd(c) || q.tracks.find((t) => t.id === c.trackId)?.locked) return void (q.still || togglePlay());
-    if (c.keyframes?.x || c.keyframes?.y) return void togglePlay();
-    const k = q.width / box.w, x0 = e.clientX, y0 = e.clientY, vx = valueAt(c, "x", 0), vy = valueAt(c, "y", 0);
-    let patch: { x: number; y: number } | null = null;
-    const near = (v: number) => (Math.abs(v) < 8 * k ? 0 : Math.round(v));
-    const mv = (ev: PointerEvent) => {
-      if (!patch && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) return;
-      patch = { x: near(vx + (ev.clientX - x0) * k), y: near(vy + (ev.clientY - y0) * k) };
-      preview([{ type: "update", id: c.id, patch }]);
-    };
-    const up = () => {
-      removeEventListener("pointermove", mv); removeEventListener("pointerup", up);
-      if (patch) void edit([{ type: "update", id: c.id, patch }], "Reposition"); else if (!q.still) togglePlay();
-    };
-    addEventListener("pointermove", mv); addEventListener("pointerup", up);
-  };
-
   return (
     <section className="preview" aria-label="Preview">
       <div className="stage" ref={wrap}>
@@ -165,9 +148,9 @@ export function Preview({ onImport, phone }: { onImport: () => void; phone?: boo
           {wantLive ? <div className="live" style={{ visibility: front && !still ? "hidden" : undefined }}><Suspense fallback={null}><Live p={calm} drafts={drafts} bind={bind} rate={rate} loop={loop} /></Suspense></div>
             : !front && !ready && p.clips.length ? <img className="live" alt="" src={`/api/projects/${p.id}/frame/${rest}?w=960&v=${p.updatedAt}`} /> : null}
           <TwoUp />
-          {guides ? <div className="guides"><i /><i /><b /><b /></div> : null}
+          {guides ? (() => { const z = whole.height > whole.width ? ZONES[zone] : undefined; return <div className="guides">{z ? <u style={{ inset: z.inset }} title={`Free of buttons and text in ${z.label}, roughly`} /> : <><i /><i /><b /><b /></>}</div>; })() : null}
           {Object.entries(draftMap).slice(-1).map(([id, d]) => <pre key={id} className="writing" style={{ "--c": writer } as React.CSSProperties}><b>{d.draft?.name ?? "Graphic"}, line {d.lines}</b>{d.tail}</pre>)}
-          {p.clips.length || drafts.length ? <div className="hit" onPointerDown={down} style={{ touchAction: "none" }} /> : <div className="empty">
+          {p.clips.length || drafts.length ? <PictureTools width={box.w} /> : <div className="empty">
             <p>{p.assets.length ? "Your media is ready. Tell the agent what to make, or add clips yourself." : "Drop video, music or images anywhere to begin."}</p>
             {p.assets.length ? null : <button onClick={onImport}>Import media</button>}
           </div>}
@@ -185,9 +168,11 @@ export function Preview({ onImport, phone }: { onImport: () => void; phone?: boo
           <button className="icon" title="Mark out (O)" aria-label="Mark out" onClick={() => run("out")}><ArrowLeftToLine /></button>
         </div>
         <div>
+          <PointerTools />
           <button className={`icon${loop ? " on" : ""}`} aria-pressed={loop} title="Loop (the in/out range, if set)" aria-label="Loop" onClick={() => set({ loop: !loop })}><Repeat /></button>
           <select aria-label="Playback speed" title="Playback speed" value={rate} onChange={(e) => set({ rate: +e.target.value })}>{[...new Set([0.25, 0.5, 1, 1.5, 2, 4, rate])].sort((a, b) => a - b).map((r) => <option key={r} value={r}>{r}×</option>)}</select>
           <button className={`icon${guides ? " on" : ""}`} aria-pressed={guides} title="Safe areas and thirds" aria-label="Guides" onClick={() => set({ guides: !guides })}><Grid3x3 /></button>
+          {guides && whole.height > whole.width ? <select className="zone" aria-label="Safe area of" title="Where the app puts no buttons or text, roughly" value={zone} onChange={(e) => { setZone(e.target.value as typeof zone); localStorage.setItem("zone", e.target.value); }}><option value="any">Any app</option>{Object.entries(ZONES).map(([k, z]) => <option key={k} value={k}>{z.label}</option>)}</select> : null}
           <button className="icon" title="Save this frame as an image" aria-label="Save frame" onClick={() => run("snapshot")}><Camera /></button>
           <button className="icon" title="Full screen (F)" aria-label="Full screen" onClick={() => run("fullscreen")}><Maximize /></button>
           {phone ? null : <PaneButtons pane="preview" />}

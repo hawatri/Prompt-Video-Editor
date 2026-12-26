@@ -1,8 +1,10 @@
-import { AudioLines, Film, Image, Plus, Replace, RotateCw, Scissors, Star, Upload } from "lucide-react";
+/** @jsxImportSource #ui */
+import { AudioLines, Film, Image, Plus, Replace, RotateCw, Scissors, Star, Upload, Video } from "lucide-react";
 import { useState } from "react";
 import type { Asset } from "../../shared/model.ts";
 import { isDub } from "../../shared/dub.ts";
 import { AimPick } from "./Mention.tsx";
+import { run } from "./commands.ts";
 import { addAsset } from "./actions.ts";
 import { isMedia } from "../../shared/model.ts";
 import { Source } from "./Source.tsx";
@@ -21,7 +23,7 @@ export function MediaPanel() {
   return (
     <div className="media">
       {src ? <Source key={src.id} a={src} /> : null}
-      <button onClick={() => chooseFiles()}><Upload />Import files</button>
+      <div className="row2"><button onClick={() => chooseFiles()}><Upload />Import files</button>{p.still ? null : <button title="Screen, camera and microphone" onClick={() => run("recordAll")}><Video />Record</button>}</div>
       {p.assets.length > 3 ? <><input aria-label="Search media" placeholder="Search media" value={q} onChange={(e) => setQ(e.target.value)} /><div className="chips">{["all", "video", "audio", "image"].map((k) => <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>{k[0].toUpperCase() + k.slice(1)}</button>)}</div></> : null}
       {uploads.map((u) => <div key={u.name} className="asset"><span>{u.name}</span><progress value={u.progress} /></div>)}
       {list.map((a) => (

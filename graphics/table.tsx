@@ -1,0 +1,7 @@
+// {"name":"Table","group":"Data","seconds":6,"text":"What it costs","color":"#ffffff","accent":"#ff6a3d"}
+const controls = { rows: { type: "text", label: "Rows, split with ; and ,", value: "Plan, Month, Year; Solo, $9, $90; Team, $24, $240; Studio, $60, $600" } };
+const at = (f, a, b, from, to, easing) => interpolate(f, [a, b], [from, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing });
+const out = Easing.out(Easing.cubic), inn = Easing.in(Easing.cubic);
+const Graphic = ({ duration: d, width: W, height: H, text, color, accent, params }) => { const f = useCurrentFrame(), u = Math.min(W, H) / 100, end = at(f, d - 9, d - 1, 1, 0, inn);
+  const l = params.rows.split(";").map((x) => x.split(",").map((y) => y.trim())).filter((x) => x[0]).slice(0, 9);
+  return <AbsoluteFill style={{ alignItems: "center", justifyContent: "center", fontFamily: "Inter", color, opacity: end }}><div style={{ width: "86%" }}><div style={{ fontSize: 7 * u, fontWeight: 800, marginBottom: 3 * u }}>{text}</div>{l.map((x, i) => <div key={i} style={{ display: "flex", fontSize: 4.6 * u, fontWeight: i ? 500 : 800, color: i ? color : "#141518", background: i ? (i % 2 ? "rgba(18,19,22,.82)" : "rgba(38,40,46,.86)") : accent, padding: `${2 * u}px ${3 * u}px`, transform: `translateX(${at(f, i * 4, i * 4 + 13, -8, 0, out) * u}px)`, opacity: at(f, i * 4, i * 4 + 9, 0, 1) }}>{x.map((y, j) => <span key={j} style={{ flex: j ? 1 : 1.6, textAlign: j ? "right" : "left", fontVariantNumeric: "tabular-nums" }}>{y}</span>)}</div>)}</div></AbsoluteFill>; };

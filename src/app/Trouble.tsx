@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 // Things the person has to know about their files. A warning about saving goes away by itself once it is saved.
 import { CircleAlert, X } from "lucide-react";
 import { get, set, useStore } from "./store.ts";

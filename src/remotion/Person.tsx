@@ -1,19 +1,20 @@
 // The person in a picture clip, cut out with the mask that server/people.ts made. The pixels are the
 // clip's own, so colour and sharpness match what is underneath exactly.
+import { type Picture, gpuDraw, needsGpu, sizeOf, useCube } from "./Gpu.tsx";
 import { Video } from "@remotion/media";
 import { type CSSProperties, useCallback, useLayoutEffect, useRef } from "react";
-import { Sequence, cancelRender, continueRender, delayRender, useRemotionEnvironment, useVideoConfig } from "remotion";
+import { Sequence, cancelRender, continueRender, delayRender, useCurrentFrame, useRemotionEnvironment, useVideoConfig } from "remotion";
 import type { Clip } from "../../shared/model.ts";
 
 export type PersonProps = { mask: string; maskFrom: number };
-type Picture = CanvasImageSource & { width?: number; displayWidth?: number; naturalWidth?: number };
-const sizeOf = (x: any): [number, number] => [x.displayWidth ?? x.naturalWidth ?? x.videoWidth ?? x.width, x.displayHeight ?? x.naturalHeight ?? x.videoHeight ?? x.height];
 const HIDE: CSSProperties = { position: "absolute", width: 8, height: 8, visibility: "hidden" };
 
 /** The mask may start later than the clip does; then it joins in when it is needed. */
 const late = (c: Clip, from: number, fps: number) => Math.max(0, Math.ceil(((from - c.srcIn) / c.speed) * fps - 0.01));
 
-export function Person({ clip: c, src, mask, maskFrom, style }: PersonProps & { clip: Clip; src: string; style: CSSProperties }) {
+export function Person({ clip: c, src, mask, maskFrom, style, base }: PersonProps & { clip: Clip; src: string; style: CSSProperties; base: string }) {
+  const f = useCurrentFrame(), cube = useCube(c, base), graded = needsGpu(c), now = useRef({ c, f, cube });
+  now.current = { c, f, cube };
   const { fps } = useVideoConfig(), wait = late(c, maskFrom, fps), live = !useRemotionEnvironment().isRendering;
   const show = useRef<HTMLCanvasElement>(null), parts = useRef<{ picture?: HTMLCanvasElement; mask?: HTMLCanvasElement }>({});
   const draw = useCallback(() => {
@@ -34,9 +35,12 @@ export function Person({ clip: c, src, mask, maskFrom, style }: PersonProps & { 
   const take = useCallback((frame: Picture) => {
     const [w, h] = sizeOf(frame), k = (parts.current.picture ??= document.createElement("canvas"));
     if (k.width !== w || k.height !== h) { k.width = w; k.height = h; }
-    k.getContext("2d")!.drawImage(frame, 0, 0, w, h);
+    // the same grade and effect as the picture underneath, or the person would stand out from it
+    const x = k.getContext("2d")!, g = now.current;
+    x.globalCompositeOperation = "copy";
+    x.drawImage((graded && gpuDraw(frame, w, h, g.c, g.f, fps, g.cube)) || frame, 0, 0, w, h);
     compose();
-  }, [compose]);
+  }, [compose, graded, fps, cube]);
   const takeMask = useCallback((frame: Picture) => {
     const [W, H] = sizeOf(frame), small = live ? Math.min(1, 420 / Math.max(W, H)) : 1; // while editing, speed matters more than the last bit of edge
     const w = Math.round(W * small), h = Math.round(H * small), k = (parts.current.mask ??= document.createElement("canvas"));

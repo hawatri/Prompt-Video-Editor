@@ -33,7 +33,7 @@ async function size(folder: string, test: (f: string) => boolean = () => true): 
   }
   return n;
 }
-const light = (f: string) => /^m_[a-z0-9]+\.(view\.mp4|mini\.mp4|proxy\.mp4|strip\.jpg|peaks|db|listen\.wav|person\.png|person-\d+-\d+\.mp4)$/.test(f);
+const light = (f: string) => /^m_[a-z0-9]+\.(view\.mp4|mini\.mp4|proxy\.mp4|strip\.jpg|peaks|db|listen\.wav|person\.png|sdr\.mp4|sound-\w+\.m4a|object-[\w-]+\.mp4|person-\d+-\d+\.mp4)$/.test(f);
 
 export async function storage(pid: string) {
   const p = await getProject(pid), media = dir(pid, "media"), used = new Set(p.assets.map((a) => a.id));
@@ -47,17 +47,17 @@ export async function clean(pid: string) {
   const p = await getProject(pid), used = new Set(p.assets.map((a) => a.id)), media = dir(pid, "media");
   if (exporting(pid)) throw new EditError("An export is using these files. Try again when it is done.");
   for (const f of ["cache", "parts"]) await rm(dir(pid, f), { recursive: true, force: true });
-  for (const f of await readdir(media).catch(() => [] as string[])) if (!used.has(f.split(".")[0])) await unlink(path.join(media, f)).catch(() => {});
+  for (const f of await readdir(media).catch(() => [] as string[])) if (!used.has(f.split(".")[0]) && !/^(font|lut)_/.test(f)) await unlink(path.join(media, f)).catch(() => {});
 }
 /** A second project with the same edit, to try another direction. Originals are linked, so it takes little room. */
 export async function duplicateProject(pid: string) {
-  const { id: _id, name, updatedAt: _u, still: _s, from: _f, ...rest } = await getProject(pid);
+  const { id: _id, name, updatedAt: _u, still: _s, from: _f, trial: _t, ...rest } = await getProject(pid);
   if (rest.assets.some((a) => a.status === "processing")) throw new EditError("Some media is still being prepared. Try again in a moment.");
   const p = await createProject(`${name} copy`.slice(0, 80), structuredClone(rest));
   try {
     const originals = new Set(rest.assets.map((a) => a.file));
     for (const f of await readdir(dir(pid, "media")).catch(() => [] as string[])) {
-      if (!rest.assets.some((a) => a.id === f.split(".")[0])) continue;
+      if (!rest.assets.some((a) => a.id === f.split(".")[0]) && !/^(font|lut)_/.test(f)) continue;
       const from = mediaPath(pid, f), to = mediaPath(p.id, f);
       // light copies may be made again in place, so each project needs its own
       if (originals.has(f)) await place(from, to); else await copyFile(from, to, constants.COPYFILE_FICLONE);
@@ -94,7 +94,7 @@ export async function writeGraphics(p: Project) {
 export async function pickFiles(pid: string, role?: "reference") {
   if (process.platform !== "win32") return { supported: false, added: 0 };
   await getProject(pid);
-  const filter = "Media|*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v;*.mts;*.mp3;*.wav;*.m4a;*.aac;*.flac;*.ogg;*.png;*.jpg;*.jpeg;*.webp;*.gif|All files|*.*";
+  const filter = "Media|*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v;*.mts;*.mp3;*.wav;*.m4a;*.aac;*.flac;*.ogg;*.png;*.jpg;*.jpeg;*.webp;*.gif;*.heic;*.heif|All files|*.*";
   const script = `[Console]::OutputEncoding=[Text.Encoding]::UTF8;Add-Type -AssemblyName System.Windows.Forms;$o=New-Object Windows.Forms.Form -Property @{TopMost=$true;ShowInTaskbar=$false;Opacity=0;StartPosition='CenterScreen'};$o.Show();$o.Activate();$d=New-Object Windows.Forms.OpenFileDialog;$d.Multiselect=$true;$d.Title='${role ? "Choose a style reference" : "Import media"}';$d.Filter='${filter}';if($d.ShowDialog($o) -eq 'OK'){$d.FileNames -join [char]10};$o.Close()`;
   const out = (await exec("powershell.exe", ["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", script])).toString("utf8");
   const files = out.split("\n").map((f) => f.trim()).filter((f) => f && existsSync(f));

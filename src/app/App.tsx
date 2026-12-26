@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 import { ChevronRight, Copy, Film, Image, LoaderCircle, Rows3, Settings as Gear, Share, SlidersHorizontal, Sparkles, Trash2, X } from "lucide-react";
 import { type DragEvent, type ReactNode, Suspense, lazy, useEffect, useRef, useState } from "react";
 import type { Project } from "../../shared/model.ts";
@@ -21,7 +22,7 @@ const ago = (t: number) => { const d = new Date(t), days = Math.round((new Date(
 
 function Start() {
   const [list, setList] = useState<Recent[] | null>(null), [q, setQ] = useState(""), [copying, setCopying] = useState<string | null>(null);
-  const [name, setName] = useState(""), [format, setFormat] = useState(0), [fps, setFps] = useState(30);
+  const [name, setName] = useState(""), [format, setFormat] = useState(0), [fps, setFps] = useState(30), [opening, setOpening] = useState(false);
   const load = () => attempt(api<Recent[]>("/projects")).then((l) => setList((old) => l ?? old ?? []));
   useEffect(() => { void load(); }, []);
   // Shorts and openings stay with the video they came from, unless it is gone or somebody is searching.
@@ -49,6 +50,7 @@ function Start() {
         </fieldset>
         <label>Frame rate<select value={fps} onChange={(e) => setFps(+e.target.value)}>{[24, 25, 30, 50, 60].map((f) => <option key={f} value={f}>{f} fps ({(1000 / f).toFixed(1)} ms per frame)</option>)}</select></label>
         <button className="primary">Create</button>
+        <label className="btn">{opening ? "Opening…" : "Open a project file"}<input type="file" accept=".pvproject" hidden disabled={opening} onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; setOpening(true); const r = await attempt(fetch("/api/open", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f }).then(async (x) => { const j = await x.json(); if (!x.ok) throw new Error(j.error); return j as { id: string }; })); setOpening(false); if (r) location.hash = r.id; }} /></label>
       </form>
       <section>
         <header><h2>Recent</h2>{list && list.length > 6 ? <input type="search" aria-label="Search projects" placeholder="Search projects" value={q} onChange={(e) => setQ(e.target.value)} /> : null}<button className="icon" onClick={() => { void loadConfig(); set({ dialog: "settings" }); }}><Gear />Settings</button></header>
@@ -69,6 +71,8 @@ const DeliverPanel = lazy(() => import("./Docks.tsx").then((m) => ({ default: m.
 const Thumbs = lazy(() => import("./Thumbs.tsx"));
 const width = () => document.documentElement.clientWidth;
 
+const RecordBar = lazy(() => import("./Record.tsx").then((m) => ({ default: m.RecordBar })));
+const Board = lazy(() => import("./Board.tsx").then((m) => ({ default: m.Board })));
 /** The right-hand column: what it shows depends on the page. */
 function Side() {
   const w = useStore((s) => (s.project!.still ? "edit" : s.workspace));
@@ -77,7 +81,7 @@ function Side() {
 
 /** Dropping files anywhere, cursors, menus: the same around every layout. */
 function Shell({ className, children }: { className: string; children: ReactNode }) {
-  const [over, setOver] = useState(false), ask = useStore((s) => !solo && s.welcome && !!s.config && !s.config.settings.asked), asked = useRef(false);
+  const recording = useStore((s) => s.recording), [over, setOver] = useState(false), ask = useStore((s) => !solo && s.welcome && !!s.config && !s.config.settings.asked), asked = useRef(false);
   if (ask) asked.current = true;
   useEffect(() => { if (!get().config) void loadConfig(); }, []);
   useEffect(() => { const f = () => setOver(false); addEventListener("dropped", f); return () => removeEventListener("dropped", f); }, []);
@@ -88,6 +92,7 @@ function Shell({ className, children }: { className: string; children: ReactNode
       onDrop={(e) => { if (files(e)) { e.preventDefault(); setOver(false); set({ bin: "media" }); void importFiles([...e.dataTransfer.files]); } }}>
       {children}
       <AgentCursors />
+      {recording ? <Suspense fallback={null}><RecordBar /></Suspense> : null}
       <ContextMenu />
       {asked.current ? <Welcome /> : null}
       {over ? <div className="drop">Drop to import</div> : null}
@@ -104,8 +109,8 @@ function Editor() {
 function Desk({ wide }: { wide: number }) {
   const l = useStore((s) => s.layout), still = useStore((s) => !!s.project!.still), w = useStore((s) => (s.project!.still ? "edit" : s.workspace)), out = useStore((s) => s.out);
   // Smaller windows share columns: first agent + media, then the inspector takes turns with them.
-  const narrow = wide < 1320, tiny = wide < 860, selected = useStore((s) => s.selection.length > 0), page = w === "deliver" || w === "thumbs";
-  const side = !out.side && (page || (l.showSide && (!tiny || selected))), agent = l.showAgent && !out.agent, bin = !out.bin && l.showBin && !(tiny && side);
+  const narrow = wide < 1320, tiny = wide < 860, selected = useStore((s) => s.selection.length > 0), page = w === "deliver" || w === "thumbs", board = w === "board";
+  const side = !board && !out.side && (page || (l.showSide && (!tiny || selected))), agent = l.showAgent && !out.agent, bin = !out.bin && l.showBin && !(tiny && side);
   const shot = l.showPreview && !out.preview, time = !still && l.showTime && !out.time;
   useEffect(() => { if (narrow && !get().out.agent) set({ bin: "agent" }); }, [narrow]);
   const dock = w === "colour" ? 290 : w === "audio" ? 270 : 0, sideW = narrow ? Math.min(l.side, tiny ? 230 : 250) : l.side;
@@ -116,10 +121,10 @@ function Desk({ wide }: { wide: number }) {
       <div className="work">
         <div className="upper">
           {bin ? <><aside className="bin" style={{ width: narrow ? Math.min(l.bin, tiny ? 230 : 270) : l.bin }}><PaneBar pane="bin" title={narrow && !out.agent ? "Agent and media" : undefined} /><Bin agent={narrow && !out.agent} /></aside><Split of="bin" dir={1} /></> : tiny && side && !out.bin ? null : <Rail pane="bin" />}
-          {shot ? <Preview onImport={() => run("import")} /> : <Rail pane="preview" />}
-          {side ? <>{shot ? <Split of="side" dir={-1} /> : null}<aside className="right" style={{ width: page && w === "thumbs" ? Math.max(sideW, tiny ? 260 : 320) : sideW }}><PaneBar pane="side" title={w === "deliver" ? "Export" : w === "thumbs" ? "Thumbnails" : undefined} /><Side /></aside></> : tiny && !out.side && l.showSide ? null : <Rail pane="side" />}
+          {board ? <Suspense fallback={null}><Board /></Suspense> : shot ? <Preview onImport={() => run("import")} /> : <Rail pane="preview" />}
+          {side ? <>{shot ? <Split of="side" dir={-1} /> : null}<aside className="right" style={{ width: page && w === "thumbs" ? Math.max(sideW, tiny ? 260 : 320) : sideW }}><PaneBar pane="side" title={w === "deliver" ? "Export" : w === "thumbs" ? "Thumbnails" : undefined} /><Side /></aside></> : board || (tiny && !out.side && l.showSide) ? null : <Rail pane="side" />}
         </div>
-        {still ? null : time ? <><Split of="time" dir={-1} /><div className="lower" style={shot ? { height: dock || w === "deliver" ? Math.min(l.time, 210) : l.time } : undefined}><TimelinePanel />{out.preview ? null : <Suspense fallback={null}><MasterMeter /></Suspense>}</div></> : <Rail pane="time" row />}
+        {still || board ? null : time ? <><Split of="time" dir={-1} /><div className="lower" style={shot ? { height: dock || w === "deliver" ? Math.min(l.time, 210) : l.time } : undefined}><TimelinePanel />{out.preview ? null : <Suspense fallback={null}><MasterMeter /></Suspense>}</div></> : <Rail pane="time" row />}
         {dock ? <div style={{ height: dock }} className="dockbox"><Suspense fallback={null}>{w === "colour" ? <ColourDock /> : <MixerDock />}</Suspense></div> : null}
       </div>
     </div>
@@ -133,13 +138,13 @@ function Phone() {
   const [tab, setTab] = useState("agent"), first = useRef(true);
   const tabs = ([["agent", "Agent", Sparkles], ["bin", "Media", Film], ["time", "Timeline", Rows3], ["side", still ? "Layers" : "Adjust", SlidersHorizontal], ["thumbs", "Thumbs", Image], ["deliver", "Export", Share]] as const).filter(([id]) => !still || !["time", "thumbs", "deliver"].includes(id));
   // commands that open a page or a list bring its tab forward
-  useEffect(() => { if (w === "thumbs" || w === "deliver") setTab(w); else setTab((t) => (t === "thumbs" || t === "deliver" ? "time" : t)); }, [w]);
+  useEffect(() => { if (w === "thumbs" || w === "deliver" || w === "board") setTab(w); else setTab((t) => (t === "thumbs" || t === "deliver" || t === "board" ? "time" : t)); }, [w]);
   useEffect(() => { if (first.current) { first.current = false; if (bin === "agent") set({ bin: "media" }); } else setTab("bin"); }, [bin]);
   const go = (id: string) => { setTab(id); if (!still) set({ workspace: id === "thumbs" || id === "deliver" ? id : "edit" }); };
   return <Shell className="editor phone">
     <TopBar />
-    <Preview phone onImport={() => run("import")} />
-    <div className="sheet">{tab === "agent" ? <AgentPanel /> : tab === "bin" ? <aside className="bin"><Bin /></aside> : tab === "time" ? <TimelinePanel /> : <aside className="right"><Side /></aside>}</div>
+    {tab === "board" ? null : <Preview phone onImport={() => run("import")} />}
+    <div className="sheet">{tab === "board" ? <Suspense fallback={null}><Board /></Suspense> : tab === "agent" ? <AgentPanel /> : tab === "bin" ? <aside className="bin"><Bin /></aside> : tab === "time" ? <TimelinePanel /> : <aside className="right"><Side /></aside>}</div>
     <nav className="tabbar" role="tablist" aria-label="Tools">{tabs.map(([id, label, Icon]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => go(id)}><Icon />{label}{id === "agent" && working ? <i className="dot live" /> : null}</button>)}</nav>
   </Shell>;
 }

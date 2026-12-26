@@ -1,0 +1,6 @@
+// {"name":"Mask reveal name","group":"Lower thirds","seconds":5,"text":"Maya Chen\nNeuroscientist","color":"#ffffff","accent":"#ffd23f"}
+const at = (f, a, b, from, to, easing) => interpolate(f, [a, b], [from, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing });
+const out = Easing.out(Easing.cubic), inn = Easing.in(Easing.cubic), io = Easing.inOut(Easing.cubic);
+const Graphic = ({ duration: d, width: W, height: H, text, color, accent }) => { const f = useCurrentFrame(), u = Math.min(W, H) / 100, [a, b] = text.split("\n"), k = at(f, 4, 20, 0, 1, io), e = at(f, d - 14, d - 2, 0, 1, inn);
+  return <div style={{ position: "absolute", left: 7 * u, bottom: H * 0.16, fontFamily: "Inter", color }}><div style={{ position: "relative", fontWeight: 800, fontSize: 7 * u, letterSpacing: "-.02em", whiteSpace: "nowrap", textShadow: "0 2px 18px rgba(0,0,0,.45)" }}><div style={{ clipPath: `inset(-20% ${(1 - k) * 100}% -20% ${e * 100}%)` }}>{a}</div><i style={{ position: "absolute", top: "8%", bottom: "8%", width: 0.8 * u, background: accent, left: `${k * 100}%`, opacity: at(f, 18, 24, 1, 0) }} /></div>
+    <div style={{ fontSize: 3.4 * u, fontWeight: 600, opacity: at(f, 14, 26, 0, 0.9) * (1 - e), transform: `translateY(${at(f, 14, 26, u, 0, out)}px)` }}>{b}</div></div>; };

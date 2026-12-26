@@ -17,8 +17,10 @@ for line in sys.stdin:
         ask = json.loads(line)
         with wave.open(ask["wav"]) as w:
             audio = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768
+        # Names and special words: the model leans towards spellings it has just "read".
+        terms = ", ".join(ask.get("terms") or [])[:600]
         # One pass, no retries: on music, crowds or wind the retries take most of the time and only invent words.
-        r = model.transcribe(audio, word_timestamps=True, language=ask.get("language"), condition_on_previous_text=False, fp16=model.device.type == "cuda",
+        r = model.transcribe(audio, word_timestamps=True, language=ask.get("language"), condition_on_previous_text=False, initial_prompt=f"Names and terms: {terms}." if terms else None, fp16=model.device.type == "cuda",
                              temperature=0.0, compression_ratio_threshold=None, logprob_threshold=None, no_speech_threshold=0.6)
         def spoken(s):
             text = s.get("text", "").strip()

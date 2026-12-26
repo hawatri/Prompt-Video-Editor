@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 // The template picker. Every style gets a small drawing of its layout, so no preview videos have to load.
 import { Check, FolderOpen } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";

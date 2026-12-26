@@ -1,0 +1,6 @@
+// {"name":"Rising hearts","group":"Overlays","seconds":5,"text":"","color":"#ffffff","accent":"#ff3b5c"}
+const controls = { count: { type: "number", label: "How many", value: 24, min: 3, max: 80, step: 1 } };
+const at = (f, a, b, from, to, easing) => interpolate(f, [a, b], [from, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing });
+const out = Easing.out(Easing.cubic), inn = Easing.in(Easing.cubic);
+const Graphic = ({ duration: d, width: W, height: H, text, color, accent, params }) => { const f = useCurrentFrame(), u = Math.min(W, H) / 100, end = at(f, d - 9, d - 1, 1, 0, inn);
+  return <AbsoluteFill style={{ overflow: "hidden", opacity: end }}>{Array.from({ length: params.count }, (_, i) => { const r = (n) => random("h" + i + n), t = f - r("t") * d * 0.6, s = (5 + r("s") * 9) * u, y = t * (0.5 + r("v") * 0.7); return t < 0 ? null : <svg key={i} viewBox="0 0 24 22" width={s} style={{ position: "absolute", left: `${8 + r("x") * 84 + Math.sin(t / 12 + i) * 2.4}%`, bottom: `${y - 10}%`, opacity: at(y, 60, 100, 1, 0), transform: `scale(${at(t, 0, 10, 0, 1, Easing.out(Easing.back(1.5)))}) rotate(${Math.sin(t / 15 + i) * 14}deg)` }}><path d="M12 22S0 14 0 6.5A6.4 6.4 0 0 1 12 3.2 6.4 6.4 0 0 1 24 6.5C24 14 12 22 12 22z" fill={i % 4 ? accent : color} /></svg>; })}</AbsoluteFill>; };

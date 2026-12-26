@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { timelineWords } from "../../shared/captions.ts";
 import { speakerColor, speakerName } from "../../shared/model.ts";
@@ -43,11 +44,19 @@ export function TranscriptPanel() {
     setRange(null);
     seek(from);
   };
+  /** Put the cut on the list instead of making it now. */
+  const later = () => {
+    if (!range) return;
+    const from = Math.round(words[a].from), next = words[b + 1]?.from ?? Infinity, to = Math.round(next - words[b].to < p.fps * 0.5 ? next : words[b].to), said = words.slice(a, b + 1).map((w) => w.t).join(" ");
+    void edit([{ type: "mark", mark: { id: "k_" + Math.random().toString(36).slice(2, 8), kind: "change", cut: true, words: said.slice(0, 400), text: "Cut", at: Date.now(), from, to } }], "Plan a cut");
+    setRange(null);
+  };
+  const planned = (p.marks ?? []).filter((m) => m.cut && !m.done);
   return (
     <div className="words" ref={box} tabIndex={0} onKeyDown={(e) => {
       if ((e.key === "Delete" || e.key === "Backspace") && range && fixing === null) { e.preventDefault(); e.stopPropagation(); cut(); }
     }}>
-      <div className="bar"><span className="dim">{range ? `${b - a + 1} word${b > a ? "s" : ""}` : "Drag to select, double-click to correct"}</span><span className="tools">{range ? <><select aria-label="Who says this" title="Say whose words these are" value="" onChange={(e) => void give(e.target.value)}><option value="" disabled>Said by</option>{names.map((s) => <option key={s} value={"=" + s}>{s}</option>)}<option value="+">Somebody new…</option></select><button onClick={cut}>Cut from video</button></> : <><button onClick={() => set({ dialog: "speakers" })}>Speakers</button><button onClick={() => set({ dialog: "cleanup" })}>Clean up</button></>}</span></div>
+      <div className="bar"><span className="dim">{range ? `${b - a + 1} word${b > a ? "s" : ""}` : "Drag to select, double-click to correct"}</span><span className="tools">{range ? <><button title="Puts it on the list that goes to the agents with your next request" onClick={later}>Cut later</button><select aria-label="Who says this" title="Say whose words these are" value="" onChange={(e) => void give(e.target.value)}><option value="" disabled>Said by</option>{names.map((s) => <option key={s} value={"=" + s}>{s}</option>)}<option value="+">Somebody new…</option></select><button onClick={cut}>Cut from video</button></> : <><button onClick={() => set({ dialog: "speakers" })}>Speakers</button><button onClick={() => set({ dialog: "cleanup" })}>Clean up</button></>}</span></div>
       <p>{words.map((w, i) => {
         const gap = i ? (w.from - words[i - 1].to) / p.fps : 0;
         const begins = several && w.who !== undefined && (!i || words[i - 1].who !== w.who || words[i - 1].assetId !== w.assetId);
@@ -56,7 +65,7 @@ export function TranscriptPanel() {
           {gap > 0.5 ? <button className="gap" title="Cut this pause" onClick={() => { void edit([{ type: "cutRange", from: Math.round(words[i - 1].to + p.fps * 0.08), to: Math.round(w.from - p.fps * 0.08) }], "Cut pause"); }}>{gap.toFixed(1)}s</button> : null}
           {fixing === i ? <input autoFocus defaultValue={w.t} size={Math.max(3, w.t.length)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.currentTarget.value = w.t; e.currentTarget.blur(); } }}
             onBlur={(e) => { const t = e.target.value.trim(); setFixing(null); if (t && t !== w.t) void edit([{ type: "word", assetId: w.assetId, index: w.index, text: t }], "Correct word"); }} />
-            : <span className={`w${i >= a && i <= b ? " sel" : ""}${i === now ? " now" : ""}`} onDoubleClick={() => { setRange(null); setFixing(i); }}
+            : <span className={`w${planned.some((m) => w.from >= m.from - 1 && w.to <= m.to + 1) ? " gone" : ""}${i >= a && i <= b ? " sel" : ""}${i === now ? " now" : ""}`} onDoubleClick={() => { setRange(null); setFixing(i); }}
               onPointerDown={(e) => { if (e.shiftKey && range) setRange([range[0], i]); else { dragging.current = true; setRange([i, i]); seek(Math.ceil(w.from)); } }}
               onPointerEnter={() => { if (dragging.current) setRange((r) => (r ? [r[0], i] : [i, i])); }}>{w.t}</span>}{" "}
         </span>;

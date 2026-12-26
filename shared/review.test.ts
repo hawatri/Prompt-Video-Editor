@@ -3,7 +3,7 @@ import test from "node:test";
 import { coverSize, follow, holds, panBox, type Seen } from "./framing.ts";
 import { type Clip, type Project, clipEnd, newProject, valueAt } from "./model.ts";
 import { type Op, applyOps } from "./ops.ts";
-import { review } from "./review.ts";
+import { contrast, review } from "./review.ts";
 
 // 20 words, one a second, each 0.6s long, with a pause after every word but none long enough to matter
 const words = Array.from({ length: 40 }, (_, i) => ({ t: "word" + i, s: i * 0.5 + 0.02, e: i * 0.5 + 0.46 }));
@@ -113,3 +113,20 @@ test("framing follows the speed and the in point of a clip, and survives a trim"
 });
 
 test("holds: calm input is one hold", () => assert.equal(holds([0.5, 0.52, 0.49, 0.51].map((v, t) => ({ t, v })), 0.05).length, 1));
+
+test("a first frame that is still empty is named, one that is not is left alone", () => {
+  const alone = run(clean(), { type: "delete", ids: ["t"] }), q = run(alone, { type: "update", id: "a", patch: { transition: "fade", alone: true, transitionFrames: 15 } }), f = review(q).findings.find((x) => x.rule === "firstframe")!;
+  assert.equal(f.level, "hint");
+  assert.ok(!rules(applyOps(q, f.fix!.ops).project).includes("firstframe"));
+  assert.ok(!rules(run(alone, { type: "update", id: "b", patch: { transition: "fade" } })).includes("firstframe"));
+});
+test("letters in the colour of their box are a fault, readable ones are not", () => {
+  const box = (color?: string) => rules(run(clean(), { type: "update", id: "t", patch: { textStyle: "box", accent: "#ffd23f", color } }));
+  assert.ok(box("#ffe07a").includes("contrast"));
+  assert.ok(!box("#111111").includes("contrast") && !box().includes("contrast"));
+  assert.ok(contrast("#000", "#ffffff") > 20.9);
+});
+test("words under the buttons at the right are a hint, the same words higher up are fine", () => {
+  assert.ok(rules(run(clean(), { type: "update", id: "t", patch: { x: 330, y: 150 } })).includes("buttons"));
+  assert.ok(!rules(run(clean(), { type: "update", id: "t", patch: { x: 200, y: -300 } })).includes("buttons"));
+});

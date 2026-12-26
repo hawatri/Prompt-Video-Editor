@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 // Naming templates and files inside a request, and showing which style is chosen.
 import { LayoutTemplate, X } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
@@ -25,7 +26,7 @@ export function Asked({ text }: { text: string }) {
 
 type Item = { key: string; label: string; note: string; put: string };
 /** A text box where @ or / opens a list of templates, and @ also lists the project's files. */
-export function MentionBox({ value, onText, onSend, box, ...rest }: { value: string; onText: (v: string) => void; onSend?: () => void; box?: RefObject<HTMLTextAreaElement | null>; placeholder: string; "aria-label": string }) {
+export function MentionBox({ value, onText, onSend, onOther, box, ...rest }: { value: string; onText: (v: string) => void; onSend?: () => void; onOther?: () => void; box?: RefObject<HTMLTextAreaElement | null>; placeholder: string; "aria-label": string }) {
   const all = useTemplates(), assets = useStore((s) => s.project!.assets), mine = useRef<HTMLTextAreaElement>(null), ref = box ?? mine;
   const [open, setOpen] = useState<{ from: number; sign: string; q: string } | null>(null), [at, setAt] = useState(0), caret = useRef<number | null>(null);
   useEffect(() => { if (caret.current !== null) { ref.current?.setSelectionRange(caret.current, caret.current); caret.current = null; } }, [value]);
@@ -54,6 +55,7 @@ export function MentionBox({ value, onText, onSend, box, ...rest }: { value: str
           if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); return choose(items[Math.min(at, items.length - 1)]); }
           if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); return setOpen(null); }
         }
+        if (onOther && e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) { e.preventDefault(); return onOther(); }
         if (onSend && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); onSend(); }
       }} /></div>;
 }

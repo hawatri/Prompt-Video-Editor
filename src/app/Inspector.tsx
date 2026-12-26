@@ -1,8 +1,9 @@
+/** @jsxImportSource #ui */
 import { Diamond } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { langName } from "../../shared/scripts.ts";
 import { languagesOf } from "../../shared/translate.ts";
-import { type Animatable, type Clip, NEUTRAL, CAPTION_STYLES, FONTS, TEXT_ANIMATIONS, TEXT_STYLES, TRANSITIONS, clipEnd, isMedia, projectDuration, valueAt } from "../../shared/model.ts";
+import { type Animatable, type Clip, NEUTRAL, CAPTION_ANIMATIONS, CAPTION_STYLES, TEXT_ANIMATIONS, TEXT_STYLES, TRANSITIONS, clipEnd, isMedia, projectDuration, valueAt } from "../../shared/model.ts";
 import { RAMPS } from "../../shared/auto.ts";
 import { rampSlices } from "../../shared/ops.ts";
 import { EFFECTS, LOOKS, NEUTRAL_GRADE, gradeOf, lookFilter } from "../../shared/looks.ts";
@@ -14,6 +15,7 @@ import { coverSize } from "../../shared/framing.ts";
 import { setBehind, slip } from "./actions.ts";
 import { LookFilter } from "../remotion/Look.tsx";
 import { api, attempt, edit, getFrame, preview, seek, set, shown, timecode, useFrame, useStore } from "./store.ts";
+import { Controls, Deep, FontPick, SoundRack, Special } from "./Extras.tsx";
 import { Layers, cutOutSelected } from "./Still.tsx";
 
 function Num({ label, value, step = 1, unit, digits = 2, onSet, extra }: { label: string; value: number; step?: number; unit?: string; digits?: number; onSet: (v: number) => void; extra?: ReactNode }) {
@@ -42,7 +44,7 @@ function Num({ label, value, step = 1, unit, digits = 2, onSet, extra }: { label
   );
 }
 
-const Pick = ({ label, value, options, onSet }: { label: string; value: string; options: readonly string[]; onSet: (v: string) => void }) => (
+export const Pick = ({ label, value, options, onSet }: { label: string; value: string; options: readonly string[]; onSet: (v: string) => void }) => (
   <div className="field"><label><span>{label}</span><select value={value} onChange={(e) => onSet(e.target.value)}>{options.map((o) => <option key={o}>{o}</option>)}</select></label></div>
 );
 
@@ -52,13 +54,16 @@ function Area({ value, onSet, code }: { value: string; onSet: (v: string) => voi
   return <textarea className={code ? "code" : ""} spellCheck={!code} rows={code ? 14 : 3} value={t} onChange={(e) => setT(e.target.value)} onBlur={() => t !== value && onSet(t)} />;
 }
 
-function Animated({ clip: c, prop, label, step, unit, digits, factor = 1 }: { clip: Clip; prop: Animatable; label: string; step: number; unit?: string; digits?: number; factor?: number }) {
+/** Where the still value of a mask setting is kept. */
+const MASK: Partial<Record<Animatable, string>> = { maskX: "x", maskY: "y", maskW: "w", maskH: "h", maskTurn: "turn", maskFeather: "feather" };
+export function Animated({ clip: c, prop, label, step, unit, digits, factor = 1 }: { clip: Clip; prop: Animatable; label: string; step: number; unit?: string; digits?: number; factor?: number }) {
   const f = useFrame(), ks = c.keyframes?.[prop] ?? [];
   const rel = Math.max(0, Math.min(c.duration - 1, f - c.start)), here = ks.find((k) => k.f === rel);
   const keys = (list: typeof ks) => edit([{ type: "update", id: c.id, patch: { keyframes: { ...c.keyframes, [prop]: list } } }], `Animate ${label.toLowerCase()}`);
   const now = valueAt(c, prop, rel);
+  const own = MASK[prop];
   return <Num label={label} value={now * factor} step={step} unit={unit} digits={digits}
-    onSet={(v) => ks.length ? keys([...ks.filter((k) => k !== here), { f: rel, v: v / factor, ease: here?.ease }]) : edit([{ type: "update", id: c.id, patch: { [prop]: v / factor } }], label)}
+    onSet={(v) => own && c.mask && !ks.length ? edit([{ type: "update", id: c.id, patch: { mask: { ...c.mask, [own]: v / factor } } }], `Mask ${label.toLowerCase()}`) : ks.length ? keys([...ks.filter((k) => k !== here), { f: rel, v: v / factor, ease: here?.ease }]) : edit([{ type: "update", id: c.id, patch: { [prop]: v / factor } }], label)}
     extra={<button className={`icon key${here ? " on" : ks.length ? " has" : ""}`} title={here ? "Remove keyframe" : "Add keyframe at the playhead"} aria-label={`${here ? "Remove" : "Add"} ${label} keyframe`}
       onClick={() => keys(here ? ks.filter((k) => k !== here) : [...ks, { f: rel, v: now }])}><Diamond /></button>} />;
 }
@@ -133,15 +138,15 @@ export function Inspector() {
   if (p.still && !cs.length) return <div className="panel"><Layers /></div>;
   if (cs.length !== 1) {
     const many = cs.filter((x) => x.kind !== "audio");
-    return cs.length ? <div className="panel"><h2>{cs.length} clips selected</h2><div className="row2"><button onClick={() => run("group")}>Group</button><button onClick={() => run("ungroup")}>Ungroup</button><button onClick={() => run("saveItem")}>Save to library</button></div>{cs[0].ramp && cs.every((x) => x.ramp === cs[0].ramp) && rampSlices(p, cs[0]).length > 1 ? <Ramp clips={cs} /> : null}{many.length ? <ADJUST clips={many} /> : null}</div> : <ProjectPanel />;
+    return cs.length ? <div className="panel"><h2>{cs.length} clips selected</h2><div className="row2"><button onClick={() => run("group")}>Group</button><button onClick={() => run("ungroup")}>Ungroup</button><button onClick={() => run("saveItem")}>Save to library</button></div>{cs[0].ramp && cs.every((x) => x.ramp === cs[0].ramp) && rampSlices(p, cs[0]).length > 1 ? <Ramp clips={cs} /> : null}{many.length ? <><ADJUST clips={many} /><Deep clips={many} /></> : null}</div> : <ProjectPanel />;
   }
   const c = cs[0], { fps } = p, a = p.assets.find((x) => x.id === c.assetId);
   const up = (patch: Partial<Clip>, label: string) => void edit([{ type: "update", id: c.id, patch }], label);
   const one = (op: Op, label: string) => void edit([op], label);
-  const visual = c.kind !== "audio", sound = (isMedia(c) && !!a?.hasAudio) || c.kind === "nest", words = c.kind === "text" || c.kind === "captions" || (c.kind === "motion" && (c.text !== undefined || c.accent !== undefined));
+  const visual = c.kind !== "audio", sound = (isMedia(c) && !!a?.hasAudio) || c.kind === "nest", words = c.kind === "text" || c.kind === "captions" || (c.kind === "motion" && (c.text !== undefined || c.accent !== undefined || !!c.controls?.length));
   const followed = p.clips.some((x) => x.trackId === c.trackId && x.start === clipEnd(c));
   const touching = p.clips.some((x) => x.trackId === c.trackId && clipEnd(x) === c.start);
-  const tabs = [words && ["text", "Text"], visual && ["video", p.still ? "Look" : "Video"], visual && ["colour", "Colour"], sound && ["audio", "Audio"], !p.still && ["time", "Time"]].filter(Boolean) as [string, string][];
+  const tabs = [words && ["text", c.kind === "motion" ? "Settings" : "Text"], visual && ["video", p.still ? "Look" : "Video"], visual && ["colour", "Colour"], c.kind !== "adjust" && c.kind !== "audio" && c.kind !== "captions" && c.kind !== "nest" && ["fx", "Effects"], sound && ["audio", "Audio"], !p.still && ["time", "Time"]].filter(Boolean) as [string, string][];
   const now = tabs.some(([t]) => t === tab) ? tab : tabs[0][0], cr = c.crop ?? { l: 0, t: 0, r: 0, b: 0 }, m = c.mask;
   const hidden = (c.kind === "video" || c.kind === "image") && c.fit !== "contain" ? coverSize(a, p.width, p.height) : null; // how far the picture reaches past the frame
   const live = (patch: Partial<Clip>) => preview([{ type: "update", id: c.id, patch }]);
@@ -159,14 +164,15 @@ export function Inspector() {
           {c.kind === "motion" ? null : <>
             <Pick label="Style" value={c.textStyle ?? (c.kind === "text" ? "bold" : "highlight")} options={c.kind === "text" ? TEXT_STYLES : CAPTION_STYLES} onSet={(textStyle) => up({ textStyle }, "Text style")} />
             {c.kind === "text" ? <Pick label="Animation" value={c.animation ?? "rise"} options={TEXT_ANIMATIONS} onSet={(animation) => up({ animation }, "Text animation")} />
-              : <Num label="Words" value={c.wordsPerLine ?? 4} digits={0} onSet={(v) => up({ wordsPerLine: Math.max(1, Math.min(12, v)) }, "Words per line")} />}
-            <Pick label="Font" value={c.font ?? (c.kind === "text" ? "Inter" : "Poppins")} options={FONTS} onSet={(font) => up({ font }, "Font")} />
-            <Num label="Size" unit="px" digits={0} step={2} value={c.fontSize ?? Math.min(p.width, p.height) * (c.kind === "text" ? 0.085 : c.textStyle === "single" ? 0.11 : 0.068)} onSet={(v) => up({ fontSize: Math.max(8, v) }, "Text size")} /></>}
+              : <><Pick label="Animation" value={c.animation ?? "line"} options={CAPTION_ANIMATIONS} onSet={(animation) => up({ animation }, "Caption animation")} /><Num label="Words" value={c.wordsPerLine ?? 4} digits={0} onSet={(v) => up({ wordsPerLine: Math.max(1, Math.min(12, v)) }, "Words per line")} /></>}
+            <FontPick value={c.font ?? (c.kind === "text" ? "Inter" : "Poppins")} onSet={(font) => up({ font }, "Font")} />
+            <Num label="Size" unit="px" digits={0} step={2} value={c.fontSize ?? Math.min(p.width, p.height) * (c.kind === "text" ? 0.085 : c.textStyle === "single" ? 0.11 : 0.068)} onSet={(v) => up({ fontSize: Math.max(8, v) }, "Text size")} /><Num label="Spacing" unit="%" digits={0} value={(c.letterSpacing ?? 0) * 100} onSet={(v) => up({ letterSpacing: Math.max(-20, Math.min(100, v)) / 100 }, "Letter spacing")} /></>}
           <Color label="Text" value={c.color ?? "#ffffff"} onSet={(color) => up({ color }, "Text colour")} />
           <Color label="Accent" value={c.accent ?? "#ffd23f"} onSet={(accent) => up({ accent }, "Accent colour")} />
           {c.kind === "motion" ? null : <div className="field"><label><span>Uppercase</span><input type="checkbox" checked={!!c.uppercase} onChange={(e) => up({ uppercase: e.target.checked }, "Uppercase")} /></label></div>}
           {c.kind === "captions" && (c.speakerColors || p.assets.some((a) => a.speakers)) ? <div className="field"><label><span>Speaker colours</span><input type="checkbox" checked={!!c.speakerColors} onChange={(e) => up({ speakerColors: e.target.checked }, "Speaker colours")} /></label></div> : null}
         </section> : null}
+        {now === "text" && c.kind === "motion" ? <Controls c={c} /> : null}
         {now === "video" ? <>
           {c.kind === "adjust" ? <p className="dim">Its colour and blur apply to every layer below while it is on screen.</p> : null}
           <section><h3>Transform</h3>
@@ -176,7 +182,7 @@ export function Inspector() {
             <Animated clip={c} prop="rotation" label="Rotation" unit="°" step={1} digits={1} />
             <Animated clip={c} prop="opacity" label="Opacity" unit="%" step={1} digits={0} factor={100} />
             <div className="row2"><button aria-pressed={!!c.flipX} onClick={() => up({ flipX: !c.flipX }, "Flip")}>Flip H</button><button aria-pressed={!!c.flipY} onClick={() => up({ flipY: !c.flipY }, "Flip")}>Flip V</button><button onClick={() => run("resetFrame")}>Reset</button></div>
-            {c.kind === "video" || c.kind === "image" ? <Pick label="Fit" value={c.fit} options={["cover", "contain"]} onSet={(fit) => up({ fit: fit as Clip["fit"] }, "Fit")} /> : null}
+            {c.kind === "video" || c.kind === "image" ? <Pick label="Fit" value={c.fit === "cover" ? "Fill the frame" : c.bars ? "Whole, blurred bars" : "Whole picture"} options={["Fill the frame", "Whole picture", "Whole, blurred bars"]} onSet={(v) => up({ fit: v === "Fill the frame" ? "cover" : "contain", bars: v === "Whole, blurred bars" ? "blur" : undefined }, "Fit")} /> : null}
             {hidden && hidden.w > 1.02 ? <Animated clip={c} prop="panX" label="Pan X" unit="%" step={1} digits={0} factor={100} /> : null}
             {hidden && hidden.h > 1.02 ? <Animated clip={c} prop="panY" label="Pan Y" unit="%" step={1} digits={0} factor={100} /> : null}
             {hidden && (hidden.w > 1.02 || hidden.h > 1.02) ? <button onClick={() => run("keepIn")}>Keep the person in frame</button> : null}
@@ -184,8 +190,9 @@ export function Inspector() {
           </section>
           <section><h3>Crop</h3>{([["l", "Left"], ["r", "Right"], ["t", "Top"], ["b", "Bottom"]] as const).map(([k, l]) => <div key={k}>{pct(l, cr[k], 0, 95, 0, (v) => ({ crop: { ...cr, [k]: Math.max(0, v) } }))}</div>)}</section>
           <section><h3>Mask</h3>
-            <Pick label="Shape" value={m?.shape ?? "none"} options={["none", "ellipse", "rectangle"]} onSet={(s) => up({ mask: (s === "none" ? null : { ...(m ?? { x: 0, y: 0, w: 0.7, h: 0.5, feather: 0.1, round: 0.1, invert: false }), shape: s }) as Clip["mask"] }, "Mask")} />
-            {m ? <>{pct("Width", m.w, 1, 200, 70, (v) => ({ mask: { ...m, w: v } }))}{pct("Height", m.h, 1, 200, 50, (v) => ({ mask: { ...m, h: v } }))}{pct("X", m.x, -50, 50, 0, (v) => ({ mask: { ...m, x: v } }))}{pct("Y", m.y, -50, 50, 0, (v) => ({ mask: { ...m, y: v } }))}{pct("Feather", m.feather, 0, 100, 10, (v) => ({ mask: { ...m, feather: Math.max(0, v) } }))}
+            <Pick label="Shape" value={m?.shape ?? "none"} options={["none", "ellipse", "rectangle", "line", "band", "star", "heart", ...(m?.shape === "drawn" ? ["drawn"] : [])]} onSet={(s) => up({ mask: (s === "none" ? null : { ...(m ?? { x: 0, y: 0, w: 0.7, h: 0.5, feather: 0.1, round: 0.1, invert: false }), shape: s }) as Clip["mask"] }, "Mask")} />
+            <button onClick={() => set({ pointer: "mask" })}>Draw your own shape</button>
+            {m ? <><Animated clip={c} prop="maskW" label="Width" unit="%" step={1} digits={0} factor={100} /><Animated clip={c} prop="maskH" label="Height" unit="%" step={1} digits={0} factor={100} /><Animated clip={c} prop="maskX" label="X" unit="%" step={1} digits={1} factor={100} /><Animated clip={c} prop="maskY" label="Y" unit="%" step={1} digits={1} factor={100} /><Animated clip={c} prop="maskTurn" label="Turn" unit="°" step={1} digits={0} /><Animated clip={c} prop="maskFeather" label="Feather" unit="%" step={1} digits={0} factor={100} />
               {m.shape === "rectangle" ? pct("Corners", m.round, 0, 100, 10, (v) => ({ mask: { ...m, round: Math.max(0, v) } })) : null}<label className="check"><input type="checkbox" checked={m.invert} onChange={(e) => up({ mask: { ...m, invert: e.target.checked } }, "Invert mask")} />Invert</label></> : null}
           </section>
           {c.kind === "video" || c.kind === "image" ? <section><h3>Green screen</h3>
@@ -201,10 +208,12 @@ export function Inspector() {
           {visual && c.kind !== "adjust" ? <section><h3>Outline</h3><Num label="Width" unit="px" digits={0} value={c.outline ?? 0} onSet={(v) => up({ outline: Math.max(0, Math.min(60, v)) }, "Outline")} />{c.outline ? <Color label="Colour" value={c.outlineColor ?? "#ffffff"} onSet={(outlineColor) => up({ outlineColor }, "Outline colour")} /> : null}</section> : null}
           {c.kind === "motion" ? <section><h3>Graphic code</h3><Area code value={c.code ?? ""} onSet={(code) => up({ code }, "Edit graphic")} /></section> : null}
         </> : null}
-        {now === "colour" ? <ADJUST clips={[c]} /> : null}
+        {now === "colour" ? <><ADJUST clips={[c]} /><Deep clips={[c]} /></> : null}
+        {now === "fx" ? <Special c={c} /> : null}
         {now === "audio" ? <><section><h3>Level</h3><Animated clip={c} prop="volume" label="Volume" unit="%" step={1} digits={0} factor={100} /></section>
-          <section><h3>Clean up and effects</h3><div className="chips">{COMMANDS.filter((x) => x.id.startsWith("snd_")).map((x) => <button key={x.id} onClick={() => run(x.id)}>{x.label}</button>)}</div></section>
-          <section><h3>Mix</h3><div className="row2"><button onClick={() => run("duck")}>Lower music under speech</button>{c.kind === "video" ? <button onClick={() => run("detach")}>Detach audio</button> : <button onClick={() => run("beats")}>Markers on beats</button>}</div></section>
+          {isMedia(c) ? <SoundRack c={c} /> : null}
+          <section><h3>Made into a new file</h3><div className="chips">{COMMANDS.filter((x) => x.id.startsWith("snd_")).map((x) => <button key={x.id} onClick={() => run(x.id)}>{x.label}</button>)}</div></section>
+          <section><h3>Mix</h3><div className="row2"><button onClick={() => run("duck")}>Lower music under speech</button>{c.kind === "video" ? <button onClick={() => run("detach")}>Detach audio</button> : <><button onClick={() => run("fitMusic")}>Fit to the picture</button><button onClick={() => run("beats")}>Markers on beats</button></>}</div></section>
           {a?.credit ? <section><h3>Source</h3><p className="dim">By {a.credit.creator}. {a.credit.license}. <a href={a.credit.url} target="_blank" rel="noreferrer">Original page</a></p></section> : null}</> : null}
         {now === "time" ? <><section><h3>Timing</h3>
           <Num label="Start" unit="s" digits={3} step={1 / fps} value={c.start / fps} onSet={(v) => one({ type: "move", ids: [c.id], delta: Math.round(v * fps) - c.start }, "Move")} />
@@ -249,6 +258,7 @@ function ProjectPanel() {
         <Pick label="Frame rate" value={String(p.fps)} options={[...new Set([String(p.fps), "24", "25", "30", "50", "60"])]} onSet={(f) => { const s = getFrame() / p.fps; void edit([{ type: "project", patch: { fps: +f } }], "Frame rate").then(() => seek(s * +f)); }} />
         <p className="dim">Length {p.clips.length ? timecode(projectDuration(p), p.fps, true) : "0:00"}. One frame is {(1000 / p.fps).toFixed(1)} ms; use 60 fps for finer cuts.</p>
       </section>
+      <section><h3>Names and terms</h3><textarea key={p.id} rows={2} aria-label="Names and terms the transcript should know" placeholder="Names, brands and special words, separated by commas" defaultValue={(p.terms ?? []).join(", ")} onBlur={(e) => { const terms = e.target.value.split(/[,\n]/).map((x) => x.trim()).filter(Boolean); if (terms.join() !== (p.terms ?? []).join()) void edit([{ type: "project", patch: { terms } }], "Names and terms"); }} /><p className="dim">Speech recognition spells these right from the next transcript on.</p></section>
       <section><h3>Quick actions</h3><div className="chips">{["text", "captions", "adjust", "elements", "sounds", "marker", "gaps", "record", "duck", "palette", "keys"].map((id) => <button key={id} onClick={() => run(id)}>{COMMANDS.find((c) => c.id === id)!.label.replace("…", "")}</button>)}</div></section>
       <p className="dim">Select a clip to see its video, colour, audio and timing controls.</p>
     </div>

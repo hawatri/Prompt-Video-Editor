@@ -1,0 +1,8 @@
+// {"name":"Film frame","group":"Overlays","seconds":6,"text":"","color":"#0d0d0d","accent":"#f4efe2"}
+const controls = { look: { type: "choice", label: "Frame", value: "strip", options: ["strip", "instant photo", "round corners"] } };
+const at = (f, a, b, from, to, easing) => interpolate(f, [a, b], [from, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing });
+const out = Easing.out(Easing.cubic), inn = Easing.in(Easing.cubic), io = Easing.inOut(Easing.cubic);
+const Graphic = ({ fps, width: W, height: H, text, color, accent, params }) => { const f = useCurrentFrame(), u = Math.min(W, H) / 100, j = (random(Math.floor(f / 3)) - 0.5) * 0.4 * u;
+  if (params.look === "instant photo") return <AbsoluteFill style={{ border: `${5 * u}px solid ${accent}`, borderBottomWidth: 18 * u, boxSizing: "border-box", boxShadow: "inset 0 0 2em rgba(0,0,0,.5)" }}><div style={{ position: "absolute", left: 0, right: 0, bottom: -14 * u, textAlign: "center", fontFamily: "Caveat", fontWeight: 700, fontSize: 9 * u, color }}>{text}</div></AbsoluteFill>;
+  if (params.look === "round corners") return <AbsoluteFill style={{ boxShadow: `0 0 0 ${20 * u}px ${color}`, inset: 3 * u, width: "auto", height: "auto", borderRadius: 6 * u }} />;
+  return <AbsoluteFill style={{ transform: `translateY(${j}px)` }}>{["left", "right"].map((s) => <div key={s} style={{ position: "absolute", top: -10 * u, bottom: -10 * u, [s]: 0, width: 9 * u, background: color }}>{Array.from({ length: Math.ceil(H / (8 * u)) + 4 }, (_, i) => <i key={i} style={{ position: "absolute", left: 2.6 * u, top: i * 8 * u, width: 3.8 * u, height: 5 * u, borderRadius: 0.8 * u, background: accent, opacity: 0.9 }} />)}</div>)}</AbsoluteFill>; };

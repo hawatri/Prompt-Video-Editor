@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 // The whole video in one thin strip. Drag the window in it to get around a long timeline.
 import { type RefObject, useEffect, useRef } from "react";
 import { type Project, projectDuration } from "../../shared/model.ts";

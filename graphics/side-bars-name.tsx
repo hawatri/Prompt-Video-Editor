@@ -1,0 +1,6 @@
+// {"name":"Side bars name","group":"Lower thirds","seconds":5,"text":"Jonas Weber\nHead of Design","color":"#111111","accent":"#ff6a3d"}
+const controls = { side: { type: "choice", label: "Side", value: "left", options: ["left", "right"] } };
+const at = (f, a, b, from, to, easing) => interpolate(f, [a, b], [from, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing });
+const out = Easing.out(Easing.cubic), inn = Easing.in(Easing.cubic), io = Easing.inOut(Easing.cubic);
+const Graphic = ({ duration: d, width: W, height: H, text, color, accent, params }) => { const f = useCurrentFrame(), u = Math.min(W, H) / 100, l = text.split("\n"), r = params.side === "right";
+  return <div style={{ position: "absolute", [r ? "right" : "left"]: 0, bottom: H * 0.17, fontFamily: "Inter" }}>{l.map((t, i) => { const k = at(f, i * 5, i * 5 + 16, 0, 1, out) * at(f, d - 12 + i * 2, d - 2, 1, 0, inn); return <div key={i} style={{ width: "fit-content", marginLeft: r ? "auto" : 0, background: i ? accent : "#fff", color: i ? "#fff" : color, fontWeight: i ? 600 : 800, fontSize: (i ? 3.4 : 6) * u, padding: `${0.9 * u}px ${3 * u}px ${0.9 * u}px ${7 * u}px`, transform: `translateX(${(k - 1) * (r ? -105 : 105)}%)`, whiteSpace: "nowrap" }}>{t}</div>; })}</div>; };

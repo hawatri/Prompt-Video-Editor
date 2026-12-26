@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 import { ArrowUp, Check, CircleAlert, Film, LoaderCircle, Play, Plus, Square, X } from "lucide-react";
 import { type DragEvent, memo, useEffect, useMemo, useRef, useState } from "react";
 import { FIRST_EDIT, MEMES, MOST_AGENTS, pickCrew, taskOf } from "../../shared/crew.ts";
@@ -6,6 +7,7 @@ import { CURSOR_COLORS } from "../../shared/cursor.ts";
 import { AIMS, type Asset, clipEnd } from "../../shared/model.ts";
 import { AimPick, Asked, MentionBox, TemplateButton } from "./Mention.tsx";
 import { ModelPick } from "./Settings.tsx";
+import { ChangeList, Proposal, Queue, openChanges } from "./Marks.tsx";
 import { type Run, api, attempt, chooseFiles, edit, get, getFrame, importFiles, notify, saveExport, set, timecode, useFrame, useStore } from "./store.ts";
 
 const IDEAS = ["Make a rough cut: keep the best takes and remove the pauses", "Add captions with the spoken word highlighted", "Tighten the pacing, it feels slow", "Cut the shots to the beat of the music", "Design an animated title for the first 2 seconds"];
@@ -49,6 +51,7 @@ const Card = memo(({ run, kids }: { run: Run; kids: Run[] }) => {
       <p className="ask"><Asked text={run.prompt} /></p>
       {kids.length ? <div className="crew">{kids.map((k) => <div key={k.id} data-run={k.id}><Member run={k} /></div>)}</div> : null}
       <Log run={run} />
+      {run.home ? <Proposal run={run} /> : null}
       {run.status === "stopped" ? <p className="dim">{run.interrupted ? "Stopped when the editor closed. What it did until then is kept." : "Stopped"}</p> : null}
       <footer>
         {busy ? <><Dot run={team.find((r) => r.status === "running")!} /><span className="dim">{busy > 1 ? `${busy} agents are working` : `${team.find((r) => r.status === "running")!.name ?? "Editor"} is working`}</span><button onClick={() => attempt(api(`/runs/${run.id}/stop`, {}))}><Square />Stop{busy > 1 ? " all" : ""}</button></>
@@ -103,9 +106,10 @@ export function AgentPanel() {
   const names = pickCrew(size, text).map((c) => `${MEMES[c.role][0]} (${MEMES[c.role][1]})`).join(", ");
   const compose = useStore((s) => s.compose), box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { if (compose) { setText(compose); set({ compose: "" }); box.current?.focus(); } }, [compose]);
+  const marks = useStore((s) => (s.root ?? s.project!).marks), waiting = openChanges(marks), working = useStore((s) => s.runs.some((r) => r.status === "running" && !r.guest && !r.home)), [when, setWhen] = useState<"instead" | "next">(() => (localStorage.getItem("whileBusy") === "next" ? "next" : "instead")), [first1, setFirst1] = useState(false);
   const still = !!p.still, auto = useStore((s) => s.config?.settings.export.auto);
-  const send = async () => {
-    if (!text.trim() || busy) return;
+  const send = async (how = when) => {
+    if ((!text.trim() && !waiting.length) || busy) return;
     stick.current = true;
     if (get().uploads.length) {
       setBusy("Sends when the import finishes");
@@ -113,9 +117,10 @@ export function AgentPanel() {
     }
     if (!get().project!.assets.some((a) => !a.role) && !get().project!.clips.length && hasRef) { setBusy(null); return notify("Add your own clips too. The reference only shows the style."); }
     setBusy("Starting the agents");
-    const r = await attempt(api<Run>(`/projects/${p.id}/prompt`, { prompt: text.trim(), agents, context: context() }));
+    const r = await attempt(api<Run & { waiting?: string }>(`/projects/${p.id}/prompt`, { prompt: text.trim(), agents, context: context(), marks: waiting.map((m) => m.id), propose: first1, when: working && !first1 ? how : "now" }));
     setBusy(null);
-    if (r) { setText(""); if (!get().runs.some((x) => x.id === r.id)) set({ runs: [...get().runs, r] }); }
+    // Only what was sent leaves the box: the next message may have been started in the meantime.
+    if (r) { setText((now) => (now.startsWith(text) ? now.slice(text.length).trimStart() : now)); setFirst1(false); if (r.id && !get().runs.some((x) => x.id === r.id)) set({ runs: [...get().runs, r] }); }
   };
   return <>
     <div className="runs" ref={list} onScroll={(e) => { const t = e.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 40; }}>
@@ -125,15 +130,18 @@ export function AgentPanel() {
       </div></>}
     </div>
     <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+      <Queue /><ChangeList />
       {cards.length && !still ? <Sources big={false} /> : null}
       <div className="chiprow"><Chip />{still || !cards.length ? null : <TemplateButton small />}</div>
-      <MentionBox box={box} aria-label="Tell the agents what to edit" placeholder={still ? "Tell the designer what to change" : "What should the agents do? Type @ to use a template or name a file"} value={text} onText={setText} onSend={() => void send()} />
+      <MentionBox box={box} aria-label="Tell the agents what to edit" placeholder={still ? "Tell the designer what to change" : "What should the agents do? Type @ to use a template or name a file"} value={text} onText={setText} onSend={() => void send()} onOther={() => void send(when === "instead" ? "next" : "instead")} />
+      {working && !first1 ? <label className="when dim" title="Ctrl+Enter does the other thing">While they work, Enter <select value={when} onChange={(e) => { const v = e.target.value as typeof when; setWhen(v); localStorage.setItem("whileBusy", v); }}><option value="instead">redirects them</option><option value="next">waits its turn</option></select></label> : null}
       {busy ? <span className="dim">{busy}…</span> : <span className="dim" title={names}>{size === 1 ? (agents === "auto" ? "Chill Guy, who brings in others if needed" : "Chill Guy does everything") : `Gigachad (lead editor), ${names}`}</span>}
       {still || auto === undefined ? null : <label className="check when" title="Saves the whole video each time the agents finish. Format and quality are chosen on the Deliver page"><input type="checkbox" checked={auto} onChange={(e) => void saveExport({ auto: e.target.checked })} />Export when done</label>}
+      {still || !p.clips.length ? null : <label className="check when" title="An agent works on a copy. You compare its changes and tick the ones you want"><input type="checkbox" checked={first1} onChange={(e) => setFirst1(e.target.checked)} />Show me the changes first</label>}
       <div>{still ? null : <select aria-label="How many agents" title={`Auto: a crew of ${FIRST_EDIT} for the first edit, then as many as each change needs. Or choose the number yourself. More agents use more of your plan or credit.`} value={agents} onChange={(e) => { setAgents(e.target.value); localStorage.setItem("agents", e.target.value); }}>
         <option value="auto">Auto</option>{Array.from({ length: MOST_AGENTS }, (_, i) => <option key={i} value={i + 1}>{i + 1} agent{i ? "s" : ""}</option>)}</select>}
         <ModelPick />
-        <button className="primary" disabled={!text.trim() || !!busy} aria-label="Send">{uploading && busy ? <LoaderCircle className="spin" /> : <ArrowUp />}</button></div>
+        <button className="primary" disabled={(!text.trim() && !waiting.length) || !!busy} aria-label="Send">{uploading && busy ? <LoaderCircle className="spin" /> : <ArrowUp />}</button></div>
     </form>
   </>;
 }

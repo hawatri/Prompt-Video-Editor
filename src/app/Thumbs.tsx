@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 // Thumbnails: made by the agents or by hand, each one a small project of its own that belongs to the video.
 import { Download, ImagePlus, LoaderCircle, Pencil, Sparkles, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";

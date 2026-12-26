@@ -1,9 +1,20 @@
+import { type Card, MOST_CARDS, tidyCard } from "./canvas.ts";
 import { AIMS, type Aim, BLENDS } from "./model.ts";
 import { LOOKS } from "./looks.ts";
 import { isLang, mergeSegments } from "./translate.ts";
+import { FX, FX_NAMES } from "./fx.ts";
+import { HUES, type Hue, INPUTS } from "./cube.ts";
+import { HIDES, MOST_AREAS } from "./areas.ts";
+import { LOTTIE_MOST } from "./lottie.ts";
+import { type Quad, sound } from "./pin.ts";
+import { tidySound } from "./sound.ts";
+import { paramsOf } from "./controls.ts";
+import type { Mark } from "./marks.ts";
+import type { Shot } from "./board.ts";
+import type { Font } from "./model.ts";
 import {
   type Angle, type Animatable, type Asset, type Clip, type Keyframe, type Project, type Segment, type Speaker, type Track, type Word,
-  allClips, clipEnd, hasSource, inner, isMedia, mainTrack, nestLength, sourceTime, trackKindFor, uid,
+  type Sheet, allClips, clipEnd, hasSource, inner, isMedia, mainTrack, nestLength, sourceTime, trackKindFor, uid,
 } from "./model.ts";
 
 export type Op =
@@ -30,6 +41,7 @@ export type Op =
   | { type: "editMarker"; id: string; patch: { frame?: number; name?: string; color?: string } | null }
   | { type: "range"; in: number | null; out: number | null }
   | { type: "addAsset"; asset: Asset }
+  | { type: "sheet"; do: "add" | "open" | "rename" | "remove"; id: string; name?: string; width?: number; height?: number; empty?: boolean } // several timelines in one project
   | { type: "timeline"; from: Pick<Project, "tracks" | "clips" | "markers" | "width" | "height" | "fps"> } // the whole timeline of another version of this video
   | { type: "moveTrack"; id: string; by: 1 | -1 }
   | { type: "words"; assetId: string; words: Word[] }
@@ -43,10 +55,15 @@ export type Op =
   | { type: "track"; id: string; patch: Partial<Track> }
   | { type: "addTrack"; kind: Track["kind"]; name?: string; id?: string }
   | { type: "deleteTrack"; id: string }
-  | { type: "project"; patch: Partial<Pick<Project, "name" | "fps" | "width" | "height" | "templates">> }
+  | { type: "project"; patch: Partial<Pick<Project, "name" | "fps" | "width" | "height" | "templates" | "terms" | "brand">> }
   | { type: "word"; assetId: string; index: number; text: string }
   | { type: "speakers"; assetId: string; names?: Speaker[]; who?: [from: number, to: number, speaker: number | null][] } // who says words from..to (both included), by index
   | { type: "deleteAsset"; id: string }
+  | { type: "mark"; mark: Mark } // new, or the same id again to change it
+  | { type: "unmark"; ids: string[] }
+  | { type: "card"; id: string; patch: Partial<Card> | null } // the free board: new when the id is new, null takes it off
+  | { type: "shot"; id: string; patch?: Partial<Shot> | null; at?: number } // plan: new when the id is new, null takes it out, at moves it
+  | { type: "font"; font: Font | null; name?: string } // null with a name takes a font out
   | { type: "assetRole"; id: string; role: "reference" | null; aim?: Aim | null };
 
 export class EditError extends Error {}
@@ -68,8 +85,12 @@ export function maxDuration(p: Project, c: Clip): number {
   return Math.max(1, Math.floor(((a.duration - c.srcIn) / c.speed) * p.fps + 0.02));
 }
 
+/** The path of a pinned clip keeps step when its length changes. */
+const stretch = (c: Clip, r: number) => { if (c.corners?.path) c.corners = { ...c.corners, path: c.corners.path.map(([f, q]) => [f * r, q] as [number, Quad]) }; };
 const shiftKeyframes = (c: Clip, by: number) => {
-  if (!c.keyframes || by === 0) return;
+  if (by === 0) return;
+  if (c.corners?.path) c.corners = { ...c.corners, path: c.corners.path.map(([f, q]) => [f - by, q] as [number, Quad]) };
+  if (!c.keyframes) return;
   // Bake the value at the new clip start so trimming never changes the look of what remains.
   c.keyframes = structuredClone(c.keyframes);
   for (const k of Object.values(c.keyframes) as Keyframe[][]) for (const x of k) x.f -= by;
@@ -252,7 +273,20 @@ function checkClip(p: Project, c: Clip) {
     if (c[k]!.length !== 3 || c[k]!.some((v) => !Number.isFinite(v))) fail(`${k} needs three numbers`);
     c[k] = c[k]!.map((v) => Math.min(1, Math.max(-1, v))) as [number, number, number];
   }
-  if (c.behind !== undefined) { if (c.behind && c.kind !== "audio" && c.kind !== "adjust") c.behind = true; else delete c.behind; }
+  for (const k of ["fxAmount", "motionBlur"] as const) if (c[k] !== undefined) { if (!Number.isFinite(c[k])) fail(`${k} must be a number`); c[k] = Math.min(1, Math.max(0, c[k]!)); }
+  if (c.fx !== undefined) { if (!c.fx || c.fx === "none") delete c.fx; else if (!(c.fx in FX)) fail(`No effect "${c.fx}". Available: ${FX_NAMES.join(", ")}`); }
+  if (c.input !== undefined) { if (!c.input || c.input === "none") delete c.input; else if (!(c.input in INPUTS)) fail(`No camera profile "${c.input}". Available: ${Object.keys(INPUTS).join(", ")}`); }
+  if (c.lut) c.lut = { file: String(c.lut.file).replace(/[^\w.-]/g, ""), name: String(c.lut.name).slice(0, 80), strength: Math.min(1, Math.max(0, Number(c.lut.strength) || 0)) };
+  if (c.hsl) for (const [k, v] of Object.entries(c.hsl)) { if (!(k in HUES) || v.length !== 3 || v.some((x) => !Number.isFinite(x))) fail(`${k} needs a hue, a saturation and a lightness`); c.hsl[k as Hue] = v.map((x) => Math.min(1, Math.max(-1, x))) as [number, number, number]; }
+  if (c.curves) for (const [k, v] of Object.entries(c.curves)) if (!Array.isArray(v) || v.length > 16 || v.some((q) => q.length !== 2 || q.some((x) => !(x >= 0 && x <= 1)))) fail(`The ${k} curve needs points between 0 and 1`);
+  if (c.areas) { c.areas = c.areas.slice(0, MOST_AREAS); if (c.areas.some((a) => ![a.x, a.y, a.w, a.h].every(Number.isFinite) || !HIDES.includes(a.how))) fail("An area needs x, y, width and height"); if (!c.areas.length) delete c.areas; }
+  if (c.corners) { if (c.kind === "audio" || c.kind === "adjust" || c.kind === "captions") delete c.corners; else { if (!sound(c.corners.q) || c.corners.path?.some(([f, q]) => !Number.isFinite(f) || !sound(q))) fail("The four corners must go round once, without crossing"); if (c.corners.path && !c.corners.path.length) delete c.corners.path; } }
+  if (c.lottie !== undefined && (c.kind !== "motion" || typeof c.lottie !== "string" || c.lottie.length > LOTTIE_MOST)) delete c.lottie;
+  if (c.sound !== undefined) { const s = tidySound(c.sound); if (s) c.sound = s; else delete c.sound; }
+  if (c.bars !== undefined && c.bars !== "blur") delete c.bars;
+  if (c.params) { const own = paramsOf(c.controls, c.params); c.params = Object.fromEntries(Object.keys(c.params).filter((k) => k in own).map((k) => [k, own[k]])); }
+  if (c.keyframes) for (const l of Object.values(c.keyframes)) for (const k of l ?? []) if (Array.isArray(k.ease) && (k.ease.length !== 4 || k.ease.some((x) => !Number.isFinite(x)))) fail("An own easing curve needs four numbers");
+  if (c.behind !== undefined) { if (c.behind && c.kind !== "audio" && c.kind !== "adjust") c.behind = true; else { delete c.behind; delete c.behindOf; } }
   if (c.lang !== undefined && (c.kind !== "captions" || !c.lang)) delete c.lang;
   if (c.lang && !isLang(c.lang)) fail(`"${c.lang}" is not a language code`);
   if (c.crop) for (const k of ["l", "t", "r", "b"] as const) c.crop[k] = Math.min(0.95, Math.max(0, Number(c.crop[k]) || 0));
@@ -508,6 +542,7 @@ function applyOne(p: Project, op: Op): string[] {
       const dur = Math.max(1, Math.round(c.duration * ratio));
       c.speed = speed;
       if (c.keyframes) for (const k of Object.values(c.keyframes)) for (const x of k) x.f = Math.round(x.f * ratio);
+      stretch(c, ratio);
       if (op.ripple) {
         const d = c.start + dur - old;
         if (d > 0) insertGap(p, old, d, c.id, c.trackId);
@@ -521,6 +556,7 @@ function applyOne(p: Project, op: Op): string[] {
       for (const s of sound) {
         const n: Clip = { ...s.first, start: c.start, duration: c.duration, srcIn: s.src, speed };
         if (n.keyframes) for (const k of Object.values(n.keyframes)) for (const x of k) x.f = Math.round(x.f * ratio);
+        stretch(n, ratio);
         delete n.ramp;
         p.clips.push(n);
         checkClip(p, n);
@@ -657,7 +693,7 @@ function applyOne(p: Project, op: Op): string[] {
       if (!c.nest) return fail("This is not a nested clip");
       const q = inner(p, c), whole = Math.round(c.srcIn * p.fps) + c.duration >= nestLength(c), ids: string[] = [];
       for (const o of op.ops) {
-        if (["project", "range", "marker", "editMarker", "deleteAsset", "assetRole"].includes(o.type)) fail("Do this on the main timeline");
+        if (["project", "range", "marker", "editMarker", "deleteAsset", "assetRole", "mark", "unmark", "shot", "card", "font"].includes(o.type)) fail("Do this on the main timeline");
         ids.push(...applyOne(q, o));
       }
       c.nest = { tracks: q.tracks, clips: q.clips.sort((a, b) => a.start - b.start) };
@@ -755,15 +791,46 @@ function applyOne(p: Project, op: Op): string[] {
       p.clips = p.clips.filter((c) => c.trackId !== op.id);
       return [];
     }
+    case "sheet": {
+      const now = p.sheet ?? { id: "main", name: "Main" }, others = p.sheets ?? [], name = (op.name ?? "").trim().slice(0, 40), put = (): Sheet => ({ ...now, tracks: p.tracks, clips: p.clips, width: p.width, height: p.height, fps: p.fps, ...(p.markers ? { markers: p.markers } : {}) });
+      const one = () => others.find((s) => s.id === op.id) ?? fail("No such timeline");
+      if (op.do === "add") {
+        if (others.length >= 11) fail("A project holds up to 12 timelines");
+        if (op.id === now.id || others.some((s) => s.id === op.id)) fail("That timeline exists already");
+        const old = structuredClone(put());
+        p.sheets = [...others, old]; p.sheet = { id: op.id, name: name || `Timeline ${others.length + 2}` };
+        if (op.empty) { p.clips = []; delete p.markers; }
+        // Links by id must stay inside one timeline, so the clips of the new one get names of their own.
+        const ids = new Map(p.clips.map((c) => [c.id, uid("c")])), groups = new Map<string, string>(), g = (x?: string) => (x === undefined ? undefined : groups.get(x) ?? (groups.set(x, uid("g")), groups.get(x)!));
+        for (const c of p.clips) { c.id = ids.get(c.id)!; if (c.groupId) c.groupId = g(c.groupId); if (c.link) c.link = g(c.link); if (c.ramp) c.ramp = g(c.ramp); }
+        for (const k of ["width", "height"] as const) if (op[k] !== undefined) p[k] = Math.max(16, Math.min(7680, Math.round(int(op[k]!, k) / 2) * 2));
+        if (old.width !== p.width || old.height !== p.height) for (const c of p.clips) refit(c, p.width / old.width, p.height / old.height, Math.min(p.width, p.height) / Math.min(old.width, old.height));
+        p.inPoint = null; p.outPoint = null;
+        return p.clips.map((c) => c.id);
+      }
+      if (op.do === "rename") { if (!name) fail("Give it a name"); if (op.id === now.id) p.sheet = { ...now, name }; else p.sheets = others.map((s) => (s.id === op.id ? { ...s, name } : s)); return []; }
+      if (op.do === "remove") { one(); p.sheets = others.filter((s) => s.id !== op.id); if (!p.sheets.length) delete p.sheets; return []; }
+      const to = one();
+      p.sheets = others.map((s) => (s.id === op.id ? put() : s));
+      Object.assign(p, { tracks: to.tracks, clips: to.clips, width: to.width, height: to.height, fps: to.fps, sheet: { id: to.id, name: to.name }, inPoint: null, outPoint: null });
+      if (to.markers) p.markers = to.markers; else delete p.markers;
+      // media may have gone while this one waited
+      p.clips = p.clips.filter((c) => !c.assetId || p.assets.some((a) => a.id === c.assetId));
+      for (const c of p.clips) checkClip(p, c);
+      return [];
+    }
     case "project": {
       const { fps, width, height, name } = op.patch;
       if (name) p.name = name;
       if (op.patch.templates) { const t = [...new Set(op.patch.templates.filter((x) => typeof x === "string" && /^[\w-]{1,64}$/.test(x)))].slice(0, 3); if (t.length) p.templates = t; else delete p.templates; }
+      if (op.patch.terms) { p.terms = [...new Set(op.patch.terms.map((x) => String(x).trim().slice(0, 60)).filter(Boolean))].slice(0, 200); if (!p.terms.length) delete p.terms; }
+      if (op.patch.brand !== undefined) { if (op.patch.brand) p.brand = String(op.patch.brand).slice(0, 40); else delete p.brand; }
       for (const [k, v] of [["width", width], ["height", height]] as const)
         if (v !== undefined) p[k] = Math.max(16, Math.min(7680, Math.round(int(v, k) / 2) * 2));
       if (fps !== undefined && fps !== p.fps) {
         if (!(fps >= 1 && fps <= 120)) fail("fps must be between 1 and 120");
         const r = fps / p.fps;
+        if (p.marks) p.marks = p.marks.map((m) => ({ ...m, from: Math.round(m.from * r), to: Math.round(m.to * r) }));
         for (const c of allClips(p.clips)) {
           const e = Math.round(clipEnd(c) * r);
           c.start = Math.round(c.start * r);
@@ -772,6 +839,7 @@ function applyOne(p: Project, op: Op): string[] {
           c.fadeOut = Math.round(c.fadeOut * r);
           if (c.nest && c.transitionFrames) c.transitionFrames = Math.round(c.transitionFrames * r);
           if (c.keyframes) for (const k of Object.values(c.keyframes)) for (const x of k) x.f = Math.round(x.f * r);
+          stretch(c, r);
         }
         for (const m of p.markers ?? []) m.frame = Math.round(m.frame * r);
         if (p.inPoint != null) p.inPoint = Math.round(p.inPoint * r);
@@ -797,9 +865,41 @@ function applyOne(p: Project, op: Op): string[] {
       }
       return [];
     }
+    case "mark": {
+      const m = op.mark;
+      if (!m.id || !Number.isFinite(m.from) || !Number.isFinite(m.to)) fail("A mark needs a time");
+      const clean: Mark = { ...m, text: String(m.text ?? "").slice(0, 4000), from: Math.max(0, int(Math.min(m.from, m.to))), to: Math.max(0, int(Math.max(m.from, m.to))) };
+      p.marks = p.marks?.some((x) => x.id === m.id) ? p.marks.map((x) => (x.id === m.id ? clean : x)) : [...(p.marks ?? []), clean].slice(-300);
+      return [];
+    }
+    case "unmark": p.marks = (p.marks ?? []).filter((m) => !op.ids.includes(m.id)); return [];
+    case "card": {
+      const l = p.cards ?? [], i = l.findIndex((c) => c.id === op.id);
+      if (op.patch === null) { p.cards = l.filter((c) => c.id !== op.id).map((c) => (c.to?.includes(op.id) ? tidyCard({ ...c, to: c.to.filter((x) => x !== op.id) }) : c)); if (!p.cards.length) delete p.cards; return []; }
+      const c = tidyCard({ ...(l[i] ?? {}), ...op.patch, id: op.id } as Card);
+      if (c.kind === "media" && !p.assets.some((a) => a.id === c.assetId)) fail("That file is not in this project");
+      if (i < 0 && l.length >= MOST_CARDS) fail(`The board holds up to ${MOST_CARDS} cards`);
+      p.cards = i < 0 ? [...l, c] : l.map((x, j) => (j === i ? c : x));
+      return [];
+    }
+    case "shot": {
+      const l = [...(p.board ?? [])], i = l.findIndex((s) => s.id === op.id);
+      if (op.patch === null) { p.board = l.filter((s) => s.id !== op.id); return []; }
+      const s: Shot = { ...(l[i] ?? { note: "", seconds: 3 }), ...(op.patch ?? {}), id: op.id };
+      if (!(s.seconds > 0)) fail("A shot needs a length");
+      if (i >= 0) l.splice(i, 1);
+      l.splice(op.at === undefined ? (i >= 0 ? i : l.length) : Math.max(0, int(op.at)), 0, s);
+      p.board = l.slice(0, 300);
+      return [];
+    }
+    case "font": {
+      const name = op.font?.name ?? op.name;
+      p.fonts = [...(p.fonts ?? []).filter((f) => f.name !== name), ...(op.font ? [op.font] : [])];
+      return [];
+    }
     case "assetRole": {
       const a = p.assets.find((x) => x.id === op.id) ?? fail("No such media");
-      if (op.role && allClips(p.clips).some((c) => c.assetId === op.id)) fail(`"${a.name}" is already used in the video. Take it off the timeline first.`);
+      if (op.role && [p.clips, ...(p.sheets ?? []).map((s) => s.clips)].some((l) => allClips(l).some((c) => c.assetId === op.id))) fail(`"${a.name}" is already used in the video. Take it off the timeline first.`);
       if (op.role) a.role = op.role; else { delete a.role; delete a.aim; }
       if (op.role && op.aim !== undefined) { if (op.aim && op.aim in AIMS) a.aim = op.aim; else delete a.aim; }
       return [];
@@ -811,6 +911,8 @@ function applyOne(p: Project, op: Op): string[] {
         return c.assetId !== op.id && (!c.nest || c.nest.clips.length > 0);
       });
       p.clips = drop(p.clips);
+      if (p.sheets) p.sheets = p.sheets.map((s) => ({ ...s, clips: drop(s.clips) }));
+      if (p.cards) { const gone = new Set(p.cards.filter((c) => c.assetId === op.id).map((c) => c.id)); if (gone.size) p.cards = p.cards.filter((c) => !gone.has(c.id)).map((c) => (c.to?.some((x) => gone.has(x)) ? tidyCard({ ...c, to: c.to.filter((x) => !gone.has(x)) }) : c)); }
       for (const c of p.clips) if (c.nest) checkClip(p, c);
       for (const c of allClips(p.clips)) if (c.angles) { c.angles = c.angles.filter((a) => a.assetId !== op.id); if (c.angles.length < 2) delete c.angles; }
       return [];
@@ -829,4 +931,12 @@ export function applyOps(project: Project, ops: Op[], quick = false): { project:
   p.clips.sort((a, b) => a.start - b.start);
   p.updatedAt = Date.now();
   return { project: p, ids };
+}
+/** Another shape of the frame: places keep their share of it, words and small pictures their size. */
+function refit(c: Clip, kx: number, ky: number, size: number) {
+  c.x = Math.round(c.x * kx); c.y = Math.round(c.y * ky);
+  if (c.fontSize) c.fontSize = Math.round(c.fontSize * size);
+  for (const [k, by] of [["x", kx], ["y", ky]] as const) if (c.keyframes?.[k]) c.keyframes[k] = c.keyframes[k]!.map((q) => ({ ...q, v: Math.round(q.v * by) }));
+  delete c.panX; delete c.panY;
+  if (c.keyframes) { delete c.keyframes.panX; delete c.keyframes.panY; if (!Object.keys(c.keyframes).length) delete c.keyframes; }
 }

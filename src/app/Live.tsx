@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 import { Player, type PlayerRef } from "@remotion/player";
 import { useMemo } from "react";
 import { type Clip, type Project, projectDuration, range } from "../../shared/model.ts";

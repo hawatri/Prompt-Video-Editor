@@ -1,3 +1,4 @@
+/** @jsxImportSource #ui */
 // Who is speaking: find the voices, name them, colour their captions, and let multicam cameras follow them.
 import { LoaderCircle, Play } from "lucide-react";
 import { useMemo, useState } from "react";

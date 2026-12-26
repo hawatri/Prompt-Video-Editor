@@ -1,4 +1,7 @@
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { renderHdr } from "./hdr.ts";
+import { soundsDone, soundsPending } from "./sounds.ts";
+import { type FileCheck, checkFile } from "./quality.ts";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, statfs, utimes, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { cpus } from "node:os";
@@ -11,7 +14,7 @@ import { pauseCache, pieceKey, soundKey } from "./cache.ts";
 import { exec } from "./media.ts";
 import { handOff } from "./handoff.ts";
 import { peopleDone, peoplePending } from "./people.ts";
-import { toEdl, toSrt } from "../shared/interchange.ts";
+import { toEdl, toSrt, toVtt } from "../shared/interchange.ts";
 import { ROOT, dir, emit, getProject } from "./store.ts";
 import { plain, readSafe, replaceFile, swap } from "./safe.ts";
 import { kept } from "./web.ts";
@@ -100,6 +103,7 @@ export type Export = {
   left?: number; // seconds to go, once there is something to judge by
   reused?: number; // 0..1, how much of the picture came from earlier exports
   size?: number; at?: number;
+  check?: FileCheck; // what a look at the finished file found
   options?: ExportOptions; // how it was asked for, to start it again
 };
 const exportsByProject = new Map<string, Export[]>();
@@ -145,10 +149,10 @@ export async function allExports(pid: string): Promise<Export[]> {
 
 export const FORMATS = {
   mp4: { ext: "mp4", codec: "h264" }, hevc: { ext: "mp4", codec: "h265" }, webm: { ext: "webm", codec: "vp9" }, prores: { ext: "mov", codec: "prores" }, alpha: { ext: "mov", codec: "prores" },
-  gif: { ext: "gif", codec: "gif" }, wav: { ext: "wav", codec: "wav" }, mp3: { ext: "mp3", codec: "mp3" },
+  hdr: { ext: "mp4", codec: "h265" }, gif: { ext: "gif", codec: "gif" }, wav: { ext: "wav", codec: "wav" }, mp3: { ext: "mp3", codec: "mp3" },
 } as const;
-export type Format = keyof typeof FORMATS | "srt" | "edl" | "premiere" | "resolve";
-export type ExportOptions = { format: Format; quality: "draft" | "good" | "best"; scale: number; fps?: number; range: boolean; captions: boolean; level?: boolean; lang?: string }; // lang: subtitles in a translation
+export type Format = keyof typeof FORMATS | "srt" | "vtt" | "edl" | "premiere" | "resolve" | "finalcut" | "capcut";
+export type ExportOptions = { format: Format; quality: "draft" | "good" | "best"; scale: number; fps?: number; range: boolean; captions: boolean; level?: boolean; looks?: boolean; lang?: string }; // lang: subtitles in a translation
 /** Is an export of this project using its kept pieces right now? */
 export const exporting = (pid: string) => listExports(pid).some((x) => x.status === "running");
 
@@ -176,6 +180,11 @@ export async function levelling(wav: string): Promise<string[]> {
   return ["-af", `volume=${Math.min(20, -14 - now).toFixed(2)}dB,alimiter=limit=0.84:level=false:latency=true,aresample=48000`];
 }
 
+/** Bytes an export may take, on the safe side. */
+function roughSize(p: Project, o: ExportOptions): number {
+  const s = projectDuration(p) / p.fps, px = p.width * p.height * o.scale ** 2 * p.fps;
+  return s * px * (({ prores: 0.55, alpha: 1.1, mp4: 0.035, hevc: 0.03, hdr: 1.2, webm: 0.03, gif: 0.2 } as Record<string, number>)[o.format] ?? 0) + s * 200_000;
+}
 type Signal = ReturnType<typeof makeCancelSignal>["cancelSignal"];
 type Tick = (progress: number, stage: string) => void;
 
@@ -258,8 +267,8 @@ export async function startExport(project: Project, o: ExportOptions, auto = fal
   await earlier(project.id);
   const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
   const safe = project.name.replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, 60) || "video";
-  const handoff = o.format === "premiere" || o.format === "resolve";
-  const x: Export = { id: uid("x"), name: handoff ? `${safe} for ${o.format === "premiere" ? "Premiere" : "Resolve"} ${stamp}` : `${safe} ${stamp}${o.format === "srt" && o.lang ? `.${o.lang}` : ""}${{ hevc: " H265", prores: " ProRes", alpha: " transparent" }[o.format as string] ?? ""}.${o.format in FORMATS ? FORMATS[o.format as "mp4"].ext : o.format}`, status: "running", progress: 0, stage: "Preparing", folder: handoff, at: Date.now(), options: o, ...(auto ? { auto } : {}) };
+  const PROGRAMS: Partial<Record<Format, string>> = { premiere: "Premiere", resolve: "Resolve", finalcut: "Final Cut", capcut: "CapCut" }, handoff = o.format in PROGRAMS;
+  const x: Export = { id: uid("x"), name: handoff ? `${safe} for ${PROGRAMS[o.format]} ${stamp}` : `${safe} ${stamp}${(o.format === "srt" || o.format === "vtt") && o.lang ? `.${o.lang}` : ""}${{ hevc: " H265", prores: " ProRes", alpha: " transparent", hdr: " HDR" }[o.format as string] ?? ""}.${o.format in FORMATS ? FORMATS[o.format as "mp4"].ext : o.format}`, status: "running", progress: 0, stage: "Preparing", folder: handoff, at: Date.now(), options: o, ...(auto ? { auto } : {}) };
   // two in the same second (a double click, or one by hand while one starts by itself) must not share a file
   for (let i = 2, n = x.name; listExports(project.id).some((y) => y.name === x.name); i++) x.name = n.replace(/(\.\w+)?$/, (e) => ` ${i}${e}`);
   exportsByProject.set(project.id, [x, ...listExports(project.id)]);
@@ -270,7 +279,7 @@ export async function startExport(project: Project, o: ExportOptions, auto = fal
   const tick: Tick = (progress, stage) => { x.progress = progress; x.stage = stage; if (stage !== "Rendering") first = null; else first ??= { at: Date.now(), progress };
     const gone = first ? progress - first.progress : 0; x.left = first && gone > 0.03 ? Math.round(((Date.now() - first.at) / 1000 / gone) * (1 - progress)) : undefined; if (Date.now() - last > 250) { last = Date.now(); send(); } };
   const { cancelSignal, cancel } = makeCancelSignal();
-  let stopped = false;
+  let stopped = false, hdrNotes: string[] = [];
   cancels.set(x.id, () => { stopped = true; cancel(); });
   send();
   const t0 = Date.now(), out = dir(project.id, "exports", x.name);
@@ -279,17 +288,27 @@ export async function startExport(project: Project, o: ExportOptions, auto = fal
   const resume = pauseCache(); // the export gets the whole machine
   void (async () => {
     await mkdir(dir(project.id, "exports"), { recursive: true });
+    const disk = await statfs(dir(project.id)).catch(() => null), need = roughSize(project, o);
+    if (disk && disk.bavail * disk.bsize < need * 1.3 + 3e8) throw new Error(`Not enough room on the disk: about ${Math.ceil((need * 1.3 + 3e8) / 1e9)} GB is needed, ${(disk.bavail * disk.bsize / 1e9).toFixed(1)} GB is free`);
+    if (o.format in FORMATS && soundsPending(project)) { tick(0, "Preparing sound"); await soundsDone(project.id, () => stopped); if (stopped) throw new Error("Cancelled"); const now = await getProject(project.id); project = { ...project, assets: project.assets.map((a) => ({ ...a, sounds: now.assets.find((x) => x.id === a.id)?.sounds })) }; }
     if (o.format in FORMATS && peoplePending(project)) { tick(0, "Cutting out the person"); await peopleDone(project.id, 3_600_000, () => stopped); if (stopped) throw new Error("Cancelled"); const now = await getProject(project.id); project = { ...project, assets: project.assets.map((a) => ({ ...a, people: now.assets.find((x) => x.id === a.id)?.people })) }; }
     if (o.format === "srt") await replaceFile(out, "\ufeff" + toSrt(project, o.lang));
+    else if (o.format === "vtt") await replaceFile(out, toVtt(project, o.lang));
     else if (o.format === "edl") await replaceFile(out, toEdl(project));
-    else if (handoff) { const to = await passing(); await handOff(project, to, tick, cancelSignal, () => stopped, out); await swap(to, out); }
+    else if (handoff) { const to = await passing(); await handOff(project, to, tick, cancelSignal, () => stopped, out, o.format === "finalcut" ? "fcpxml" : o.format === "capcut" ? "capcut" : "xml", !!o.looks); await swap(to, out); }
     else {
       const folder = dir(project.id, "parts"), keep = o.format === "mp4" || o.format === "hevc" ? { folder, note: (n: number) => { x.reused = n; } } : undefined;
-      const whole = ["mp4", "hevc", "prores", "alpha"].includes(o.format), to = whole ? out : await passing(), used = await renderVideo(project, to, o, tick, cancelSignal, keep);
+      const whole = ["mp4", "hevc", "prores", "alpha"].includes(o.format), to = whole ? out : await passing();
+      if (o.format === "hdr") {
+        const shown = o.captions ? project : { ...project, clips: project.clips.filter((c) => c.kind !== "captions") }, [from, end] = o.range ? range(shown) : [0, projectDuration(shown)];
+        hdrNotes = await renderHdr(shown, to, { from, to: end, scale: o.scale, quality: o.quality, gpu: await gpuEncodes(), level: async (f) => (o.level ? levelling(f) : []) }, (over, f) => renderVideo(over, f, { ...o, format: "alpha", captions: true }, (n, s) => tick(n * 0.85, s === "Finishing" ? "Rendering" : s), cancelSignal), tick, () => stopped);
+      }
+      const used = o.format === "hdr" ? undefined : await renderVideo(project, to, o, tick, cancelSignal, keep);
       if (!whole) await swap(to, out);
       if (keep && used && listExports(project.id).filter((y) => y.status === "running").length === 1) await tidy(folder, used);
     }
     if (!handoff) x.size = (await stat(out)).size;
+    if (["mp4", "hevc", "webm", "prores", "hdr"].includes(o.format)) { tick(0.99, "Checking the file"); const [a, b] = o.range ? range(project) : [0, projectDuration(project)]; x.check = await checkFile(out, project, a, b).catch((e) => { console.warn("Could not check the export:", e.message); return undefined; }); if (hdrNotes.length) x.check = { ...(x.check ?? { ok: true }), ok: false, notes: [...hdrNotes, ...(x.check?.notes ?? [])] }; }
     Object.assign(x, { left: undefined, at: Date.now(), status: "done", progress: 1, stage: "Done", seconds: Math.max(1, Math.round((Date.now() - t0) / 1000)) });
   })().catch((e) => {
     Object.assign(x, stopped ? { status: "cancelled", stage: "Cancelled" } : { status: "error", stage: "Failed", error: plain(e, "a file of this export").slice(0, 600) });

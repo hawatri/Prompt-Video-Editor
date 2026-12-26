@@ -1,0 +1,6 @@
+// {"name":"3D picture card","group":"3D","seconds":5,"text":"","color":"#ffffff","accent":"#ff6a3d"}
+const controls = { picture: { type: "image", label: "Picture", value: "" }, tilt: { type: "number", label: "Tilt", value: 28, min: 0, max: 70 }, round: { type: "number", label: "Corners", value: 4, min: 0, max: 20 } };
+const at = (f, a, b, from, to, easing) => interpolate(f, [a, b], [from, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing });
+const out = Easing.out(Easing.cubic), inn = Easing.in(Easing.cubic);
+const Graphic = ({ duration: d, width: W, height: H, text, color, accent, params }) => { const f = useCurrentFrame(), u = Math.min(W, H) / 100, end = at(f, d - 9, d - 1, 1, 0, inn);
+  return <AbsoluteFill style={{ perspective: 170 * u, alignItems: "center", justifyContent: "center", opacity: end }}><div style={{ width: 62 * u, height: 62 * u, borderRadius: params.round * u, overflow: "hidden", background: accent, transform: `translateY(${at(f, 0, 24, 40, 0, out) * u}px) rotateY(${at(f, 0, d, -params.tilt, params.tilt)}deg) rotateX(${at(f, 0, d, params.tilt * 0.35, -params.tilt * 0.15)}deg)`, opacity: at(f, 0, 10, 0, 1), boxShadow: `0 ${4 * u}px ${12 * u}px rgba(0,0,0,.45)` }}>{params.picture ? <Img src={params.picture} style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : null}</div></AbsoluteFill>; };

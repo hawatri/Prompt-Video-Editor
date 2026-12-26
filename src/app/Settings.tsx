@@ -1,4 +1,6 @@
+/** @jsxImportSource #ui */
 // Which AI edits, and the owner's own keys. Keys go to this computer's settings file and never come back.
+import { LANGS, lang } from "./ui/lang.ts";
 import { Check, LoaderCircle, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Taste } from "./Taste.tsx";
@@ -59,6 +61,20 @@ export function Welcome() {
     <div className="end"><button className="primary" disabled={!e?.ready} onClick={() => { void saveConfig({ asked: true }); setOk(true); set({ welcome: false }); }}>Start editing</button></div></div></div>;
 }
 
+/** Models that run on this computer. */
+function Models() {
+  const [l, setL] = useState<{ id: string; label: string; mb: number; license: string; ready: boolean }[]>([]), [busy, setBusy] = useState(""), load = () => attempt(api<typeof l>("/models/local")).then((r) => r && setL(r));
+  useEffect(() => { void load(); }, []);
+  return <section><h3>Models on this computer</h3>{l.map((m) => <div key={m.id} className="keyrow"><span>{m.label}<small className="dim"> {m.mb} MB, {m.license}</small></span>{m.ready ? <em><Check />Installed</em> : <button disabled={!!busy} onClick={async () => { setBusy(m.id); await attempt(api(`/models/local/${m.id}`, {})); setBusy(""); void load(); }}>{busy === m.id ? "Downloading…" : "Install"}</button>}</div>)}</section>;
+}
+/** The door for the person's own AI programs. */
+function Guests() {
+  const g = useStore((s) => s.config!.settings.guests), url = `${location.origin}/mcp/guest/${g.key}`, copy = (t: string) => void navigator.clipboard?.writeText(t).then(() => notify("Copied"));
+  const lines: [string, string][] = [["Claude Code", `claude mcp add --transport http video-editor ${url}`], ["Codex", `codex mcp add video-editor --url ${url}`], ["Other programs", url]];
+  return <section><h3>Your own AI programs</h3><label className="check"><input type="checkbox" checked={g.on} onChange={(e) => void saveConfig({ guests: e.target.checked })} />Let my own AI work in the editor</label>
+    {g.on ? <><p className="dim">Run one of these once. The program can then open your projects, edit and export; you see its cursor and can undo what it did. Only programs on this computer can connect, and only with this key.</p>{lines.map(([l, t]) => <div key={l} className="copyline"><b>{l}</b><code>{t}</code><button onClick={() => copy(t)}>Copy</button></div>)}<button className="quiet" onClick={() => void saveConfig({ guests: "new" })}>Make a new key</button></> : <p className="dim">For Claude Code, Codex and other programs that speak MCP. Off, nothing can connect.</p>}</section>;
+}
+
 export default function SettingsDialog() {
   const c = useStore((s) => s.config);
   useEffect(() => { void loadConfig(); }, []);
@@ -69,6 +85,10 @@ export default function SettingsDialog() {
       {c.settings.engine === "api" && c.settings.provider === "openai" ? null : <KeyField id="openai" label="OpenAI" />}{c.settings.engine === "api" && c.settings.provider === "google" ? null : <KeyField id="google" label="Google Gemini" />}</section>
     <section><h3>Stock footage and sounds</h3><p className="dim">Works without keys from Wikimedia Commons. These free keys open much larger libraries.</p>
       <KeyField id="pexels" label="Pexels" note="Free at pexels.com/api" /><KeyField id="pixabay" label="Pixabay" note="Free at pixabay.com/api/docs" /><KeyField id="freesound" label="Freesound" note="Free at freesound.org/apiv2/apply" /></section>
-    <section><h3>This device</h3><label className="line"><span>Light mode</span><select value={c.settings.light} onChange={(e) => void attempt(saveConfig({ light: e.target.value }))}><option value="auto">Automatic</option><option value="on">Always on</option><option value="off">Off</option></select></label>
+    <section><h3>Video and music by AI, posting</h3><p className="dim">Only used when you press the button for it. Each service bills your key.</p><KeyField id="fal" label="fal.ai" note="Video and music models, fal.ai/dashboard/keys" /><KeyField id="uploadpost" label="Upload-Post" note="Posts to several places, upload-post.com" /></section>
+    <Models />
+    <section><h3>Names and terms</h3><p className="dim">Words that speech recognition should know in every project, separated by commas.</p><textarea rows={2} aria-label="Names and terms" defaultValue={c.settings.terms.join(", ")} onBlur={(e) => void saveConfig({ terms: e.target.value.split(/[,\n]/) })} /></section>
+    <Guests />
+    <section><h3>This device</h3><label className="line"><span>Language</span><select value={lang} onChange={(e) => { localStorage.setItem("lang", e.target.value); location.reload(); }}>{Object.entries(LANGS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label><label className="line"><span>Light mode</span><select value={c.settings.light} onChange={(e) => void attempt(saveConfig({ light: e.target.value }))}><option value="auto">Automatic</option><option value="on">Always on</option><option value="off">Off</option></select></label>
       <p className="dim">Light mode only plays finished video and never draws layers live, for phones and older laptops.</p></section></> : <p className="dim">Loading…</p>}</div>;
 }

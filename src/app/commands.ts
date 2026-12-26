@@ -1,5 +1,7 @@
 // Every action in one list. The menus, right-click menu, command search, shortcut
 // sheet and keyboard all read from here, so nothing can exist in one and not another.
+import { needModel } from "./PictureTools.tsx";
+import { MIDDLE } from "../../shared/pin.ts";
 import { ANIMATIONS, LAYOUTS, animation, beatFrames, duck, soundOffset } from "../../shared/auto.ts";
 import { fromSrt } from "../../shared/interchange.ts";
 import { gradeOf } from "../../shared/looks.ts";
@@ -9,7 +11,7 @@ import { keyFrames } from "./ClipParts.tsx";
 import { multicamAt, toCamera } from "./Angles.tsx";
 import * as act from "./actions.ts";
 import { PANES, type Pane } from "./link.ts";
-import { saveExport, goInside, type Workspace, stillFrame, bringBack, detach, api, ask, chooseFiles, edit, get, getFrame, importFiles, notify, player, redo, seek, set, setLayout, undo, working } from "./store.ts";
+import { saveExport, goInside, type Workspace, stillFrame, bringBack, detach, api, attempt, ask, chooseFiles, edit, get, getFrame, importFiles, notify, player, redo, seek, set, setLayout, undo, working } from "./store.ts";
 
 export type Command = { id: string; label: string; menu: string; key?: string; run: () => unknown; when?: () => boolean; sep?: boolean };
 const P = () => get().project!;
@@ -87,22 +89,27 @@ async function record() {
     const f = getFrame();
     if (f > at && t0) lead = Math.max(0, (performance.now() - t0) / 1000 - (f - at) / fps); else requestAnimationFrame(watch);
   };
-  r.onstart = () => { t0 = performance.now(); };
+  // A microphone can need a second to wake up. The film waits for it, or the voice would land too early.
+  r.onstart = () => {
+    if (recorder !== r || r.state !== "recording") return;
+    t0 = performance.now();
+    set({ recording: true });
+    player.current?.play();
+    watch();
+  };
   r.ondataavailable = (e) => parts.push(e.data);
   r.onstop = async () => {
     recorder = null;
     set({ recording: false });
     player.current?.pause();
     stream.getTracks().forEach((t) => t.stop());
+    if (!parts.some((p) => p.size)) return notify("Nothing was recorded: it was stopped before the microphone was ready.", true);
     const [a] = await importFiles([new File(parts, `Voice-over ${new Date().toLocaleTimeString().replace(/:/g, ".")}.webm`)]);
     if (!a) return;
     const srcIn = Math.min(lead, Math.max(0, a.duration - 0.1));
     set({ selection: await edit([{ type: "add", clip: { id: uid("c"), kind: "audio", assetId: a.id, trackId: "A1", start: at, srcIn, duration: Math.max(1, Math.floor((a.duration - srcIn) * fps)) } }], "Voice-over") });
   };
   r.start();
-  set({ recording: true });
-  player.current?.play();
-  watch();
 }
 const page = (w: Workspace) => () => set({ workspace: w, ...(w === "audio" ? { bin: "sounds" } : {}) });
 const jump = (dir: 1 | -1) => { const f = getFrame(), ms = (P().markers ?? []).map((m) => m.frame), t = dir > 0 ? ms.find((m) => m > f) : ms.filter((m) => m < f).at(-1); if (t !== undefined) seek(t); };
@@ -135,6 +142,15 @@ export const COMMANDS: Command[] = [
   { id: "openings", label: "Try other openings…", menu: "File", when: () => !P().still && P().from?.kind !== "short" && P().clips.length > 0, run: () => set({ dialog: "openings" }) },
   { id: "deliver", label: "Export…", menu: "File", key: "Ctrl+E", run: page("deliver") },
   { id: "autoExport", label: "Export after every build, on or off", menu: "File", when: () => !P().still && !!get().config, run: () => { const auto = !get().config!.settings.export.auto; notify(auto ? "The whole video is exported each time the agents finish" : "Auto export is off"); return saveExport({ auto }); } },
+  { id: "versions", label: "Versions…", menu: "File", key: "Ctrl+Shift+S", run: () => set({ dialog: "versions" }) },
+  { id: "phone", label: "Files from your phone…", menu: "File", run: () => set({ dialog: "phone" }) },
+  { id: "sheetNew", label: "New empty timeline", menu: "Timeline", sep: true, when: () => !P().still, run: () => newSheet(`Timeline ${(P().sheets?.length ?? 0) + 2}`, undefined, true) },
+  ...([["9:16", 1080, 1920], ["1:1", 1080, 1080], ["4:5", 1080, 1350], ["16:9", 1920, 1080]] as const).map(([n, w, h]): Command => ({ id: "sheet" + n, label: `This edit as ${n}, beside this one`, menu: "Timeline", when: () => !P().still && P().clips.length > 0 && Math.abs(P().width / P().height - w / h) > 0.01, run: async () => { await newSheet(n, [w, h]); notify("A copy in the new shape. Clips fill the frame again: use Keep the person in frame, or drag the framing"); } })),
+  { id: "openTimeline", label: "Open a timeline of Premiere, Resolve or Final Cut…", menu: "File", when: () => !P().still, run: openTimeline },
+  { id: "saveFile", label: "Save the project as one file", menu: "File", run: () => { const a = document.createElement("a"); a.href = `/api${base()}/file`; a.download = ""; a.click(); notify("Packing the project with its media. Open it on the start page of another computer"); } },
+  { id: "many", label: "Many videos from a table…", menu: "File", when: () => !P().still, run: () => set({ dialog: "many" }) },
+  { id: "brands", label: "Brand kits…", menu: "File", run: () => set({ dialog: "brands" }) },
+  { id: "post", label: "Post the video…", menu: "File", when: () => !P().still, run: () => set({ dialog: "post" }) },
   { id: "snapshot", label: "Save current frame as PNG", menu: "File", run: () => { const a = document.createElement("a"); a.href = `/api${base()}/frame/${P().still ? stillFrame(P()) : getFrame()}`; a.download = ""; a.click(); notify("Rendering the frame at full size…"); } },
   { id: "script", label: "Save transcript as text", menu: "File", run: async () => { const { timelineWords } = await import("../../shared/captions.ts"); save(`${P().name}.txt`, timelineWords(P()).map((w) => w.t).join(" ")); } },
   { id: "folder", label: "Open project folder", menu: "File", run: () => api(base() + "/folder", {}) },
@@ -182,6 +198,16 @@ export const COMMANDS: Command[] = [
   { id: "rename", label: "Rename…", menu: "Clip", when: () => sel().length === 1, run: async () => { const n = await ask("Clip name", sel()[0].name); if (n) return patchAll({ name: n }, "Rename"); } },
   { id: "freeze", label: "Freeze frame at playhead", menu: "Clip", key: "Shift+F", sep: true, run: () => { const f = getFrame(), c = P().clips.filter((x) => x.kind === "video" && x.start <= f && clipEnd(x) > f).sort((a) => (get().selection.includes(a.id) ? -1 : 1))[0]; return c ? working("Freezing the frame…", api(base() + "/freeze", { clip: c.id, frame: f })) : notify("Put the playhead on a video clip"); } },
   { id: "reverse", label: "Reverse", menu: "Clip", when: () => sel().some(isMedia), run: () => process("reverse", "Reversing") },
+  { id: "autoColour", label: "Automatic colour", menu: "Clip", sep: true, when: () => sel().some((c) => c.kind === "video" || c.kind === "image"), run: () => working("Measuring colour…", api(base() + "/grade", { clips: sel().filter((c) => c.kind === "video" || c.kind === "image").map((c) => c.id) })) },
+  { id: "track", label: "Follow something in the picture", menu: "Clip", run: () => set({ pointer: "track" }) },
+  { id: "hide", label: "Hide a part of the picture", menu: "Clip", run: () => set({ pointer: "hide" }) },
+  { id: "corners", label: "Fit onto a screen by four corners", menu: "Clip", when: () => sel().some((c) => visual(c) && c.kind !== "captions"), run: async () => { const c = sel().find((x) => visual(x) && x.kind !== "captions")!; if (await edit([{ type: "update", id: c.id, patch: { corners: { q: MIDDLE } } }], "Fit onto four corners")) { set({ pointer: "select", selection: [c.id] }); notify("Drag the four corners onto the screen, then press Follow in the Inspector under Effects"); } } },
+  { id: "likeFile", label: "This colour on every clip of the same footage", menu: "Clip", when: () => sel().some((c) => !!c.assetId && visual(c)), run: () => { const c = sel().find((x) => x.assetId && visual(x))!; return spread(c, P().clips.filter((x) => x.assetId === c.assetId), "Colour for all of this footage"); } },
+  { id: "likeTrack", label: "This colour on every clip of the track", menu: "Clip", when: () => sel().some((c) => !!c.assetId && visual(c)), run: () => { const c = sel().find((x) => x.assetId && visual(x))!; return spread(c, P().clips.filter((x) => x.trackId === c.trackId && (x.kind === "video" || x.kind === "image")), "Colour for the whole track"); } },
+  { id: "drawMask", label: "Draw a mask", menu: "Clip", when: () => sel().some(visual), run: () => set({ pointer: "mask" }) },
+  { id: "sharper", label: "Make small video sharper", menu: "Clip", when: () => sel().some((c) => c.kind === "video"), run: async () => { const c = sel().find((x) => x.kind === "video")!; if (!(await needModel("sharp"))) return; notify("Working in the background, one picture after the other. You can go on editing"); void attempt(api(base() + "/sharper", { clip: c.id })).then((r) => r && notify("The clip is sharper now. Undo returns to the original")); } },
+  { id: "cleanpicture", label: "Reduce picture noise", menu: "Clip", when: () => sel().some((c) => c.kind === "video"), run: () => process("cleanpicture", "Reducing picture noise") },
+  { id: "deflicker", label: "Even out flicker", menu: "Clip", when: () => sel().some((c) => c.kind === "video"), run: () => process("deflicker", "Evening out flicker") },
   { id: "stabilize", label: "Stabilise", menu: "Clip", when: () => sel().some((c) => c.kind === "video"), run: () => process("stabilize", "Stabilising") },
   { id: "smooth", label: "Smooth slow motion", menu: "Clip", when: () => sel().some((c) => c.kind === "video"), run: () => process("smooth", "Building in-between frames") },
   { id: "scenes", label: "Cut at every shot change", menu: "Clip", when: () => sel().some((c) => c.kind === "video"), run: async () => { const r = await working("Looking for shot changes…", api<{ cuts: number }>(base() + "/scenes", { clip: sel().find((c) => c.kind === "video")!.id })); if (r) notify(r.cuts ? `${r.cuts} shot changes cut` : "No shot changes found"); } },
@@ -233,18 +259,22 @@ export const COMMANDS: Command[] = [
   { id: "pitch", label: "Keep the pitch at this speed", menu: "Audio", when: () => sel().some((c) => isMedia(c) && Math.abs(c.speed - 1) > 0.001), run: async () => { const c = sel().find((x) => isMedia(x) && Math.abs(x.speed - 1) > 0.001)!; await working("Making sound that keeps its pitch…", api(base() + "/pitch", { clip: c.id })); } },
   { id: "cleanup", label: "Clean up speech…", menu: "Audio", key: "Shift+U", when: () => !P().still && P().clips.length > 0, run: () => set({ dialog: "cleanup" }) },
   { id: "speakers", label: "Who is speaking…", menu: "Audio", when: () => !P().still && P().clips.length > 0, run: () => set({ dialog: "speakers" }) },
+  { id: "say", label: "Voice-over from text…", menu: "Audio", when: () => !P().still, run: () => set({ dialog: "say" }) },
+  { id: "fitMusic", label: "Fit music to the picture", menu: "Audio", when: () => sel().some((c) => c.kind === "audio"), run: () => working("Fitting the music…", api(base() + "/fit-music", { clip: sel().find((c) => c.kind === "audio")!.id })) },
+  { id: "songParts", label: "Markers on the parts of the song", menu: "Audio", when: () => sel().some((c) => c.kind === "audio"), run: songParts },
   { id: "duck", label: "Lower music while someone speaks", menu: "Audio", run: () => { const p = P(), s = sel().filter((c) => c.kind === "audio"), cs = s.length ? s : p.clips.filter((c) => c.trackId === "A2"); return cs.length ? edit(duck(p, cs.map((c) => c.id)), "Duck music") : notify("Select the music clip first"); } },
   { id: "mute", label: "Mute or unmute clip", menu: "Audio", key: "Shift+D", when: () => sel().some(isMedia), run: () => patchAll({ volume: sel().find(isMedia)!.volume ? 0 : 1 }, "Mute", isMedia) },
   { id: "dub", label: "Dub the voice…", menu: "Audio", when: () => !P().still, run: () => set({ dialog: "dub" }) },
+  { id: "recordAll", label: "Record screen and camera…", menu: "Insert", when: () => !P().still, run: () => { if (!get().recording) set({ dialog: "record" }); } },
   { id: "record", label: "Record voice-over", menu: "Audio", run: record },
-  ...[["voice", "Enhance voice"], ["denoise", "Reduce noise"], ["normalize", "Normalise loudness"], ["compress", "Compress"], ["deess", "De-ess"], ["declick", "Remove clicks"], ["bass", "Bass boost"], ["treble", "Brighten"], ["radio", "Telephone"], ["muffled", "Muffled"], ["echo", "Echo"], ["room", "Room reverb"], ["deep", "Deeper voice"], ["high", "Higher voice"]]
+  ...[["voice", "Enhance voice"], ["denoise", "Reduce noise"], ["normalize", "Normalise loudness"], ["compress", "Compress"], ["deess", "De-ess"], ["declick", "Remove clicks"], ["bass", "Bass boost"], ["treble", "Brighten"], ["radio", "Telephone"], ["muffled", "Muffled"], ["echo", "Echo"], ["room", "Room reverb"], ["deep", "Deeper voice"], ["high", "Higher voice"], ["onlyvoice", "Keep only the voice"], ["onlymusic", "Take the voice out"]]
     .map(([k, label], i): Command => ({ id: "snd_" + k, label, menu: "Audio", sep: i === 0, when: () => sel().some(isMedia), run: () => process(k, label) })),
 
   ...TRANSITIONS.filter((t) => t !== "none").map((t): Command => ({ id: "tr_" + t, label: t[0].toUpperCase() + t.slice(1), menu: "Transition", run: () => transition(t) })),
   { id: "tr_none", label: "Remove transition", menu: "Transition", sep: true, when: () => sel().some((c) => c.transition), run: () => patchAll({ transition: "none" }, "Remove transition") },
   ...ANIMATIONS.map((a): Command => ({ id: "an_" + a, label: a[0].toUpperCase() + a.slice(1), menu: "Animate", when: () => sel().some(visual), run: () => animate(a) })),
 
-  ...(["edit", "colour", "audio", "thumbs", "deliver"] as const).map((w, i): Command => ({ id: "ws_" + w, label: `${w === "thumbs" ? "Thumbnails" : w[0].toUpperCase() + w.slice(1)} page`, menu: "View", key: `Shift+${i + 1}`, run: page(w) })),
+  ...(["edit", "colour", "audio", "thumbs", "deliver", "board"] as const).map((w, i): Command => ({ id: "ws_" + w, label: `${w === "thumbs" ? "Thumbnails" : w[0].toUpperCase() + w.slice(1)} page`, menu: "View", key: `Shift+${i + 1}`, run: page(w) })),
   { id: "vAgent", label: "Agent panel", menu: "View", sep: true, run: () => setLayout({ showAgent: !get().layout.showAgent }) },
   { id: "vBin", label: "Media panel", menu: "View", run: () => setLayout({ showBin: !get().layout.showBin }) },
   { id: "vSide", label: "Inspector", menu: "View", run: () => setLayout({ showSide: !get().layout.showSide }) },
@@ -270,8 +300,38 @@ export const COMMANDS: Command[] = [
   { id: "slide", label: "Slide tool", menu: "Tools", key: "U", run: () => set({ tool: "slide" }) },
   { id: "select", label: "Selection tool", menu: "Tools", key: "V", run: () => set({ tool: "select" }) },
   { id: "palette", label: "Search every command", menu: "Help", key: "Ctrl+K", run: () => set({ dialog: "palette" }) },
+  { id: "point", label: "Point at a change", menu: "Edit", key: "D", sep: true, run: () => set({ pointer: "draw" }) },
+  { id: "comment", label: "Comment on the picture", menu: "Edit", run: () => set({ pointer: "comment" }) },
+  { id: "pointRange", label: "Say what should change in the marked range…", menu: "Edit", when: () => P().inPoint != null || P().outPoint != null, run: pointRange },
+  { id: "lottie", label: "Lottie animation…", menu: "Insert", run: lottie },
+  { id: "site", label: "Video from a website…", menu: "Insert", when: () => !P().still, run: () => set({ dialog: "site" }) },
+  { id: "make", label: "Make a clip or music with AI…", menu: "Insert", run: () => set({ dialog: "make", making: null }) },
+  { id: "board", label: "Board for ideas", menu: "Insert", when: () => !P().still, run: page("board") },
+  { id: "plan", label: "Plan of shots", menu: "Insert", when: () => !P().still, run: () => set({ bin: "plan", workspace: "edit" }) },
+  { id: "setKeys", label: "Change keyboard shortcuts…", menu: "Help", run: () => set({ dialog: "shortcuts" }) },
   { id: "keys", label: "Keyboard shortcuts", menu: "Help", key: "?", run: () => set({ dialog: "keys" }) },
 ];
+const GRADE = ["look", "lookAmount", "brightness", "contrast", "saturation", "temperature", "tint", "hue", "vignette", "grain", "shadows", "highlights", "lift", "gamma", "gain", "curves", "hsl", "lut", "input"] as const;
+const spread = (c: Clip, to: Clip[], label: string) => { const ids = to.filter((x) => x.id !== c.id && (x.kind === "video" || x.kind === "image")).map((x) => x.id), from = c as unknown as Record<string, unknown>; return ids.length ? edit([{ type: "updateMany", ids, patch: structuredClone(Object.fromEntries(GRADE.map((k) => [k, from[k]]))) as Partial<Clip> }], label) : notify("There are no other clips like that"); };
+export async function newSheet(name: string, size?: [number, number], empty = false) { const id = uid("t"); if (await edit([{ type: "sheet", do: "add", id, name, ...(size ? { width: size[0], height: size[1] } : {}), empty }], `New timeline: ${name}`)) set({ selection: [] }); }
+function lottie() {
+  const i = Object.assign(document.createElement("input"), { type: "file", accept: ".json,.lottie.json" });
+  i.onchange = async () => { const f = i.files?.[0]; if (!f) return; const r = await working("Adding the animation…", fetch(`/api${base()}/lottie?at=${getFrame()}&name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "Content-Type": "text/plain" }, body: await f.text() }).then(async (x) => { const j = await x.json(); if (!x.ok) throw new Error(j.error); return j as { id: string }; })); if (r) set({ selection: [r.id] }); };
+  i.click();
+}
+function openTimeline() {
+  const i = Object.assign(document.createElement("input"), { type: "file", accept: ".xml,.fcpxml,.edl" });
+  i.onchange = async () => { const f = i.files?.[0]; if (!f) return; const r = await working("Opening the timeline…", fetch(`/api${base()}/open-timeline`, { method: "POST", headers: { "Content-Type": "text/plain" }, body: await f.text() }).then(async (x) => { const j = await x.json(); if (!x.ok) throw new Error(j.error); return j as { clips: number; missing: string[]; lost: string[] }; })); if (r) notify([`${r.clips} clips`, r.missing.length ? `Import these files, then open it again: ${r.missing.slice(0, 5).join(", ")}` : "", r.lost.length ? `Not brought over: ${r.lost.slice(0, 5).join(", ")}` : ""].filter(Boolean).join(". "), r.missing.length > 0); };
+  i.click();
+}
+async function songParts() {
+  const p = P(), c = sel().find((x) => x.kind === "audio")!, l = await api<{ from: number; name: string }[]>(`${base()}/song/${c.assetId}`), at = (s: number) => Math.round(c.start + ((s - c.srcIn) / c.speed) * p.fps), m = l.filter((s) => at(s.from) >= c.start && at(s.from) < clipEnd(c));
+  return m.length ? edit(m.map((s): Op => ({ type: "marker", frame: at(s.from), name: s.name, color: "#a6e86b" })), "Markers on the parts of the song") : notify("This has no clear parts");
+}
+async function pointRange() {
+  const p = P(), from = p.inPoint ?? 0, to = p.outPoint ?? projectDuration(p), t = await ask("What should change in this stretch?");
+  if (t?.trim()) await edit([{ type: "mark", mark: { id: uid("k"), kind: "change", text: t.trim(), at: Date.now(), from, to } }], "Point at a change");
+}
 const byId = new Map(COMMANDS.map((c) => [c.id, c]));
 export function run(id: string) {
   const c = byId.get(id);
@@ -279,17 +339,27 @@ export function run(id: string) {
   if (c.when && !c.when()) return id.startsWith("cam") ? undefined : notify("Select a clip that this applies to first");
   void Promise.resolve(c.run()).catch((e: Error) => notify(e.message, true));
 }
+/* The person's own keys lie over the normal ones, on this computer. An empty one means none. */
+const own = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem("keys") ?? "{}"); } catch { return {}; } };
+export const keyNow = (c: Command): string | undefined => { const k = own()[c.id]; return k === undefined ? c.key : k || undefined; };
+export const setKey = (id: string, k: string) => { const o = own(), c = byId.get(id); if (k === (c?.key ?? "")) delete o[id]; else o[id] = k; localStorage.setItem("keys", JSON.stringify(o)); };
 const names: Record<string, string> = { " ": "Space", delete: "Del", backspace: "Del", escape: "Esc", enter: "Enter", arrowdown: "↓", arrowup: "↑", "=": "+" };
-const byKey = new Map(COMMANDS.filter((c) => c.key).map((c) => [c.key!.toLowerCase(), c.id]));
+let made = "", keys = new Map<string, string>();
+const byKey = () => { const now = localStorage.getItem("keys") ?? "{}"; if (now !== made || !keys.size) { made = now; keys = new Map(COMMANDS.flatMap((c) => { const k = keyNow(c); return k ? [[k.toLowerCase(), c.id] as const] : []; })); } return keys; };
+/** A pressed key as it is written in menus, in small letters. */
+export function comboOf(e: KeyboardEvent): string {
+  const k = e.key.toLowerCase(), name = names[k] ?? (e.shiftKey && /^Digit\d$/.test(e.code) ? e.code.slice(5) : k);
+  return [(e.ctrlKey || e.metaKey) && "ctrl", e.altKey && "alt", e.shiftKey && name !== "+" && name !== "?" && "shift", name.toLowerCase()].filter(Boolean).join("+");
+}
 export function onKey(e: KeyboardEvent) {
   if (!get().project || get().ask) return;
   if (get().dialog || get().menu) { if (e.key === "Escape") set({ dialog: null, menu: null }); return; }
   const typing = (e.target as HTMLElement).closest("input:not([type=range]):not([type=checkbox]), textarea, select, [contenteditable]");
-  const k = e.key.toLowerCase(), name = names[k] ?? (e.shiftKey && /^Digit\d$/.test(e.code) ? e.code.slice(5) : k), mod = e.ctrlKey || e.metaKey;
+  const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
   if (typing && !(mod && k === "k")) return;
   if (mod && k === "c" && getSelection()?.toString()) return;
-  const combo = [mod && "ctrl", e.altKey && "alt", e.shiftKey && name !== "+" && name !== "?" && "shift", name.toLowerCase()].filter(Boolean).join("+");
-  const id = combo === "ctrl+shift+z" ? "redo" : byKey.get(combo);
+  const combo = comboOf(e), id = byKey().get(combo) ?? (combo === "ctrl+shift+z" ? "redo" : undefined);
+  if (e.key === "Escape" && get().pointer !== "select") return set({ pointer: "select" });
   if (id) { e.preventDefault(); if (id === "play") (document.activeElement as HTMLElement)?.blur(); if (id !== "copy" || some()) run(id); return; }
   act.onKey(e);
 }

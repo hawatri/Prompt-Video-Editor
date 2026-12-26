@@ -1,0 +1,6 @@
+// {"name":"Neon sign","group":"Titles","seconds":5,"text":"OPEN LATE","color":"#ffffff","accent":"#ff3d9a"}
+const controls = { flicker: { type: "number", label: "Flicker", value: 1, min: 0, max: 1, step: 0.1 } };
+const at = (f, a, b, from, to, easing) => interpolate(f, [a, b], [from, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing });
+const out = Easing.out(Easing.cubic), inn = Easing.in(Easing.cubic);
+const Graphic = ({ duration: d, width: W, height: H, text, color, accent, params }) => { const f = useCurrentFrame(), u = Math.min(W, H) / 100, end = at(f, d - 9, d - 1, 1, 0, inn);
+  return <AbsoluteFill style={{ alignItems: "center", justifyContent: "center", fontFamily: "Inter", color, opacity: end }}><div style={{ fontFamily: "Poppins", fontWeight: 600, fontSize: 15 * u, textAlign: "center", lineHeight: 1.1, padding: `${3 * u}px ${6 * u}px`, border: `${0.7 * u}px solid ${accent}`, borderRadius: 5 * u, color: "#fff", opacity: f < 26 && random("n" + Math.floor(f / 2)) < 0.55 * params.flicker ? 0.18 : 1, textShadow: `0 0 ${u}px #fff, 0 0 ${3 * u}px ${accent}, 0 0 ${8 * u}px ${accent}`, boxShadow: `0 0 ${3 * u}px ${accent}, inset 0 0 ${3 * u}px ${accent}` }}>{text}</div></AbsoluteFill>; };

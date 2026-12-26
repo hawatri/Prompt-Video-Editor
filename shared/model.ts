@@ -2,7 +2,15 @@
 // positions inside source media (srcIn) are in seconds, so a clip's content can
 // be slipped by single milliseconds independently of the frame grid.
 
+import type { Card } from "./canvas.ts";
 import type { From } from "./shorts.ts";
+import type { Hsl, Lut, ToneCurves } from "./cube.ts";
+import type { Area } from "./areas.ts";
+import type { Corners } from "./pin.ts";
+import type { Control, Params } from "./controls.ts";
+import type { Mark } from "./marks.ts";
+import type { Shot } from "./board.ts";
+import type { Sound } from "./sound.ts";
 export type Word = { t: string; s: number; e: number; b?: boolean; who?: number }; // b: starts a new caption (from a subtitle file); who: place in the asset's speakers
 
 /** A translated phrase: words `from` to `to` (exclusive) of the transcript, what they said, and where that was in seconds. See translate.ts. */
@@ -29,6 +37,7 @@ export type Asset = {
   height?: number;
   fps?: number;
   hasAudio: boolean;
+  hdr?: boolean; // recorded for HDR screens
   status: "processing" | "ready" | "error";
   error?: string;
   transcript?: { language: string; words: Word[] };
@@ -42,6 +51,10 @@ export type Asset = {
   aim?: Aim; // what to take from this reference; missing means everything
   madeBy?: string; // e.g. "Reverse of talk.mp4"
   silences?: [number, number][]; // seconds
+  sounds?: { key: string; file: string }[]; // its sound with changes from clips, made in the background, see sound.ts
+  sdr?: string; // an HDR recording, made to look right on normal screens; shown instead of the original
+  objects?: { id: string; name: string; from: number; to: number; file: string; boxes: [t: number, x: number, y: number, w: number, h: number][] }[]; // things that were tracked, by source seconds, in shares of the picture
+  sections?: { from: number; to: number; name: string; energy: number }[]; // the parts of a song
   people?: { from: number; to: number; file: string }[]; // masks of the people in it, by source seconds; no file = nobody there
 };
 
@@ -59,19 +72,27 @@ export type Track = {
 };
 
 export type ClipKind = "video" | "audio" | "image" | "text" | "captions" | "motion" | "adjust" | "nest";
-export type Ease = "linear" | "in" | "out" | "inOut" | "hold";
+export const EASES = ["linear", "in", "out", "inOut", "hold", "back", "spring", "bounce"] as const;
+/** A named curve, or one of your own as the two handles of a Bezier curve. */
+export type Ease = (typeof EASES)[number] | [x1: number, y1: number, x2: number, y2: number];
 export type Keyframe = { f: number; v: number; ease?: Ease }; // f is relative to clip start
-export const ANIMATABLE = ["x", "y", "scale", "rotation", "opacity", "volume", "brightness", "contrast", "saturation", "blur", "temperature", "tint", "hue", "vignette", "grain", "sharpen", "panX", "panY"] as const;
+export const ANIMATABLE = ["x", "y", "scale", "rotation", "opacity", "volume", "brightness", "contrast", "saturation", "blur", "temperature", "tint", "hue", "vignette", "grain", "sharpen", "panX", "panY", "fxAmount", "maskX", "maskY", "maskW", "maskH", "maskTurn", "maskFeather"] as const;
 export type Animatable = (typeof ANIMATABLE)[number];
 
 /** Value of an effect on clips that never touched it. */
 export const NEUTRAL = { brightness: 1, contrast: 1, saturation: 1, blur: 0, temperature: 0, tint: 0, hue: 0, vignette: 0, grain: 0, sharpen: 0 } as const;
 
-export const TEXT_ANIMATIONS = ["none", "fade", "rise", "pop", "words", "typewriter"] as const;
-export const TEXT_STYLES = ["plain", "bold", "box", "lower-third"] as const;
-export const TRANSITIONS = ["none", "dissolve", "slide", "slide up", "push", "wipe", "wipe up", "iris", "zoom", "blur", "spin", "flash", "dip to black", "glitch"] as const;
-export const CAPTION_STYLES = ["clean", "highlight", "box", "single"] as const;
+export const TEXT_ANIMATIONS = ["none", "fade", "rise", "pop", "words", "typewriter", "letters", "blur", "slide", "bounce", "roll", "tracking"] as const;
+export const TEXT_STYLES = ["plain", "bold", "box", "lower-third", "outline", "neon", "gradient", "marker", "block shadow", "glass"] as const;
+export const TRANSITIONS = ["none", "dissolve", "slide", "slide up", "push", "wipe", "wipe up", "iris", "zoom", "blur", "spin", "flash", "dip to black", "glitch", "whip pan", "whip up", "clock", "blinds", "diamond", "soft wipe", "barn doors", "cross zoom", "light leak", "ink", "squares", "film burn"] as const;
+export const CAPTION_STYLES = ["clean", "highlight", "box", "single", "outline", "neon", "gradient", "marker", "pill", "underline", "block shadow", "glass", "big word", "emphasis"] as const;
+/** How the words of a caption arrive. "line" is what captions without a choice do. */
+export const CAPTION_ANIMATIONS = ["line", "none", "word pop", "karaoke", "rise", "slide", "blur in", "bounce", "typewriter"] as const;
 export const FONTS = ["Inter", "Poppins", "Anton", "Bebas Neue", "Playfair Display", "Caveat"] as const;
+/** More fonts that are fetched from Google Fonts when chosen. Any other name from there works too. */
+export const MORE_FONTS = ["Montserrat", "Oswald", "Archivo Black", "League Spartan", "DM Sans", "Space Grotesk", "Syne", "Unbounded", "Bangers", "Luckiest Guy", "Permanent Marker", "Pacifico", "Lobster", "Abril Fatface", "DM Serif Display", "Cormorant Garamond", "Instrument Serif", "Roboto Condensed", "Barlow Condensed", "Teko", "Rubik", "Nunito", "Work Sans", "Manrope", "Sora", "JetBrains Mono", "Press Start 2P", "Special Elite", "Hind", "Baloo 2", "Mukta", "Noto Sans"] as const;
+/** A font that lies in the project, so the video looks the same everywhere. */
+export type Font = { name: string; files: { file: string; weight: number }[] };
 
 export type RGB = [number, number, number];
 export const BLENDS = ["normal", "screen", "multiply", "overlay", "soft-light", "hard-light", "lighten", "darken", "color-dodge", "color-burn", "difference", "exclusion", "hue", "saturation", "color", "luminosity"] as const;
@@ -99,6 +120,7 @@ export type Clip = {
   rotation: number;
   opacity: number;
   fit: "cover" | "contain";
+  bars?: "blur"; // with "contain": the empty edges show the picture itself, enlarged and blurred
   panX?: number; // which part of a covering picture is in frame, -1 left .. 1 right, 0 = middle; see framing.ts
   panY?: number; // -1 top .. 1 bottom
   transition?: string; // how this clip arrives over the one it touches on its left
@@ -125,7 +147,7 @@ export type Clip = {
   flipX?: boolean;
   flipY?: boolean;
   crop?: { l: number; t: number; r: number; b: number }; // fractions of the frame
-  mask?: { shape: "ellipse" | "rectangle"; x: number; y: number; w: number; h: number; feather: number; round: number; invert: boolean }; // fractions; x, y from centre
+  mask?: { shape: "ellipse" | "rectangle" | "line" | "band" | "star" | "heart" | "drawn"; turn?: number; points?: [number, number][]; x: number; y: number; w: number; h: number; feather: number; round: number; invert: boolean }; // fractions; x, y from centre
   groupId?: string;
   ramp?: string; // slices of one speed ramp share this; see "ramp" in ops.ts
   link?: string; // a picture and the sound that was detached from it share this
@@ -134,8 +156,22 @@ export type Clip = {
   disabled?: boolean;
   tag?: string; // colour label on the timeline
   behind?: boolean; // sits behind the people in the pictures under it, see person.ts
+  behindOf?: string; // with `behind`: a tracked thing instead of people
   outline?: number; // px, a sticker-like edge around text and cut-outs
   outlineColor?: string;
+  curves?: ToneCurves; // see cube.ts
+  // these three are drawn by the graphics card, for video and pictures only
+  input?: string; // camera log the footage was recorded in
+  hsl?: Hsl; // one colour at a time
+  lut?: Lut;
+  fx?: string; // creative effect, see fx.ts
+  fxAmount?: number; // 0..1
+  corners?: Corners; // laid onto four corners, like a picture on a filmed screen
+  lottie?: string; // the drawing of a Lottie animation, for a graphic that shows it
+  areas?: Area[]; // parts of the picture that are hidden: faces, number plates, addresses
+  motionBlur?: number; // 0..1, titles and graphics that move fast
+  sound?: Sound; // how the sound is changed; the file stays as it is, see sound.ts
+  follows?: { assetId: string; object: string }; // the tracked thing this clip moves with
   look?: string; // see looks.ts
   lookStrength?: number; // 0..1
   keyframes?: Partial<Record<Animatable, Keyframe[]>>;
@@ -152,11 +188,16 @@ export type Clip = {
   lang?: string; // captions: show this translation; missing = the words as spoken
   dubbed?: number; // the volume was multiplied by this to make room for a dubbed voice, see dub.ts
   speakerColors?: boolean; // captions: each speaker's words in their own colour
+  letterSpacing?: number; // shares of the font size
   // motion graphic: a Remotion component written by an agent
+  controls?: Control[]; // the settings its code offers
+  params?: Params; // what they are set to; missing ones keep the value in the code
   code?: string;
   compiled?: string;
 };
 
+/** Another timeline of the same project, such as the wide version beside the vertical one. */
+export type Sheet = Pick<Project, "tracks" | "clips" | "markers" | "width" | "height" | "fps"> & { id: string; name: string };
 export type Project = {
   id: string;
   name: string;
@@ -167,9 +208,18 @@ export type Project = {
   tracks: Track[]; // first = bottom layer
   clips: Clip[];
   markers?: Marker[];
+  marks?: Mark[]; // things pointed at for the agents, and comments
+  terms?: string[]; // names and words the transcript should know
+  fonts?: Font[];
+  brand?: string; // the brand kit in use
+  cards?: Card[]; // the free board
+  board?: Shot[]; // the plan: shots before they are clips
   inPoint?: number | null; // export range, frames
   outPoint?: number | null;
   templates?: string[]; // editing styles chosen for this project, see server/templates.ts
+  sheet?: { id: string; name: string }; // which timeline this is, when there are several
+  sheets?: Sheet[]; // the other timelines, waiting
+  trial?: string; // a hidden copy of this project, for changes that are shown first
   still?: { of?: string }; // a thumbnail: one frame, made for the project `of`
   from?: From; // a short or another opening, made from the project named here; see shorts.ts
   updatedAt: number;
@@ -205,14 +255,27 @@ export const newProject = (id: string, name: string, o: Partial<Project> = {}): 
   ...o,
 });
 
-const applyEase = (t: number, e: Ease = "inOut") =>
-  e === "hold" ? 0 : e === "linear" ? t : e === "in" ? t * t * t : e === "out" ? 1 - (1 - t) ** 3
+/** A Bezier easing curve from (0,0) to (1,1), as in CSS. */
+export function bezier(t: number, [x1, y1, x2, y2]: readonly number[]): number {
+  const at = (s: number, a: number, b: number) => 3 * (1 - s) ** 2 * s * a + 3 * (1 - s) * s * s * b + s ** 3;
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 24; i++) { const mid = (lo + hi) / 2; if (at(mid, x1, x2) < t) lo = mid; else hi = mid; }
+  return at((lo + hi) / 2, y1, y2);
+}
+export const applyEase = (t: number, e: Ease = "inOut"): number =>
+  Array.isArray(e) ? bezier(t, e) : e === "back" ? 1 + 2.70158 * (t - 1) ** 3 + 1.70158 * (t - 1) ** 2 : e === "spring" ? (t >= 1 ? 1 : 1 - Math.exp(-6 * t) * Math.cos(t * 14)) : e === "bounce" ? 1 - Math.abs(Math.cos(t * Math.PI * 2.5)) * (1 - t) ** 2
+    : e === "hold" ? 0 : e === "linear" ? t : e === "in" ? t * t * t : e === "out" ? 1 - (1 - t) ** 3
     : t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+
+const maskBase = (c: Clip, prop: string) => { const m = c.mask; return !m ? 0 : ({ maskX: m.x, maskY: m.y, maskW: m.w, maskH: m.h, maskTurn: m.turn ?? 0, maskFeather: m.feather } as Record<string, number>)[prop]; };
+/** The mask as it is at a clip-relative frame. */
+export const maskAt = (c: Clip, f: number): NonNullable<Clip["mask"]> => ({ ...c.mask!, x: valueAt(c, "maskX", f), y: valueAt(c, "maskY", f), w: Math.max(0.001, valueAt(c, "maskW", f)), h: Math.max(0.001, valueAt(c, "maskH", f)), turn: valueAt(c, "maskTurn", f), feather: Math.max(0, valueAt(c, "maskFeather", f)) });
 
 /** Value of a property at a clip-relative frame. */
 export function valueAt(c: Clip, prop: Animatable, f: number): number {
   const ks = c.keyframes?.[prop];
-  if (!ks?.length) return c[prop] ?? NEUTRAL[prop as keyof typeof NEUTRAL] ?? 0;
+  if (!ks?.length && prop.startsWith("mask")) return maskBase(c, prop);
+  if (!ks?.length) return prop === "fxAmount" ? c.fxAmount ?? 0.6 : c[prop as "x"] ?? NEUTRAL[prop as keyof typeof NEUTRAL] ?? 0;
   if (f <= ks[0].f) return ks[0].v;
   for (let i = 1; i < ks.length; i++) {
     if (f < ks[i].f) {
@@ -265,8 +328,9 @@ export const maxScale = (c: Clip) => (c.keyframes?.scale?.length ? Math.max(...c
  *  clip is so small on screen that the light copy already has more detail than is visible. */
 export function copyFor(a: Asset, c: Clip, p: Project, quality: "proxy" | "source"): string {
   if (a.kind !== "video") return a.file;
+  const original = a.sdr ?? a.file;
   if (c.kind === "audio") return quality === "source" ? a.file : a.mini ?? a.proxy ?? a.file;
   const s = maxScale(c), px = Math.max(p.width, p.height) * s;
-  if (quality === "source") return a.proxy && a.mini && px <= 560 ? a.proxy : a.file;
+  if (quality === "source") return a.proxy && a.mini && px <= 560 ? a.proxy : original;
   return a.mini && s <= 0.45 ? a.mini : a.proxy ?? a.file;
 }
