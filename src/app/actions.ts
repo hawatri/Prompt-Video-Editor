@@ -3,7 +3,7 @@ import type { Graphic } from "../../server/graphics.ts";
 import { type Op, mates } from "../../shared/ops.ts";
 import { shiftKeys } from "./ClipParts.tsx";
 import { behindState } from "../../shared/person.ts";
-import { api, edit, get, getFrame, loadConfig, notify, player, seek, set, working } from "./store.ts";
+import { api, edit, get, getFrame, loadConfig, notify, player, seek, set, settled, working } from "./store.ts";
 
 const project = () => get().project!;
 const selected = () => project().clips.filter((c) => get().selection.includes(c.id));
@@ -55,7 +55,10 @@ export function slip(by: number) {
   if (s.length) void edit(s.map((c): Op => ({ type: "update", id: c.id, patch: { srcIn: Math.max(0, +(c.srcIn + by).toFixed(4)) } })), `Slip ${Math.round(by * 1000)} ms`);
 }
 
-export async function addAsset(a: Asset, at?: number, trackId?: string, insert = false) {
+let adding = Promise.resolve();
+/** One at a time: the second of two quick ones goes after the first, not over it. */
+export const addAsset = (a: Asset, at?: number, trackId?: string, insert = false) => (adding = adding.then(settled).then(() => putAsset(a, at, trackId, insert)).catch((e: Error) => notify(e.message, true)));
+async function putAsset(a: Asset, at?: number, trackId?: string, insert = false) {
   const p = project(), [from, to] = get().marks[a.id] ?? [0, a.duration];
   if (a.role) return notify("This is your style reference. Turn that off in Media to use its footage.");
   if (a.status === "error") return notify(a.error ?? "That file could not be read", true);
@@ -109,6 +112,7 @@ export async function addElement(e: Graphic, at?: number, trackId?: string, inse
   set({ selection: ids });
 }
 export async function addCaptions() {
+  await settled();
   const p = project();
   if (!p.assets.some((a) => a.transcript)) return notify("Captions need a transcript. Import a clip with speech and wait for “Transcribed”.");
   const ids = await edit([{ type: "add", clip: { id: uid("c"), kind: "captions", start: 0, duration: projectDuration(p), y: Math.round(p.height * 0.2), textStyle: "highlight", name: "Captions" } }], "Add captions");

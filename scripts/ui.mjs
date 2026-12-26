@@ -105,12 +105,17 @@ function kit(page, browser) {
       for (let i = 0; i < 40; i++) { const now = await t.frame(); if (now === f) return; await page.key(now < f ? "Right" : "Left"); await wait(20); }
       throw new Error(`The playhead does not reach frame ${f} (${fps} fps)`);
     },
+    /** Open the command search. The editor ignores the key while another window is still closing. */
+    search: () => until("the command search to open", async () => {
+      if (await page.js(locate, '.dialog[aria-label="Search commands"] input', undefined, true)) return true;
+      if (!(await page.js(() => !!document.querySelector(".dialog")))) { await page.key("Ctrl+K"); await wait(100); }
+      return page.js(locate, '.dialog[aria-label="Search commands"] input', undefined, true);
+    }),
     /** Run a command by its name, through the command search. */
     /** Select everything in the field. The key for it differs between systems. */
     all: () => page.js(() => document.activeElement.select()),
     command: async (label, maybe) => {
-      await page.key("Ctrl+K");
-      await t.see('.dialog[aria-label="Search commands"] input');
+      await t.search();
       await page.type(label);
       await until(`the command ${label}`, () => page.js((l) => [...document.querySelectorAll(".results button span")].some((e) => e.innerText === l), label), 5);
       await page.js((l) => [...document.querySelectorAll(".results button")].find((e) => e.querySelector("span").innerText === l).scrollIntoView({ block: "center" }), label);
@@ -179,7 +184,7 @@ const STEPS = [
     await t.see(".asset", undefined);
   } },
   { name: "Add clips to the timeline", run: async (t) => {
-    for (const [i, n] of ["wide.mp4", "second.mp4", "music.m4a"].entries()) { await t.click(`button[aria-label="Add ${n} to the timeline"]`); await t.saved(`${n} on the timeline`, (p) => p.clips.length === i + 1); }
+    for (const [i, n] of ["wide.mp4", "second.mp4", "music.m4a"].entries()) { await t.click(`button[aria-label="Add ${n} to the timeline"]`); await t.saved(`${n} on the timeline`, (p) => p.clips.length === i + 1); await t.until(`${n} to be selected`, () => t.js((n) => document.querySelector(".right")?.innerText.includes(n), n)); }
     const p = t.project();
     same("The order", p.clips.map((c) => `${c.kind} ${c.start}`).sort(), ["audio 0", "video 0", "video 120"]);
     await t.key("Shift+Z");
@@ -207,6 +212,7 @@ const STEPS = [
     const moved = t.clip("video", 0).id, order = () => t.clip("video", 0).id;
     await t.click(".timeline .tools button", "Undo: ");
     await t.until("the move to be undone", () => order() !== moved);
+    await t.until("Redo to be possible", () => t.js(() => [...document.querySelectorAll(".timeline .tools button")].some((b) => !b.disabled && /^Redo: /.test(b.getAttribute("aria-label") ?? b.title))));
     await t.key("Ctrl+Y");
     await t.until("the move to be redone", () => order() === moved);
     await t.key("Ctrl+Z");
@@ -354,7 +360,7 @@ const STEPS = [
     try {
       await get("/api/settings", { engine: "api", provider: "custom", customBase: `http://127.0.0.1:${ai.address().port}/v1`, models: { api: "made-up", custom: "made-up" }, asked: true });
       await t.page.goto(`${U}/#${t.id}`); await t.reload(); await t.see(".editor .timeline [data-clip]");
-      const names = () => (t.project().markers ?? []).map((m) => m.name), send = async (words, how = "Enter") => { await t.click(".composer textarea"); await t.page.type(words); await t.key(how); }, idle = () => t.until("the agents to finish", async () => !(await t.js(() => document.querySelector(".composer .when select"))), 20);
+      const names = () => (t.project().markers ?? []).map((m) => m.name), send = async (words, how = "Enter") => { await t.until("the last message to be sent", () => t.js(() => document.querySelector(".composer textarea").value === "")); await t.click(".composer textarea"); await t.page.type(words); await t.key(how); }, idle = () => t.until("the agents to finish", async () => !(await t.js(() => document.querySelector(".composer .when select"))), 20);
       const before = names().length, only = () => t.js(() => { const s = [...document.querySelectorAll(".composer select")].find((e) => [...e.options].some((o) => o.value === "1")); if (s) { s.value = "1"; s.dispatchEvent(new Event("change", { bubbles: true })); } });
       await only();
       await t.click(".composer .check", "Show me the changes first"); await send("two markers please");
@@ -516,7 +522,7 @@ const STEPS = [
     await t.key("Esc"); await t.seek(40); await t.key("M"); await t.key("Shift+Z");
     if (!t.clip("text")) { await t.key("T"); await t.saved("a title", (p) => p.clips.some((c) => c.kind === "text")); }
     const v = t.clip("video"), ids = { video: [v.id], sound: [t.clip("audio").id], title: [t.clip("text").id], "two videos": t.project().clips.filter((c) => c.kind === "video").slice(0, 2).map((c) => c.id) };
-    const read = async () => { await t.key("Ctrl+K"); await t.see(".results button"); const l = await t.js(() => [...document.querySelectorAll(".results button")].map((b) => ({ menu: b.querySelector("small").innerText, label: b.querySelector("span").innerText, off: b.disabled }))); await t.key("Esc"); await t.gone(".dialog"); return l; };
+    const read = async () => { await t.search(); await t.see(".results button"); const l = await t.js(() => [...document.querySelectorAll(".results button")].map((b) => ({ menu: b.querySelector("small").innerText, label: b.querySelector("span").innerText, off: b.disabled }))); await t.key("Esc"); await t.gone(".dialog"); return l; };
     const choose = async (list) => { await t.key("Esc"); await t.key("Esc"); await t.key("Shift+Z"); for (const [i, id] of list.entries()) { if (i) { const p = await t.see(`[data-clip="${id}"]`); await page.js((id) => document.querySelector(`[data-clip="${id}"]`).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, shiftKey: true, button: 0, pointerType: "mouse", clientX: 1 })), id); await page.js(() => window.dispatchEvent(new PointerEvent("pointerup"))); void p; } else await t.pick({ id }); } };
     /** Close whatever a command left open and go back to how it was. */
     const tidy = async (n) => {

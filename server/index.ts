@@ -127,7 +127,8 @@ app.post("/api/projects/:id/ops", h(async (req) => {
   } };
   if (ops.some((op) => op?.type === "sheet" && op.do !== "rename") && (await listRuns(req.params.id)).some((r) => r.status === "running")) throw new EditError("Agents are working on this timeline. Wait until they are done, or stop them");
   clean(ops);
-  return { ids: (await commit(req.params.id, ops, String(req.body.label ?? "Edit"), "you")).ids };
+  const r = await commit(req.params.id, ops, String(req.body.label ?? "Edit"), "you");
+  return { ids: r.ids, version: r.project.updatedAt };
 }));
 app.post("/api/projects/:id/undo", h((req) => undo(req.params.id, "undo")));
 app.post("/api/projects/:id/redo", h((req) => undo(req.params.id, "redo")));

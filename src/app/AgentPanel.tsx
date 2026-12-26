@@ -119,7 +119,8 @@ export function AgentPanel() {
     setBusy("Starting the agents");
     const r = await attempt(api<Run & { waiting?: string }>(`/projects/${p.id}/prompt`, { prompt: text.trim(), agents, context: context(), marks: waiting.map((m) => m.id), propose: first1, when: working && !first1 ? how : "now" }));
     setBusy(null);
-    if (r) { setText(""); setFirst1(false); if (r.id && !get().runs.some((x) => x.id === r.id)) set({ runs: [...get().runs, r] }); }
+    // Only what was sent leaves the box: the next message may have been started in the meantime.
+    if (r) { setText((now) => (now.startsWith(text) ? now.slice(text.length).trimStart() : now)); setFirst1(false); if (r.id && !get().runs.some((x) => x.id === r.id)) set({ runs: [...get().runs, r] }); }
   };
   return <>
     <div className="runs" ref={list} onScroll={(e) => { const t = e.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 40; }}>

@@ -165,7 +165,13 @@ export function preview(ops: Op[], far = false) {
 }
 /** Drop what a drag was showing. */
 export const cancelPreview = () => { cancelAnimationFrame(telling); set({ draft: null }); };
-let sending = Promise.resolve<unknown>(undefined);
+let sending = Promise.resolve<unknown>(undefined), newest = 0;
+/** Wait until every edit made so far is in `project`. For anything that works out a place from what is already there. */
+export async function settled() {
+  const id = state.project?.id;
+  await sending;
+  for (let i = 0; i < 60 && state.project && state.project.id === id && (state.root ?? state.project).updatedAt < newest; i++) await new Promise((r) => setTimeout(r, 50));
+}
 export function edit(ops: Op[], label: string): Promise<string[]> {
   cancelAnimationFrame(telling);
   const sent = wrap(ops);
@@ -174,8 +180,8 @@ export function edit(ops: Op[], label: string): Promise<string[]> {
     notify((e as Error).message, true);
     return Promise.resolve([]);
   }
-  const job = sending.then(() => api<{ ids: string[] }>(`/projects/${pid()}/ops`, { ops: sent, label }));
-  sending = job.catch(() => {});
+  const job = sending.then(() => api<{ ids: string[]; version: number }>(`/projects/${pid()}/ops`, { ops: sent, label }));
+  sending = job.then((r) => { newest = r.version; }, () => {});
   return job.then((r) => r.ids, (e) => { set({ draft: null }); notify(e.message, true); return []; });
 }
 export const undo = () => attempt(sending.then(() => api(`/projects/${pid()}/undo`, {})));
@@ -332,6 +338,7 @@ export function disconnect() {
   const old = ws;
   ws = null;
   old?.close();
+  newest = 0;
   noteFrame(0);
   set({ project: null, root: null, inside: [], keys: null, draft: null, replay: null, drafts: {}, cache: null, troubles: [], menu: null, out: {}, runs: [], exports: [], queue: [], tasks: [], pointer: "select", selection: [], playing: false, source: null, marks: {}, twoUp: null });
 }
